@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Workdesk: a cream notebook page, ink outline, hard offset shadow, three ruled tasks, a highlighter tick. -->
+  <path d="M182 150 C 380 132, 640 140, 846 156 C 862 380, 856 640, 842 868 C 620 884, 380 878, 176 862 C 164 640, 170 380, 182 150 Z" fill="#26221f" transform="translate(28 30)"/>
+  <path d="M182 150 C 380 132, 640 140, 846 156 C 862 380, 856 640, 842 868 C 620 884, 380 878, 176 862 C 164 640, 170 380, 182 150 Z" fill="#fffdf8" stroke="#26221f" stroke-width="30" stroke-linejoin="round"/>
+  <rect x="300" y="300" width="420" height="70" rx="10" fill="#ffe27a"/>
+  <path d="M250 336 C 380 330, 560 340, 760 334" fill="none" stroke="#26221f" stroke-width="26" stroke-linecap="round"/>
+  <path d="M250 512 C 400 506, 560 518, 700 510" fill="none" stroke="#26221f" stroke-width="26" stroke-linecap="round"/>
+  <path d="M250 688 C 360 682, 470 692, 560 686" fill="none" stroke="#a59c8f" stroke-width="26" stroke-linecap="round"/>
+  <path d="M640 690 L 700 752 L 820 600" fill="none" stroke="#d9483b" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

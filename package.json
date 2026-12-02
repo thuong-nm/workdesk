@@ -1,0 +1,12 @@
+{
+  "name": "workdesk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Offline personal workspace (kanban board today, more modules later) with an MCP server for Claude",
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "ui:build": "pnpm --filter workdesk-ui build",
+    "ui:check": "pnpm --filter workdesk-ui typecheck && pnpm --filter workdesk-ui lint && pnpm --filter workdesk-ui test",
+    "tauri": "pnpm --filter workdesk-app tauri"
+  }
+}
