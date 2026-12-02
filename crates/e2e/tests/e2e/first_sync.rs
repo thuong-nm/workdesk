@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
+use workdesk_core::account::ApiClient;
 use workdesk_core::board::{self, NewTask, DEFAULT_COLUMNS, DEFAULT_TYPES};
-use workdesk_core::sync::seed_id;
+use workdesk_core::sync::{
+    seed_id, BoxFuture, Hlc, PullResponse, PushResponse, SyncRecord, SyncTransport, TransportError,
+};
 use workdesk_core::text::name_key;
 use workdesk_core::Store;
 
@@ -64,7 +67,7 @@ async fn two_new_machines_on_an_empty_account_end_with_one_default_board() {
 
 /// Both machines finish their first pull of the empty account (so both seed) before either pushes; then one push
 /// goes through before the other (`b_pushes_first` picks which). The deterministic seed ids make the two boards
-/// merge into one.
+/// merge into one; both seeds carry the lowest HLC, so the device ids settle which copy the server keeps.
 async fn racing_first_syncs(b_pushes_first: bool) {
     let Some(cloud) = Cloud::start().await else {
         return;
@@ -106,15 +109,24 @@ async fn racing_first_syncs(b_pushes_first: bool) {
         report_a.seeded && report_b.seeded,
         "both machines saw an empty account: {report_a:?} {report_b:?}"
     );
-    if b_pushes_first {
-        // A seeded first, so its versions are older: the server keeps B's and sends them back to A.
-        assert_eq!(report_a.rejected, 10, "{report_a:?}");
+    // The two seeds (workspace, 5 columns, 4 types) tie on the HLC: the server keeps the copy of the device with
+    // the greater id, whichever pushed first, and sends it back to the other one.
+    let (first, second) = if b_pushes_first {
+        ((&b, &report_b), (&a, &report_a))
     } else {
-        assert_eq!(
-            report_b.rejected, 0,
-            "B's newer versions replace A's: {report_b:?}"
-        );
-    }
+        ((&a, &report_a), (&b, &report_b))
+    };
+    assert_eq!(first.1.rejected, 0, "{}: {:?}", first.0.name, first.1);
+    let expected = if second.0.device_id() > first.0.device_id() {
+        0
+    } else {
+        10
+    };
+    assert_eq!(
+        second.1.rejected, expected,
+        "{}: {:?}",
+        second.0.name, second.1
+    );
 
     // A, B (then once more each): one board everywhere.
     a.sync().await;
@@ -125,6 +137,15 @@ async fn racing_first_syncs(b_pushes_first: bool) {
     assert_default_board(&b);
     assert_converged(&a, &b);
     assert_server_has_one_board(&b).await;
+    let winner = a.device_id().max(b.device_id());
+    let zero = Hlc::ZERO.to_string();
+    for r in pull_all(&a.client).await {
+        assert_eq!(
+            (r.hlc.as_str(), r.device_id.as_str()),
+            (zero.as_str(), winner.as_str()),
+            "{r:?}"
+        );
+    }
 
     // And the board works: a task created on B lands in A's (same) Pending column.
     let t = board::create_task(
@@ -139,6 +160,69 @@ async fn racing_first_syncs(b_pushes_first: bool) {
     a.sync().await;
     assert_eq!(a.task(&t.id).column_name, "Pending");
     assert_converged(&a, &b);
+}
+
+/// The real client as the sync transport, except that every push fails as if the network dropped (pulls work).
+struct PushesFail(Arc<ApiClient>);
+
+impl SyncTransport for PushesFail {
+    fn push<'a>(
+        &'a self,
+        _records: &'a [SyncRecord],
+    ) -> BoxFuture<'a, Result<PushResponse, TransportError>> {
+        Box::pin(async { Err(TransportError::Offline("the network dropped".into())) })
+    }
+
+    fn pull(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<PullResponse, TransportError>> {
+        self.0.pull(since, limit)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_default_seeded_later_never_beats_an_edit_made_earlier() {
+    let Some(cloud) = Cloud::start().await else {
+        return;
+    };
+    let ada = GoogleUser::new("ada");
+    let mut a = Machine::new("A", &cloud);
+    let mut b = Machine::new("B", &cloud);
+    a.sign_in(&cloud, &ada, Import::No).await;
+    // A finds the account empty and seeds the default board, but its push never gets through.
+    a.use_transport(Arc::new(PushesFail(a.client.clone())));
+    let err = a.try_sync().await.unwrap_err();
+    assert_eq!(err.code(), "offline", "{err}");
+    assert_default_board(&a);
+    // Still offline, A renames a default column.
+    board::rename_column(a.store(), "Pending", "Inbox").unwrap();
+
+    // Later, B signs in to the still empty account and seeds it too: its defaults reach the server first.
+    b.sign_in(&cloud, &ada, Import::No).await;
+    assert!(b.sync().await.seeded);
+    assert_eq!(b.column_names(), default_column_names());
+
+    // A is back online: its rename beats B's default "Pending", everywhere.
+    a.use_transport(a.client.clone());
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+    let mut expected = default_column_names();
+    expected[0] = "Inbox".into();
+    assert_eq!(a.column_names(), expected);
+    assert_eq!(b.column_names(), expected);
+    let ws = a.user().workspace_id.clone();
+    assert_eq!(b.columns()[0].id, seed_id(&ws, "board_columns", "Pending"));
+    assert_converged(&a, &b);
+    assert_server_has_one_board(&b).await;
+    let server = pull_all(&b.client).await;
+    let pending = server
+        .iter()
+        .find(|r| r.id == seed_id(&ws, "board_columns", "Pending"))
+        .expect("the Pending column on the server");
+    assert_eq!(pending.data.as_ref().unwrap()["name"], "Inbox");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

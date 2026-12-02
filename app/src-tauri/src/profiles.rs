@@ -16,7 +16,8 @@
 //! as an outside change.
 //!
 //! Nothing here makes local work wait for the network: the board commands only use [`Db`], startup never calls the
-//! server, and sync runs in the background.
+//! server, sync runs in the background, and ending a session (sign-out, a cancelled or abandoned sign-in) signs out
+//! on this device at once and ends the session on the server in the background ([`ApiClient::sign_out_detached`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -813,7 +814,7 @@ impl Profiles {
             }
             // A sign-in still waiting for the "copy?" answer is replaced by this one.
             if inner.pending.take().is_some() {
-                self.logout_quietly(&inner).await;
+                self.end_session(&inner);
             }
             let running = inner
                 .sync
@@ -882,7 +883,7 @@ impl Profiles {
         if cancel.is_cancelled() || !current || !client.is_signed_in() {
             // Cancelled (or signed out) while the browser was finishing: this session is not kept.
             if current && client.is_signed_in() {
-                self.logout_quietly(&inner).await;
+                self.end_session(&inner);
             }
             return Err(ApiError::Cancelled.into());
         }
@@ -896,7 +897,7 @@ impl Profiles {
         let path = match self.data()?.account_db_path(&user.id) {
             Ok(p) if !user.workspace_id.trim().is_empty() => p,
             _ => {
-                self.abandon_session(inner).await;
+                self.abandon_session(inner);
                 return Err(CmdError::new(
                     "server",
                     "The sync server sent an account Workdesk can't use.",
@@ -907,7 +908,7 @@ impl Profiles {
             let summary = match self.with_local(|s| sync::local_summary(s)) {
                 Ok(s) => s,
                 Err(e) => {
-                    self.abandon_session(inner).await;
+                    self.abandon_session(inner);
                     return Err(e);
                 }
             };
@@ -964,7 +965,7 @@ impl Profiles {
         let store = match created {
             Ok(s) => s,
             Err(e) => {
-                self.abandon_session(&mut inner).await;
+                self.abandon_session(&mut inner);
                 return Err(e);
             }
         };
@@ -982,7 +983,7 @@ impl Profiles {
         }
         let mut inner = self.inner.lock().await;
         if inner.pending.take().is_some() {
-            self.logout_quietly(&inner).await;
+            self.end_session(&inner);
         }
     }
 
@@ -1020,7 +1021,7 @@ impl Profiles {
             Ok(p) => p,
             Err(e) => {
                 tracing::error!("can't switch to the account: {}", e.message);
-                self.abandon_session(inner).await;
+                self.abandon_session(inner);
                 return Err(e);
             }
         };
@@ -1044,8 +1045,9 @@ impl Profiles {
         Ok(())
     }
 
-    /// `account_sign_out`: stops syncing, ends the session (works offline), and goes back to the local profile. The
-    /// account's database stays on disk; signing in again reopens it.
+    /// `account_sign_out`: stops syncing, signs out on this device, goes back to the local profile and returns — it
+    /// never waits for the server: the session is ended there in the background (best effort, so offline works).
+    /// The account's database stays on disk; signing in again reopens it.
     pub async fn sign_out(&self) -> CmdResult<AccountStatus> {
         if let Some((_, cancel)) = self.waiting_lock().take() {
             cancel.cancel();
@@ -1053,7 +1055,7 @@ impl Profiles {
         let mut inner = self.inner.lock().await;
         inner.pending = None;
         self.stop_sync(&mut inner).await;
-        self.logout_quietly(&inner).await;
+        self.end_session(&inner);
         let data = self.data()?;
         let local = data.local_db_path().to_path_buf();
         let changed = !self.db.is_open_at(&local);
@@ -1079,19 +1081,19 @@ impl Profiles {
         Ok(self.account_status_of(&inner))
     }
 
-    /// `logout()` of the current client; failures are logged (it signs out locally anyway).
-    async fn logout_quietly(&self, inner: &Inner) {
+    /// Signs the current client out on this device at once and ends its session on the server in the background
+    /// (best effort, bounded by the client's `logout_timeout`; it only uses the tokens of this session, so a sign-in
+    /// made meanwhile is not affected). Quitting before it finished leaves at most a server session that expires.
+    fn end_session(&self, inner: &Inner) {
         if let Some(client) = &inner.client {
-            if let Err(e) = client.logout().await {
-                tracing::warn!("signed out, but {e}");
-            }
+            self.runtime.spawn(client.sign_out_detached());
         }
     }
 
     /// A new session that won't be used (the switch failed): end it and show the current profile's status.
-    async fn abandon_session(&self, inner: &mut Inner) {
+    fn abandon_session(&self, inner: &mut Inner) {
         inner.pending = None;
-        self.logout_quietly(inner).await;
+        self.end_session(inner);
         self.status.set(self.idle_status(inner));
     }
 }

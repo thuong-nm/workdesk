@@ -47,6 +47,15 @@ struct Inner {
     exchanges: Vec<Value>,
     /// path → answer given instead of the real handler's.
     forced: HashMap<String, Forced>,
+    /// The session every issued token belongs to; a refresh stays in its token's session.
+    session_of: HashMap<String, u32>,
+    sessions: u32,
+    /// Logouts wait for this before they are handled.
+    logout_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Who the next new session belongs to (default: [`user`]).
+    next_user: Option<Value>,
+    /// Who each session belongs to.
+    user_of: HashMap<u32, Value>,
 }
 
 /// A canned answer: status, extra headers, body.
@@ -62,15 +71,29 @@ impl Mock {
 
     /// A new session's tokens (the previous refresh token stops being current).
     fn issue(&self) -> Value {
+        self.issue_in(None)
+    }
+
+    /// Tokens of `session` (a refresh), or of a new session.
+    fn issue_in(&self, session: Option<u32>) -> Value {
         let mut i = self.lock();
+        let session = session.unwrap_or_else(|| {
+            i.sessions += 1;
+            let s = i.sessions;
+            let who = i.next_user.clone().unwrap_or_else(user);
+            i.user_of.insert(s, who);
+            s
+        });
         i.issued += 1;
         let n = i.issued;
         let access = format!("access-{n}-SECRET");
         let refresh = format!("refresh-{n}-SECRET");
         i.valid_access.insert(access.clone());
         i.current_refresh = Some(refresh.clone());
+        i.session_of.insert(access.clone(), session);
+        i.session_of.insert(refresh.clone(), session);
         json!({
-            "user": user(),
+            "user": i.user_of[&session],
             "access_token": access,
             "refresh_token": refresh,
             "expires_in": 900,
@@ -181,9 +204,10 @@ async fn refresh(State(m): State<Mock>, Json(body): Json<Value>) -> Response {
         .to_string();
     let mut i = m.lock();
     if i.current_refresh.as_deref() == Some(token.as_str()) {
+        let session = i.session_of.get(&token).copied();
         i.rotated.insert(token);
         drop(i);
-        Json(m.issue()).into_response()
+        Json(m.issue_in(session)).into_response()
     } else if i.rotated.contains(&token) {
         i.current_refresh = None;
         error(401, "token_reused")
@@ -199,13 +223,26 @@ async fn me(State(m): State<Mock>, headers: HeaderMap) -> Response {
     }
 }
 
+/// Revokes the session of the access token: its access tokens, and its refresh token when that is the current one.
 async fn logout(State(m): State<Mock>, headers: HeaderMap) -> Response {
+    let gate = m.lock().logout_gate.clone();
+    if let Some(gate) = gate {
+        gate.notified().await;
+    }
     match authorized(&m, &headers) {
         Ok(token) => {
-            let mut i = m.lock();
+            let mut guard = m.lock();
+            let i = &mut *guard;
             i.logouts += 1;
-            i.valid_access.remove(&token);
-            i.current_refresh = None;
+            let session = i.session_of.get(&token).copied();
+            i.valid_access
+                .retain(|t| i.session_of.get(t).copied() != session);
+            if i.current_refresh
+                .as_ref()
+                .is_some_and(|r| i.session_of.get(r).copied() == session)
+            {
+                i.current_refresh = None;
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Err(r) => r,
@@ -978,4 +1015,225 @@ async fn tokens_never_show_in_debug_or_errors() {
     );
     assert!(!dumps.contains("SECRET"), "{dumps}");
     assert!(creds.get(&url).unwrap().unwrap().contains("SECRET"));
+}
+
+// ------------------------------------------------------------------------- shared keychain, sign-out
+
+/// Waits (up to 10 s) until `f` is true.
+async fn eventually(mut f: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        if f() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    f()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clients_sharing_the_keychain_never_sign_each_other_out() {
+    // Two app instances on one computer: one credential store (the keychain), one session.
+    let (m, url, creds, first) = signed_in().await;
+    let second = client(&url, &creds);
+    second.me().await.unwrap();
+    first.me().await.unwrap();
+    assert_eq!(m.refresh_calls(), 2);
+    // The first one's refresh rotated the token the second one still remembers; the second one refreshes next.
+    for round in 0..3 {
+        m.expire_access_tokens();
+        second
+            .me()
+            .await
+            .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+        first
+            .pull_records(0, 1)
+            .await
+            .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+    }
+    assert_eq!(m.refresh_calls(), 8);
+    for c in [&first, &second] {
+        assert_eq!(c.auth_state(), AuthState::SignedIn);
+    }
+    let current = m.lock().current_refresh.clone();
+    assert!(current.is_some(), "the session is alive on the server");
+    assert_eq!(
+        creds.get(&url).unwrap(),
+        current,
+        "the latest token is stored"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_refresh_is_retried_once_with_a_newer_stored_token() {
+    let (m, url, creds, c) = signed_in().await;
+    c.me().await.unwrap();
+    m.expire_access_tokens();
+    m.lock().refresh_delay = Duration::from_millis(300);
+    let call = tokio::spawn({
+        let c = c.clone();
+        async move { c.me().await }
+    });
+    // While that refresh is on its way, another instance sharing the keychain signs in again: a new session,
+    // whose token replaces the presented one in the store (the server no longer accepts the presented one).
+    assert!(eventually(|| m.refresh_calls() == 2).await);
+    let other = m.issue();
+    m.lock().refresh_delay = Duration::ZERO;
+    creds
+        .set(&url, other["refresh_token"].as_str().unwrap())
+        .unwrap();
+    call.await.unwrap().unwrap();
+    assert_eq!(
+        m.refresh_calls(),
+        3,
+        "refused once, then retried with the stored token"
+    );
+    assert_eq!(c.auth_state(), AuthState::SignedIn);
+    assert_eq!(creds.get(&url).unwrap(), m.lock().current_refresh);
+
+    // Refused with nothing newer in the store: signed out, and the store entry (the token it presented) is deleted.
+    m.lock().current_refresh = None;
+    m.expire_access_tokens();
+    assert!(c.me().await.unwrap_err().is_signed_out());
+    assert_eq!(m.refresh_calls(), 4, "no retry with the same token");
+    assert_eq!(c.auth_state(), AuthState::Expired);
+    assert_eq!(creds.get(&url).unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_accounts_sign_in_in_the_store_is_never_adopted() {
+    let (m, url, creds, c) = signed_in().await;
+    c.me().await.unwrap();
+    // Another instance sharing the keychain signed out and signed in with another account.
+    m.lock().next_user = Some(json!({
+        "id": "0190a2b4-5c6d-7e8f-9a0b-0000000000bb", "email": "ben@gmail.com", "name": "Ben",
+        "workspace_id": "0190a2b4-5c6d-7e8f-9a0b-0000000000b1", "created_at": 1
+    }));
+    let ben = m.issue();
+    creds
+        .set(&url, ben["refresh_token"].as_str().unwrap())
+        .unwrap();
+    m.expire_access_tokens();
+    assert_eq!(
+        c.me().await.unwrap_err(),
+        ApiError::SignedOut {
+            reason: "another_account".into()
+        }
+    );
+    assert_eq!(c.auth_state(), AuthState::Expired);
+    // The other instance's session goes on: its rotated token was stored, not deleted.
+    let stored = creds.get(&url).unwrap();
+    assert!(stored.is_some());
+    assert_eq!(stored, m.lock().current_refresh);
+    let bens_instance = client(&url, &creds);
+    bens_instance.me().await.unwrap();
+    // A later call of the expired client still refuses it.
+    assert!(c.me().await.unwrap_err().is_signed_out());
+    assert_eq!(creds.get(&url).unwrap(), m.lock().current_refresh);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_is_immediate_and_the_session_is_revoked_in_the_background() {
+    let (m, url, creds, c) = signed_in().await;
+    c.me().await.unwrap();
+    let old_refresh = creds.get(&url).unwrap().unwrap();
+    let mut auth = c.subscribe_auth();
+    let revoke = c.sign_out_detached();
+    // Signed out here before anything was sent.
+    assert_eq!(c.auth_state(), AuthState::SignedOut);
+    assert_eq!(*auth.borrow_and_update(), AuthState::SignedOut);
+    assert_eq!(creds.get(&url).unwrap(), None);
+    assert_eq!(m.lock().logouts, 0);
+    assert_eq!(c.me().await.unwrap_err(), ApiError::NotSignedIn);
+    revoke.await;
+    assert_eq!(m.lock().logouts, 1);
+    assert_eq!(m.lock().current_refresh, None, "revoked on the server");
+    let elsewhere = Arc::new(MemoryCredentialStore::new());
+    elsewhere.set(&url, &old_refresh).unwrap();
+    assert!(client(&url, &elsewhere)
+        .me()
+        .await
+        .unwrap_err()
+        .is_signed_out());
+
+    // The access token is refused: one refresh with the captured refresh token, then the logout.
+    let (m, url, creds, c) = signed_in().await;
+    c.me().await.unwrap();
+    m.expire_access_tokens();
+    c.sign_out_detached().await;
+    assert_eq!((m.refresh_calls(), m.lock().logouts), (2, 1));
+    assert_eq!(m.lock().current_refresh, None);
+    assert_eq!(creds.get(&url).unwrap(), None, "nothing written back");
+    assert_eq!(c.auth_state(), AuthState::SignedOut);
+
+    // No access token yet (started from the stored sign-in): the same.
+    let (m, url, creds, c) = signed_in().await;
+    c.sign_out_detached().await;
+    assert_eq!((m.refresh_calls(), m.lock().logouts), (1, 1));
+    assert_eq!(m.lock().current_refresh, None);
+    assert_eq!(creds.get(&url).unwrap(), None);
+
+    // A server that accepts connections and never answers: the revocation gives up after `logout_timeout`.
+    let hanging = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", hanging.local_addr().unwrap());
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((socket, _)) = hanging.accept().await {
+            open.push(socket);
+        }
+    });
+    let creds = Arc::new(MemoryCredentialStore::new());
+    creds.set(&url, "refresh-hanging-SECRET").unwrap();
+    let options = ClientOptions {
+        logout_timeout: Duration::from_millis(300),
+        ..options()
+    };
+    let c = ApiClient::with_options(&url, creds.clone(), options).unwrap();
+    let started = Instant::now();
+    let revoke = c.sign_out_detached();
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert_eq!(creds.get(&url).unwrap(), None);
+    assert_eq!(c.auth_state(), AuthState::SignedOut);
+    revoke.await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    held.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_while_the_revocation_is_pending_keeps_its_session() {
+    let (m, url, creds, c) = signed_in().await;
+    c.me().await.unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    m.lock().logout_gate = Some(gate.clone());
+    let revoke = tokio::spawn(c.sign_out_detached());
+    assert!(
+        eventually(|| m
+            .lock()
+            .requests
+            .iter()
+            .any(|r| r.0 == "POST /v1/auth/logout"))
+        .await
+    );
+    // The user signs in again while the old session's logout waits on the server.
+    let (tx, _rx) = oneshot::channel();
+    c.sign_in_with_google(
+        visit(tx),
+        "d",
+        "n",
+        Duration::from_secs(20),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let fresh = creds.get(&url).unwrap().expect("the new sign-in is stored");
+    gate.notify_one();
+    revoke.await.unwrap();
+    assert_eq!(m.lock().logouts, 1);
+    assert_eq!(c.auth_state(), AuthState::SignedIn);
+    assert_eq!(creds.get(&url).unwrap().as_deref(), Some(fresh.as_str()));
+    // The new session works, also after a refresh.
+    c.me().await.unwrap();
+    m.expire_access_tokens();
+    c.me().await.unwrap();
+    assert_eq!(c.auth_state(), AuthState::SignedIn);
 }

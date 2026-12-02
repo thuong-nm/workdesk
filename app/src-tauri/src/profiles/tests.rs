@@ -718,7 +718,8 @@ async fn sign_out_goes_back_to_local_and_signing_in_again_does_not_ask() {
     assert_eq!(env.data.load_profile().server_url, env.url);
     assert!(env.account_db(ADA).exists(), "the account's data stays");
     assert_eq!(env.stored_token(), None);
-    assert_eq!(env.mock.lock().logouts, 1);
+    // The server session is ended in the background.
+    assert!(eventually(|| env.mock.lock().logouts == 1).await);
     assert_eq!(p.sync_status(), SyncStatus::disabled());
     assert_eq!(env.last_sync_event(), Some(SyncStatus::disabled()));
     assert_eq!(env.profile_changes(), 2);
@@ -734,6 +735,58 @@ async fn sign_out_goes_back_to_local_and_signing_in_again_does_not_ask() {
     assert_eq!(env.profile_changes(), 3);
     assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
     p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_out_never_waits_for_a_server_that_does_not_answer() {
+    let env = Env::new().await;
+    // A server that accepts connections and never answers (a network that silently drops packets).
+    let hanging = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", hanging.local_addr().unwrap());
+    let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let held = tokio::spawn({
+        let connections = connections.clone();
+        async move {
+            let mut open = Vec::new();
+            while let Ok((socket, _)) = hanging.accept().await {
+                connections.fetch_add(1, Ordering::SeqCst);
+                open.push(socket);
+            }
+        }
+    });
+    // Ada is signed in to that server from an earlier run.
+    env.create_account_db(&ada());
+    env.data
+        .save_profile(&Profile {
+            active_user_id: Some(ADA.into()),
+            server_url: url.clone(),
+            email: Some("ada@example.com".into()),
+        })
+        .unwrap();
+    env.creds.set(&url, "refresh-on-a-hanging-server").unwrap();
+    let mut options = env.options(browser());
+    options.client.timeout = Duration::from_secs(60);
+    options.client.logout_timeout = Duration::from_secs(60);
+    options.scheduler.stop_grace = Duration::from_millis(200);
+    let p = Profiles::open_in(Ok(env.data.clone()), options);
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    // The first sync cycle is stuck waiting for the server.
+    assert!(eventually(|| connections.load(Ordering::SeqCst) >= 1).await);
+
+    let started = std::time::Instant::now();
+    let status = p.sign_out().await.unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "sign-out took {took:?}");
+    assert_eq!(status.profile, ProfileKind::Local);
+    assert!(!status.signed_in);
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    assert_eq!(env.data.load_profile().active_user_id, None);
+    assert_eq!(env.creds.get(&url).unwrap(), None, "forgotten at once");
+    assert_eq!(p.sync_status(), SyncStatus::disabled());
+    assert_eq!(env.profile_changes(), 1);
+    // Ending the session on the server is still being tried, in the background.
+    assert!(eventually(|| connections.load(Ordering::SeqCst) >= 2).await);
+    held.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -793,7 +846,7 @@ async fn profile_json_names_an_account_only_once_its_database_exists() {
     assert_eq!(env.profile_changes(), 0);
     // The unused session was ended.
     assert_eq!(env.stored_token(), None);
-    assert_eq!(env.mock.lock().logouts, 1);
+    assert!(eventually(|| env.mock.lock().logouts == 1).await);
     assert_eq!(p.sync_status().state, SyncState::Disabled);
 
     std::fs::remove_file(env.data.path().join("accounts")).unwrap();
@@ -836,7 +889,7 @@ async fn cancel_drops_a_sign_in_waiting_for_the_import_answer() {
     assert!(env.stored_token().is_some());
     p.cancel_sign_in().await;
     assert_eq!(env.stored_token(), None);
-    assert_eq!(env.mock.lock().logouts, 1);
+    assert!(eventually(|| env.mock.lock().logouts == 1).await);
     assert_eq!(p.finish_sign_in(true).await.unwrap_err().code, "invalid");
     assert!(!env.account_db(ADA).exists());
     assert_eq!(env.data.load_profile().active_user_id, None);

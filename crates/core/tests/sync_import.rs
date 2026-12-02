@@ -246,6 +246,62 @@ async fn local_data_merges_by_name_into_an_existing_account() {
     assert_same_data(&first, &dev);
 }
 
+/// A copy of the local database at `from` (e.g. a backup restored on another computer).
+fn copy_database(from: &std::path::Path, to: &std::path::Path) {
+    rusqlite::Connection::open(from)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [to.to_str().unwrap()])
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_second_copy_never_brings_back_a_task_the_account_purged() {
+    let server = FakeServer::new();
+    // A copies its local data into the new account.
+    let mut a = device(&server);
+    let mut local = Store::open(&local_db(a.dir.path())).unwrap();
+    let (bug, review, trashed) = fill_local(&mut local);
+    set_pending_import(&mut a.app, true).unwrap();
+    assert_eq!(a.sync().await.imported.unwrap().tasks_copied, 3);
+
+    // The trashed task is deleted for good in the account. Not pushed yet, a copy on A leaves it out too.
+    board::purge_task(&mut a.app, &trashed).unwrap();
+    let again = copy_local_into_account(&local, &mut a.app).unwrap();
+    assert_eq!(
+        (again.tasks_copied, again.tasks_skipped, again.tasks_purged),
+        (0, 2, 1)
+    );
+    assert!(board::get_task(&a.app, &trashed).is_err());
+    a.sync().await;
+    assert!(server.record("board_tasks", &trashed).unwrap().is_purge());
+
+    // C has the same local data and copies it into the account at its first sign-in: the purge pulled in the
+    // same cycle (C never had that task) keeps it out.
+    let mut c = device(&server);
+    copy_database(&local_db(a.dir.path()), &local_db(c.dir.path()));
+    set_pending_import(&mut c.app, true).unwrap();
+    let rep = c.sync().await;
+    let imported = rep.imported.expect("the import ran after the first pull");
+    assert_eq!(
+        (
+            imported.tasks_copied,
+            imported.tasks_skipped,
+            imported.tasks_purged
+        ),
+        (0, 2, 1),
+        "{imported:?}"
+    );
+    assert_eq!(rep.pushed, 0, "nothing to push: {rep:?}");
+    a.sync().await;
+    for d in [&a, &c] {
+        assert!(board::get_task(&d.app, &trashed).is_err());
+        assert!(board::get_task(&d.app, &bug).is_ok());
+        assert!(board::get_task(&d.app, &review).is_ok());
+    }
+    assert!(server.record("board_tasks", &trashed).unwrap().is_purge());
+    assert_same_data(&a, &c);
+}
+
 #[tokio::test]
 async fn a_pending_import_without_a_local_database_is_dropped() {
     let server = FakeServer::new();

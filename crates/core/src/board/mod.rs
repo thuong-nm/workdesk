@@ -157,48 +157,39 @@ pub struct TaskFilter {
 
 /// Creates the default columns and types of a new workspace (random ids: the local profile).
 pub(crate) fn seed(tx: &rusqlite::Transaction<'_>, workspace_id: &str) -> crate::Result<()> {
-    seed_with_ids(tx, workspace_id, |_, _| crate::new_id())
+    seed_with_ids(tx, workspace_id, |_, _| crate::new_id()).map(|_| ())
 }
 
 /// Creates the default columns and types with the ids `id_for(table, name)` gives (account databases use
-/// deterministic ids, see [`crate::sync::seed_id`]). Rows whose id already exists are left alone.
+/// deterministic ids, see [`crate::sync::seed_id`]). Rows whose id already exists are left alone. Returns the
+/// `(table, id)` of every row it inserted.
 pub(crate) fn seed_with_ids(
     conn: &rusqlite::Connection,
     workspace_id: &str,
     id_for: impl Fn(&str, &str) -> String,
-) -> crate::Result<()> {
+) -> crate::Result<Vec<(&'static str, String)>> {
     let now = crate::now_ms();
-    let keys = crate::sortkey::spread(DEFAULT_COLUMNS.len());
-    for ((name, color), key) in DEFAULT_COLUMNS.iter().zip(keys) {
-        conn.execute(
-            "INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
-            rusqlite::params![
-                id_for("board_columns", name),
-                workspace_id,
-                now,
-                name,
-                color,
-                key
-            ],
-        )?;
+    let mut inserted = Vec::new();
+    for (table, defaults) in [
+        ("board_columns", DEFAULT_COLUMNS),
+        ("board_task_types", DEFAULT_TYPES),
+    ] {
+        let keys = crate::sortkey::spread(defaults.len());
+        for ((name, color), key) in defaults.iter().zip(keys) {
+            let id = id_for(table, name);
+            let n = conn.execute(
+                &format!(
+                    "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
+                     VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING"
+                ),
+                rusqlite::params![id, workspace_id, now, name, color, key],
+            )?;
+            if n > 0 {
+                inserted.push((table, id));
+            }
+        }
     }
-    let keys = crate::sortkey::spread(DEFAULT_TYPES.len());
-    for ((name, color), key) in DEFAULT_TYPES.iter().zip(keys) {
-        conn.execute(
-            "INSERT INTO board_task_types (id, workspace_id, created_at, updated_at, name, color, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
-            rusqlite::params![
-                id_for("board_task_types", name),
-                workspace_id,
-                now,
-                name,
-                color,
-                key
-            ],
-        )?;
-    }
-    Ok(())
+    Ok(inserted)
 }
 
 /// The id of the column tasks go to by default ("Pending", else the first live column); `None` when the board

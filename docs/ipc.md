@@ -120,9 +120,9 @@ type SignInResult =
 | `account_status` | — | `AccountStatus` |
 | `account_providers` | `{ serverUrl }` | `string[]` sign-in providers of that server (`['google']` or `[]`); rejects with `offline` / `server` / `invalid` (bad URL) |
 | `account_sign_in_google` | `{ serverUrl }` | `SignInResult`. Opens the system browser and waits (up to 5 minutes) for Google; rejects with `cancelled`, `offline`, `server`, `auth`; `invalid` for a bad URL, while another sign-in is open, or while an account is signed in and syncing (sign out first); `storage` / `wrong_account` when the account's database can't be created or opened (nothing switched, the new session is ended) |
-| `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled`; after `askImport` it drops that sign-in (its session is ended) |
+| `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled`; after `askImport` it drops that sign-in (its session is ended on the server in the background) |
 | `account_finish_sign_in` | `{ importLocal: boolean }` | `AccountStatus` (after `askImport`; `importLocal: true` copies the local data into the account); `invalid` when no sign-in waits for the answer |
-| `account_sign_out` | — | `AccountStatus` (signed out, local profile). Works offline. |
+| `account_sign_out` | — | `AccountStatus` (signed out, local profile). Returns as soon as sync has stopped (at most a couple of seconds) and this device is signed out: it never waits for the server, which is told in the background (best effort), so it works offline and on a network that silently drops packets. |
 | `sync_status` | — | `SyncStatus` |
 | `sync_now` | — | `null` (progress arrives as `workdesk://sync-status`) |
 

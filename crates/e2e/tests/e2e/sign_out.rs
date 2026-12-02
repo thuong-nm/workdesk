@@ -187,6 +187,73 @@ fn copy_local_db(from: &Path, to_dir: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn copying_local_data_again_never_brings_back_a_task_purged_in_the_account() {
+    let Some(cloud) = Cloud::start().await else {
+        return;
+    };
+    let ada = GoogleUser::new("ada");
+    let mut a = Machine::new("A", &cloud);
+    let mut ids = Vec::new();
+    for title in ["Keep me", "Delete me for good"] {
+        let t = board::create_task(
+            a.store(),
+            NewTask {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ids.push(t.id);
+    }
+    let (kept, purged) = (ids[0].clone(), ids[1].clone());
+    let local_ids = a.all_task_ids();
+
+    assert!(a.sign_in(&cloud, &ada, Import::Yes).await.asked_to_import);
+    assert_eq!(a.sync().await.imported.expect("copied").tasks_copied, 2);
+    // In the account, the task goes to the trash and is then deleted for good.
+    board::delete_task(a.store(), &purged).unwrap();
+    board::purge_task(a.store(), &purged).unwrap();
+    a.sync().await;
+    assert!(a.find_task(&purged).is_none());
+
+    // C has the same local data (a restored backup) and accepts the copy at its first sign-in. C never had the
+    // purged task in its account database, so only the purge pulled in the same cycle keeps it out.
+    let local_db = a.local_db();
+    let mut c = Machine::with_data("C", &cloud, |dir| copy_local_db(&local_db, dir));
+    assert_eq!(c.all_task_ids(), local_ids);
+    assert!(c.sign_in(&cloud, &ada, Import::Yes).await.asked_to_import);
+    let copied = c.sync().await.imported.expect("copied on C");
+    assert_eq!(
+        (
+            copied.tasks_copied,
+            copied.tasks_skipped,
+            copied.tasks_purged
+        ),
+        (0, 1, 1),
+        "{copied:?}"
+    );
+    c.sync().await;
+    a.sync().await;
+
+    for m in [&a, &c] {
+        assert!(
+            m.find_task(&purged).is_none(),
+            "{}: the purged task came back",
+            m.name
+        );
+        assert_eq!(m.all_task_ids(), vec![kept.clone()], "{}", m.name);
+    }
+    assert_eq!(server_task_ids(&c).await, vec![kept.clone()]);
+    let records = pull_all(&c.client).await;
+    let purge = records
+        .iter()
+        .find(|r| r.entity == "board_tasks" && r.id == purged)
+        .expect("the purge record");
+    assert!(purge.data.is_none(), "{purge:?}");
+    assert_converged(&a, &c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn copying_the_same_local_data_again_never_duplicates_anything() {
     let Some(cloud) = Cloud::start().await else {
         return;

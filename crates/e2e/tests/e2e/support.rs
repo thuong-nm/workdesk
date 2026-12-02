@@ -262,6 +262,11 @@ impl Machine {
         &self.account.as_ref().expect("signed in").user
     }
 
+    /// The device id of the active database (the `device_id` of the rows this machine writes there).
+    pub fn device_id(&self) -> String {
+        sync::state::device_id(&self.store).expect("device id")
+    }
+
     /// The signed-in account's database file.
     pub fn account_db(&self) -> PathBuf {
         self.account.as_ref().expect("signed in").db.clone()
@@ -334,8 +339,9 @@ impl Machine {
         }
     }
 
-    /// Signs out (`docs/sync-protocol.md` → Sign out): stops syncing, `POST /v1/auth/logout` (best effort), forgets
-    /// the refresh token, `active_user_id = null`, back to the local profile. The account database stays.
+    /// Signs out (`docs/sync-protocol.md` → Sign out): stops syncing, forgets the refresh token, ends the session on
+    /// the server (best effort; awaited here so tests are deterministic, the app does it in the background),
+    /// `active_user_id = null`, back to the local profile. The account database stays.
     pub async fn sign_out(&mut self) {
         let account = self.account.take().expect("signed in");
         drop(account.engine);

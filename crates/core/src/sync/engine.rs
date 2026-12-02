@@ -5,12 +5,14 @@
 //! 2. **pull** page by page, each page staged in `sync_inbox` together with the new cursor (crash-safe resume);
 //! 3. **apply** the whole inbox in one transaction, in dependency order;
 //! 4. **repair** live tasks left in a deleted column;
-//! 5. on the first successful pull: **seed** a new account, then run a pending **import** of the local profile;
-//!    anything written by steps 4–5 is pushed before the cycle ends.
+//! 5. on the first successful pull: **seed** a new account (with the lowest HLC, so any real edit outranks a
+//!    default), then run a pending **import** of the local profile (leaving out the tasks whose purge step 3
+//!    saw); anything written by steps 4–5 is pushed before the cycle ends.
 //!
 //! The engine owns its own connection ([`Store`]) to the account database, so its writes reach the app (and the
 //! app's and the MCP server's writes reach it) through `PRAGMA data_version`. Cycles are serialized.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -230,7 +232,8 @@ impl SyncEngine {
         self.blocking(move |s| check_account(s, &ws)).await?;
         self.push(&mut report).await?;
         self.pull(&mut report).await?;
-        self.apply(&mut report).await?;
+        // Tasks purged in the account, as this apply saw them: a pending import must not copy them back.
+        let purged_tasks = self.apply(&mut report).await?;
         let local_db = self.local_db.clone();
         let (seeded, imported) = self
             .blocking(move |s| {
@@ -240,7 +243,7 @@ impl SyncEngine {
                         Some(p) => p,
                         None => crate::default_db_path()?,
                     };
-                    import::run_pending_import(s, &path)?
+                    import::run_pending_import(s, &path, &purged_tasks)?
                 } else {
                     None
                 };
@@ -328,8 +331,10 @@ impl SyncEngine {
         Ok(())
     }
 
-    async fn apply(&self, report: &mut SyncReport) -> Result<()> {
-        let (stats, repaired) = self
+    /// Applies the inbox and repairs the board. Returns the ids of the tasks whose purge record it applied or
+    /// ignored ([`ApplyStats::purged_tasks`]).
+    async fn apply(&self, report: &mut SyncReport) -> Result<HashSet<String>> {
+        let (mut stats, repaired) = self
             .blocking(|s| {
                 let waiting: i64 =
                     s.conn()
@@ -348,9 +353,10 @@ impl SyncEngine {
                 "skipped assignees whose person is unknown here"
             );
         }
+        let purged_tasks = std::mem::take(&mut stats.purged_tasks);
         report.add(stats);
         report.repaired += repaired;
-        Ok(())
+        Ok(purged_tasks)
     }
 }
 

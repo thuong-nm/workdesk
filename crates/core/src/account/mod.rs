@@ -7,9 +7,18 @@
 //!   holds a refresh token is signed in and gets an access token on first use.
 //! - Authorized calls refresh **once** on `401 unauthorized` and retry. Refreshes are single-flight: concurrent
 //!   callers wait for the one in progress and reuse its token. Every refresh rotates the refresh token and the new
-//!   one is stored at once. When the server rejects the refresh token (`invalid_token` / `token_reused` /
-//!   `unauthorized`) the credentials are deleted, the state becomes [`AuthState::Expired`] and the call fails with
-//!   [`ApiError::SignedOut`].
+//!   one is stored at once.
+//! - A refresh presents the credential store's refresh token when it holds one (the one in memory only when it holds
+//!   none or can't be read): two app instances share the keychain, and the one that refreshed last rotated the
+//!   token the other still remembers — presenting that stale one would make the server end the session for both.
+//!   When the server rejects the token (`invalid_token` / `token_reused` / `unauthorized`) and the store now holds
+//!   another one (rotated in between), the refresh is retried once with it. Then the credentials are deleted
+//!   (unless the store holds a token that was never presented: another instance's newer sign-in), the state
+//!   becomes [`AuthState::Expired`] and the call fails with [`ApiError::SignedOut`]. A refresh that answers for
+//!   another account than the session's (the store now holds another account's sign-in) ends this session the
+//!   same way and leaves the store to that sign-in.
+//! - Signing out ([`ApiClient::sign_out_detached`], [`ApiClient::logout`]) forgets the session here at once; ending
+//!   it on the server only uses the tokens captured at that moment, so it never touches a sign-in made meanwhile.
 //! - Tokens, sign-in codes and PKCE verifiers never reach logs, `Debug` output or error messages.
 //!
 //! Use one client per server URL; sign out ([`ApiClient::logout`]) before signing in with another account.
@@ -19,6 +28,7 @@ pub mod error;
 pub mod google;
 pub mod types;
 
+use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -57,7 +67,8 @@ pub struct ClientOptions {
     pub timeout: Duration,
     /// Timeout of [`ApiClient::probe`].
     pub probe_timeout: Duration,
-    /// How long [`ApiClient::logout`] tries to reach the server before signing out locally anyway.
+    /// How long ending the session on the server ([`ApiClient::logout`], [`ApiClient::sign_out_detached`]) may
+    /// take before it is given up (the device is signed out anyway).
     pub logout_timeout: Duration,
 }
 
@@ -77,10 +88,14 @@ impl Default for ClientOptions {
 #[derive(Default)]
 struct Session {
     access: Option<Access>,
-    /// The latest refresh token (also in the credential store). `None` = read it from the store.
+    /// The latest refresh token this client knows (also in the credential store, which is read first: another app
+    /// instance may have rotated it). `None` = only in the store.
     refresh: Option<String>,
     /// Bumped by every sign-in and sign-out; a refresh started in an older epoch is discarded.
     epoch: u64,
+    /// The account this client last had a session of (from a sign-in or a refresh; `None` until the first one).
+    /// Kept after the session ends, so a later refresh never adopts another account's sign-in from the store.
+    user_id: Option<String>,
 }
 
 struct Access {
@@ -188,6 +203,82 @@ struct RefreshBody<'a> {
     refresh_token: &'a str,
 }
 
+/// Sends a request; any non-2xx answer becomes an [`ApiError`].
+async fn send_request(rb: RequestBuilder) -> Result<Response, ApiError> {
+    let resp = rb.send().await.map_err(network_error)?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let retry_after = resp
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let body = resp.bytes().await.unwrap_or_default();
+    Err(error::from_response(status.as_u16(), retry_after, &body))
+}
+
+/// Ends a session on the server with the tokens captured when this device signed out. Owns everything it needs and
+/// never writes anything back to the client or its credential store.
+struct Revocation {
+    http: reqwest::Client,
+    base: String,
+    access: Option<String>,
+    refresh: Option<String>,
+    timeout: Duration,
+}
+
+impl Revocation {
+    /// Best effort, at most `timeout`; failures are logged.
+    async fn run(self) {
+        if self.access.is_none() && self.refresh.is_none() {
+            return;
+        }
+        match tokio::time::timeout(self.timeout, self.revoke()).await {
+            Ok(Ok(())) => tracing::info!("the server ended the session"),
+            Ok(Err(e)) => {
+                tracing::info!(code = e.code(), "server sign-out failed; signed out here")
+            }
+            Err(_) => tracing::info!("server sign-out timed out; signed out here"),
+        }
+    }
+
+    /// `POST /v1/auth/logout` with the access token; when there is none or the server refuses it, one refresh with
+    /// the refresh token first (the new tokens serve only this logout).
+    async fn revoke(&self) -> Result<(), ApiError> {
+        if let Some(access) = &self.access {
+            match self.logout_with(access).await {
+                Err(ApiError::Unauthorized) if self.refresh.is_some() => {}
+                other => return other,
+            }
+        }
+        let Some(refresh) = &self.refresh else {
+            return Err(ApiError::NotSignedIn);
+        };
+        let resp = send_request(
+            self.http
+                .post(format!("{}/v1/auth/refresh", self.base))
+                .json(&RefreshBody {
+                    refresh_token: refresh,
+                }),
+        )
+        .await?;
+        let tokens: Tokens = decode(resp).await?;
+        self.logout_with(&tokens.access_token).await
+    }
+
+    async fn logout_with(&self, access: &str) -> Result<(), ApiError> {
+        send_request(
+            self.http
+                .post(format!("{}/v1/auth/logout", self.base))
+                .bearer_auth(access),
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
 impl ApiClient {
     /// A client for `server_url` (e.g. [`DEFAULT_SERVER_URL`]; `/v1/…` is appended per endpoint) that keeps the
     /// refresh token in `creds`.
@@ -293,6 +384,10 @@ impl ApiClient {
 
     /// Keeps fresh tokens. `epoch`: the epoch a refresh started in (discarded when a sign-in or sign-out happened
     /// meanwhile); `None` for a new sign-in, which starts a new epoch.
+    ///
+    /// A refresh that answers for another account than this session's (the credential store held another account's
+    /// sign-in, made by another app instance sharing the keychain) stores the rotated token for that instance but
+    /// ends this session ([`AuthState::Expired`], [`ApiError::SignedOut`]).
     pub(crate) fn accept(&self, tokens: &Tokens, epoch: Option<u64>) -> Result<(), ApiError> {
         let mut s = self.lock_session();
         match epoch {
@@ -304,6 +399,19 @@ impl ApiClient {
             // Still signed in until the app quits (the token is kept in memory).
             tracing::warn!("can't store the sign-in in the keychain: {e}");
         }
+        if epoch.is_some()
+            && s.user_id
+                .as_deref()
+                .is_some_and(|known| known != tokens.user.id)
+        {
+            tracing::warn!("the stored sign-in now belongs to another account; signed out here");
+            Self::drop_tokens(&mut s);
+            self.set_auth(AuthState::Expired);
+            return Err(ApiError::SignedOut {
+                reason: "another_account".into(),
+            });
+        }
+        s.user_id = Some(tokens.user.id.clone());
         let lifetime = tokens.expires_in.max(0) as u64;
         let margin = (lifetime / 4).min(30);
         s.access = Some(Access {
@@ -316,6 +424,25 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Drops the in-memory tokens and starts a new epoch (the caller holds the session lock and publishes the new
+    /// state).
+    fn drop_tokens(s: &mut Session) {
+        s.epoch += 1;
+        s.access = None;
+        s.refresh = None;
+    }
+
+    /// Drops every token (memory and credential store) and switches to `state` (the caller holds the session lock).
+    fn clear(&self, s: &mut Session, state: AuthState) -> Result<(), ApiError> {
+        Self::drop_tokens(s);
+        let deleted = self
+            .creds
+            .delete(&self.base)
+            .map_err(|e| ApiError::Credentials(e.0));
+        self.set_auth(state);
+        deleted
+    }
+
     /// Drops every token (memory and credential store) and switches to `state`; only if the session is still in
     /// `epoch` when given. Returns whether it did.
     fn forget(&self, state: AuthState, epoch: Option<u64>) -> Result<bool, ApiError> {
@@ -323,84 +450,128 @@ impl ApiClient {
         if epoch.is_some_and(|e| e != s.epoch) {
             return Ok(false);
         }
-        s.epoch += 1;
-        s.access = None;
-        s.refresh = None;
-        let deleted = self
-            .creds
-            .delete(&self.base)
-            .map_err(|e| ApiError::Credentials(e.0));
-        self.set_auth(state);
-        drop(s);
-        deleted.map(|()| true)
+        self.clear(&mut s, state).map(|()| true)
+    }
+
+    /// The server refused every refresh token in `presented`: ends the session here ([`AuthState::Expired`]) if it
+    /// is still in `epoch`. The credential store entry is deleted unless it now holds a token that was never
+    /// presented — another app instance's newer sign-in, which stays. Returns whether it ended the session.
+    fn expire(&self, epoch: u64, presented: &[String]) -> Result<bool, ApiError> {
+        let mut s = self.lock_session();
+        if s.epoch != epoch {
+            return Ok(false);
+        }
+        let foreign = matches!(self.creds.get(&self.base), Ok(Some(t)) if !presented.contains(&t));
+        if foreign {
+            Self::drop_tokens(&mut s);
+            self.set_auth(AuthState::Expired);
+            return Ok(true);
+        }
+        self.clear(&mut s, AuthState::Expired).map(|()| true)
+    }
+
+    /// The refresh token to present, and the session's epoch: the credential store's when it holds one (another app
+    /// instance sharing the keychain may have rotated the token since this client last did; it is remembered in
+    /// memory), else the one in memory.
+    fn refresh_token(&self) -> Result<(u64, String), ApiError> {
+        let mut s = self.lock_session();
+        let token = match self.creds.get(&self.base) {
+            Ok(Some(t)) => {
+                s.refresh = Some(t.clone());
+                Some(t)
+            }
+            Ok(None) => s.refresh.clone(),
+            Err(e) if s.refresh.is_some() => {
+                tracing::warn!("can't read the stored sign-in ({e}); using the one in memory");
+                s.refresh.clone()
+            }
+            Err(e) => return Err(ApiError::Credentials(e.0)),
+        };
+        match token {
+            Some(t) => Ok((s.epoch, t)),
+            None => {
+                if self.auth_state() == AuthState::SignedIn {
+                    self.set_auth(AuthState::SignedOut);
+                }
+                Err(ApiError::NotSignedIn)
+            }
+        }
+    }
+
+    /// After the server refused the tokens in `presented`: the credential store's token when it is another one
+    /// (another app instance rotated it in between) and the session is still in `epoch`; remembered in memory.
+    fn newer_stored_token(&self, epoch: u64, presented: &[String]) -> Option<String> {
+        let mut s = self.lock_session();
+        if s.epoch != epoch {
+            return None;
+        }
+        match self.creds.get(&self.base) {
+            Ok(Some(t)) if !presented.contains(&t) => {
+                s.refresh = Some(t.clone());
+                Some(t)
+            }
+            _ => None,
+        }
     }
 
     /// Sends a request; any non-2xx answer becomes an [`ApiError`].
     pub(crate) async fn send(&self, rb: RequestBuilder) -> Result<Response, ApiError> {
-        let resp = rb.send().await.map_err(network_error)?;
-        let status = resp.status();
-        if status.is_success() {
-            return Ok(resp);
-        }
-        let retry_after = resp
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok());
-        let body = resp.bytes().await.unwrap_or_default();
-        Err(error::from_response(status.as_u16(), retry_after, &body))
+        send_request(rb).await
     }
 
-    /// `POST /v1/auth/refresh`. The caller holds `refresh_lock`.
+    /// `POST /v1/auth/refresh` (see the module docs). The caller holds `refresh_lock`.
     async fn do_refresh(&self) -> Result<String, ApiError> {
-        let (epoch, remembered) = {
-            let s = self.lock_session();
-            (s.epoch, s.refresh.clone())
-        };
-        let refresh_token = match remembered {
-            Some(t) => t,
-            None => match self.creds.get(&self.base) {
-                Ok(Some(t)) => t,
-                Ok(None) => {
-                    if self.auth_state() == AuthState::SignedIn {
-                        self.set_auth(AuthState::SignedOut);
+        let (epoch, mut token) = self.refresh_token()?;
+        let mut presented: Vec<String> = Vec::with_capacity(2);
+        loop {
+            let res = self
+                .send(
+                    self.http
+                        .post(self.endpoint("/v1/auth/refresh"))
+                        .json(&RefreshBody {
+                            refresh_token: &token,
+                        }),
+                )
+                .await;
+            presented.push(token);
+            // A sign-in or sign-out that happened meanwhile wins: its session (or none) is the answer.
+            let current = || self.valid_access().ok_or(ApiError::NotSignedIn);
+            match res {
+                Ok(resp) => {
+                    let tokens: Tokens = decode(resp).await?;
+                    return match self.accept(&tokens, Some(epoch)) {
+                        Ok(()) => Ok(tokens.access_token),
+                        Err(e @ ApiError::SignedOut { .. }) => Err(e),
+                        Err(_) => current(),
+                    };
+                }
+                Err(
+                    e @ (ApiError::InvalidToken | ApiError::TokenReused | ApiError::Unauthorized),
+                ) => {
+                    let reason = e.code();
+                    if presented.len() == 1 {
+                        if let Some(newer) = self.newer_stored_token(epoch, &presented) {
+                            tracing::info!(
+                                reason,
+                                "the stored sign-in was renewed elsewhere; refreshing with it"
+                            );
+                            token = newer;
+                            continue;
+                        }
                     }
-                    return Err(ApiError::NotSignedIn);
+                    match self.expire(epoch, &presented) {
+                        Ok(true) => {
+                            tracing::warn!(reason, "the server ended the session; signed out")
+                        }
+                        Ok(false) => return current(),
+                        Err(e) => tracing::warn!(reason, "signed out, but {e}"),
+                    }
+                    return Err(ApiError::SignedOut {
+                        reason: reason.to_string(),
+                    });
                 }
-                Err(e) => return Err(ApiError::Credentials(e.0)),
-            },
-        };
-        let res = self
-            .send(
-                self.http
-                    .post(self.endpoint("/v1/auth/refresh"))
-                    .json(&RefreshBody {
-                        refresh_token: &refresh_token,
-                    }),
-            )
-            .await;
-        // A sign-in or sign-out that happened meanwhile wins: its session (or none) is the answer.
-        let current = || self.valid_access().ok_or(ApiError::NotSignedIn);
-        match res {
-            Ok(resp) => {
-                let tokens: Tokens = decode(resp).await?;
-                match self.accept(&tokens, Some(epoch)) {
-                    Ok(()) => Ok(tokens.access_token),
-                    Err(_) => current(),
-                }
+                Err(e) => return Err(e),
             }
-            Err(e @ (ApiError::InvalidToken | ApiError::TokenReused | ApiError::Unauthorized)) => {
-                let reason = e.code();
-                match self.forget(AuthState::Expired, Some(epoch)) {
-                    Ok(true) => tracing::warn!(reason, "the server ended the session; signed out"),
-                    Ok(false) => return current(),
-                    Err(e) => tracing::warn!(reason, "signed out, but {e}"),
-                }
-                Err(ApiError::SignedOut {
-                    reason: reason.to_string(),
-                })
-            }
-            Err(e) => Err(e),
         }
     }
 
@@ -466,26 +637,52 @@ impl ApiClient {
         Ok(decode::<UserEnvelope>(resp).await?.user)
     }
 
-    /// Signs out: `POST /v1/auth/logout` when signed in (best effort, at most `logout_timeout`: offline or a server
-    /// error is logged and ignored), then always deletes the local credentials and switches to
-    /// [`AuthState::SignedOut`]. Fails only when the credential store can't delete the token (the client is signed
-    /// out anyway).
+    /// Signs out and waits for the server: like [`ApiClient::sign_out_detached`], then ends the session on the
+    /// server before returning (best effort, at most `logout_timeout`). Fails only when the credential store can't
+    /// delete the token (the client is signed out anyway).
     pub async fn logout(&self) -> Result<(), ApiError> {
-        if self.auth_state() == AuthState::SignedIn {
-            let server = tokio::time::timeout(
-                self.logout_timeout,
-                self.authed(Method::POST, "/v1/auth/logout", None),
-            )
-            .await;
-            match server {
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => {
-                    tracing::info!(code = e.code(), "server sign-out failed; signed out here")
-                }
-                Err(_) => tracing::info!("server sign-out timed out; signed out here"),
-            }
+        let (forgotten, revocation) = self.sign_out_now();
+        revocation.run().await;
+        forgotten
+    }
+
+    /// Signs out on this device at once — the tokens are gone from memory and from the credential store and the
+    /// state is [`AuthState::SignedOut`] when this returns — and returns the server half, to run in the background:
+    /// `POST /v1/auth/logout` with the access token captured now (when there is none or the server refuses it, one
+    /// refresh with the captured refresh token first), at most `logout_timeout`, failures logged. The future never
+    /// touches this client or its credential store, so a sign-in made meanwhile keeps its session. A credential store
+    /// that can't delete the token is logged (the client is signed out anyway).
+    pub fn sign_out_detached(&self) -> impl Future<Output = ()> + Send + 'static {
+        let (forgotten, revocation) = self.sign_out_now();
+        if let Err(e) = forgotten {
+            tracing::warn!("signed out, but {e}");
         }
-        self.forget(AuthState::SignedOut, None).map(|_| ())
+        revocation.run()
+    }
+
+    /// Forgets the session (memory and credential store, [`AuthState::SignedOut`]) and captures what ending it on
+    /// the server needs: the access token, and the refresh token (the store's, else the one in memory).
+    fn sign_out_now(&self) -> (Result<(), ApiError>, Revocation) {
+        let mut s = self.lock_session();
+        let (access, refresh) = if self.auth_state() == AuthState::SignedIn {
+            let refresh = match self.creds.get(&self.base) {
+                Ok(Some(t)) => Some(t),
+                _ => s.refresh.clone(),
+            };
+            (s.access.as_ref().map(|a| a.token.clone()), refresh)
+        } else {
+            (None, None)
+        };
+        let forgotten = self.clear(&mut s, AuthState::SignedOut);
+        drop(s);
+        let revocation = Revocation {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            access,
+            refresh,
+            timeout: self.logout_timeout,
+        };
+        (forgotten, revocation)
     }
 
     /// Signs out on this device only (no server call).

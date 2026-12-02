@@ -241,6 +241,25 @@ another program holds; the role's password is set with that session's statement 
 PostgreSQL's log; backups are written to a temp file and renamed only on success, so a failed dump never replaces a
 good one or triggers the cleanup, which only touches `workdesk-*.dump` in its own folder.
 
+**D45 — The keychain's refresh token comes first.** Two app instances share the keychain; presenting a token the
+other one already rotated would make the server revoke the shared session and sign both out. A refresh uses the
+keychain's token, retries once if it changed meanwhile, deletes only a token it actually tried, and never adopts a
+token of another account (that would feed another account's records into this database).
+
+**D46 — Sign-out is local and immediate.** The token is forgotten and the app is back on the local profile before
+anything goes over the network; the server session is ended in the background with the tokens captured at that
+moment, so a silent network never keeps the user waiting or signed in, and a new sign-in is never touched by it.
+
+**D47 — Copying local data never brings back a purged task.** A purge of a task this device never had leaves no
+trace, and the copy's newer HLC would win over the server's tombstone. The copy skips tasks whose purge the same
+cycle's pull carried, and those in `sync_purged`. Known gap: if the app stops between that pull and the copy, the
+copy runs in the next cycle without the purge list (the case needs a purge, a crash at that moment and a second copy
+of the same local data).
+
+**D48 — Defaults never outrank a real edit.** Seeded rows carry the lowest HLC, so a device that seeds an account late
+(the first device's seed had not reached the server yet) cannot overwrite a rename made elsewhere; two identical
+seeds settle by device id.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

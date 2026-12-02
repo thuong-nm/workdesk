@@ -268,6 +268,14 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
   keychain (service `io.github.thuongnm.workdesk`, one entry per server URL); the access token stays in memory.
   Where no keychain is available, the refresh token is kept in memory only (the user signs in again after a
   restart) and the app says so. Tokens never appear in logs or error messages.
+- Several app instances on one computer share the keychain entry, and every refresh rotates the token. A refresh
+  therefore presents the **keychain's** refresh token when it holds one (the one in memory only when it holds none
+  or can't be read), so an instance never presents a token another instance has already rotated (which would make
+  the server revoke the session for both). When the server refuses the token (`invalid_token` / `token_reused`) and
+  the keychain now holds a different one (rotated or replaced in between), the refresh is retried once with it.
+  Giving up deletes the keychain entry only if it still holds a token this instance presented. A refresh that
+  answers for another account than the session's (another instance signed in with another account) ends this
+  instance's session and leaves the keychain entry to that sign-in.
 
 ## Local schema (migration `0003_sync.sql`)
 
@@ -304,11 +312,16 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 - After the **first successful pull** of an account database (`first_pull_done` not yet set):
   - if the server had **no records at all** for the account (the pull cursor is still 0 once the first pull has
     completed — not "this page was empty", so a first pull interrupted after staging some pages never seeds on
-    resume), the account is new: the client writes the workspace row ("Personal", stamped normally) and seeds the
-    default columns and types (`DEFAULT_COLUMNS`, `DEFAULT_TYPES`);
+    resume), the account is new: the client writes the workspace row ("Personal") and seeds the default columns
+    and types (`DEFAULT_COLUMNS`, `DEFAULT_TYPES`);
   - the seeded rows get **deterministic ids**: UUID v5 with the workspace id as namespace and
     `"board_columns/<name>"` / `"board_task_types/<name>"` as name. Two devices that sign in to the same new
     account at the same moment therefore create the *same* rows, which merge into 5 columns, never 10;
+  - the seeded rows (workspace row included) carry the **lowest HLC** `000000000000000-00000`, `dirty = 1` (they are
+    pushed), `version = 1` and this database's device id, written with stamping suppressed. Any real edit, made
+    anywhere, therefore outranks a default: a device that seeded but could not push and then renamed a column keeps
+    its rename even when another device seeds the still-empty account later. Two devices' seeds tie on the HLC and
+    are settled by the device id (same ids, same names);
   - then `first_pull_done` is set, and a pending import (below) runs.
 - The local database keeps its behaviour: seeded on first run with random ids.
 
@@ -324,6 +337,12 @@ right after the first successful pull (so the account's existing names are known
   with its own id;
 - tasks are copied with their own ids (trash included), with `column_id`, `type_id` and assignees mapped; a task id
   that already exists in the account is left alone, so a repeated copy never duplicates anything;
+- a task the account **deleted for good** is never copied back: the copy would carry a newer HLC than the purge and
+  bring the task back everywhere. A pulled purge of a task that has no row here leaves no trace in the database, so
+  the apply step reports the ids of the `board_tasks` purge records (`data: null`) it applied or ignored, in memory,
+  and the engine hands that set to the copy, which skips those ids — as well as ids waiting in `sync_purged`. The
+  first complete pull always starts from seq 0 and its whole inbox is applied in one transaction right before the
+  copy, so the set holds every purge of the account;
 - the copy is ordinary writes in one transaction (stamped and pushed by the triggers); the local database is not
   changed.
 
@@ -380,6 +399,11 @@ When a cycle wrote anything, the app's own connection sees `PRAGMA data_version`
 
 ## Sign out
 
-`POST /v1/auth/logout` (best effort: offline sign-out still completes), delete the refresh token from the keychain,
-stop the scheduler, set `active_user_id` to `null`. The account database stays on disk; signing in again with the
-same account reopens it and continues from its cursor (no prompt, nothing duplicated).
+Stop the scheduler, then sign out **on this device at once**: drop the tokens from memory and delete the refresh
+token from the keychain, set `active_user_id` to `null` and switch to the local profile — without waiting for the
+network. The server session is ended in the background: `POST /v1/auth/logout` with the access token captured at
+sign-out (when there is none or the server refuses it, one refresh with the captured refresh token first), best
+effort and bounded by a timeout; it never writes anything back, so a sign-in made meanwhile keeps its new session.
+Quitting before it finished leaves at most a server session that is never used again and expires. The same applies
+to a session the app drops (a cancelled or abandoned sign-in). The account database stays on disk; signing in again
+with the same account reopens it and continues from its cursor (no prompt, nothing duplicated).

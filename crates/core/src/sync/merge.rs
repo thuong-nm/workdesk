@@ -5,7 +5,7 @@
 //! Every function runs on the sync engine's own connection.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -31,7 +31,7 @@ pub(crate) struct DirtyKey {
 }
 
 /// What applying the inbox did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ApplyStats {
     /// Remote versions written (inserts and updates, soft deletes included).
     pub applied: usize,
@@ -47,6 +47,11 @@ pub(crate) struct ApplyStats {
     pub skipped: usize,
     /// Assignee ids skipped because the person is unknown here.
     pub unknown_assignees: usize,
+    /// Ids of the tasks whose purge record (`data: null`) was applied or ignored. A purge of a task that has no row
+    /// here leaves no trace in the database, so this is what keeps the copy of the local profile, which runs right
+    /// after the first complete pull, from bringing such a task back (`docs/sync-protocol.md` → Copying local data
+    /// into an account).
+    pub purged_tasks: HashSet<String>,
 }
 
 /// What applying a push response did.
@@ -518,6 +523,12 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
         let mut parked: Vec<(i64, SyncRecord)> = Vec::new();
         for (_, seq, rec) in todo {
             let outcome = merge_one(tx, &workspace_id, &own_device, &rec, &mut stats)?;
+            if rec.entity == "board_tasks"
+                && rec.is_purge()
+                && !matches!(outcome, Outcome::Skipped | Outcome::Parked)
+            {
+                stats.purged_tasks.insert(rec.id.clone());
+            }
             match outcome {
                 Outcome::Applied => stats.applied += 1,
                 Outcome::Purged => stats.purged += 1,
@@ -569,9 +580,16 @@ pub fn seed_id(workspace_id: &str, table: &str, name: &str) -> String {
 
 /// After the first successful pull of an account database: when the account turned out to be new (the server
 /// had no record at all), writes the workspace row and seeds the default board with deterministic ids; then sets
-/// `first_pull_done`. Ordinary stamped writes, one transaction. Returns whether it seeded.
+/// `first_pull_done`. One transaction. Returns whether it seeded.
+///
+/// The seeded rows carry the **lowest** HLC ([`Hlc::ZERO`]; dirty, so they are pushed; version 1; this device's
+/// id), written with stamping suppressed: any real edit, made anywhere, outranks a default — e.g. a column renamed
+/// on a device whose seed was never pushed is not undone by another device seeding the still-empty account later.
+/// Two devices' seeds have the same ids and names and tie on the HLC; the device id settles them.
 pub(crate) fn finish_first_pull(store: &mut Store) -> Result<bool> {
     let ws = store.workspace_id().to_string();
+    let device = state::device_id(store)?;
+    let _quiet = store.sync_suppression().suppress();
     store.write(|tx| {
         if state::get(tx, state::FIRST_PULL_DONE)?.is_some() {
             return Ok(false);
@@ -580,12 +598,26 @@ pub(crate) fn finish_first_pull(store: &mut Store) -> Result<bool> {
         let new_account = cursor == 0;
         if new_account {
             let now = crate::now_ms();
+            let zero = Hlc::ZERO.to_string();
+            // Over the placeholder row only (never over a real version).
             tx.execute(
-                "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?1, 'Personal', ?2, ?2)
-                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at",
-                params![ws, now],
+                "INSERT INTO workspaces (id, name, created_at, updated_at, hlc, dirty, version, device_id)
+                 VALUES (?1, 'Personal', ?2, ?2, ?3, 1, 1, ?4)
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at,
+                     hlc = excluded.hlc, dirty = 1, version = 1, device_id = excluded.device_id
+                 WHERE workspaces.hlc IN ('', ?3)",
+                params![ws, now, zero, device],
             )?;
-            crate::board::seed_with_ids(tx, &ws, |table, name| seed_id(&ws, table, name))?;
+            let seeded =
+                crate::board::seed_with_ids(tx, &ws, |table, name| seed_id(&ws, table, name))?;
+            for (table, id) in seeded {
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET hlc = ?2, dirty = 1, version = 1, device_id = ?3 WHERE id = ?1"
+                    ),
+                    params![id, zero, device],
+                )?;
+            }
             tracing::info!(workspace = %ws, "new account: seeded the default board");
         }
         state::set(tx, state::FIRST_PULL_DONE, "1")?;

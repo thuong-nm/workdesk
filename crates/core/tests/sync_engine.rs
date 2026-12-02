@@ -208,6 +208,66 @@ async fn two_new_devices_that_both_pulled_first_still_get_five_columns() {
 }
 
 #[tokio::test]
+async fn a_default_seeded_later_never_beats_an_edit_made_earlier() {
+    let server = FakeServer::new();
+    let mut a = device(&server);
+    let b = device(&server);
+    // A finds the account empty and seeds it, but can't push.
+    server.state().push_offline = true;
+    assert_eq!(a.engine.sync_once().await.unwrap_err().code(), "offline");
+    // The seeded rows carry the lowest HLC, this device's id, version 1, and wait to be pushed.
+    let me = a.state("device_id").unwrap();
+    let zero = Hlc::ZERO.to_string();
+    for table in ["workspaces", "board_columns", "board_task_types"] {
+        let stamps: Vec<(String, i64, i64, String)> = {
+            let db = a.peek();
+            let mut stmt = db
+                .prepare(&format!(
+                    "SELECT hlc, dirty, version, device_id FROM {table}"
+                ))
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap();
+            rows.collect::<Result<_, _>>().unwrap()
+        };
+        assert!(!stamps.is_empty(), "{table}");
+        for s in stamps {
+            assert_eq!(s, (zero.clone(), 1, 1, me.clone()), "{table}");
+        }
+    }
+    // Still offline, A renames a default column.
+    board::rename_column(&mut a.app, "Pending", "Inbox").unwrap();
+
+    // Later, B signs in to the still empty account and seeds it too; its defaults reach the server first.
+    server.state().push_offline = false;
+    assert!(b.sync().await.seeded);
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+
+    let pending_id = seed_id(&server.workspace_id, "board_columns", "Pending");
+    for d in [&a, &b] {
+        let cols = board::list_columns(&d.app).unwrap();
+        assert_eq!(column_names(&d.app)[0], "Inbox", "the rename wins");
+        assert_eq!(cols[0].id, pending_id);
+        assert_eq!(cols.len(), 5);
+        assert_eq!(board::list_types(&d.app).unwrap().len(), 4);
+        assert_eq!(sync::pending_changes(&d.app).unwrap(), 0);
+    }
+    assert_eq!(
+        server
+            .record("board_columns", &pending_id)
+            .unwrap()
+            .data
+            .unwrap()["name"],
+        json!("Inbox")
+    );
+    assert_eq!(server.live("board_columns").len(), 5);
+    assert_same_data(&a, &b);
+}
+
+#[tokio::test]
 async fn the_same_task_edited_offline_on_both_devices_converges_in_either_order() {
     for a_first in [true, false] {
         let server = FakeServer::new();

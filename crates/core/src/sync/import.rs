@@ -3,10 +3,12 @@
 //!
 //! Columns, types and people are matched **by name** (trimmed, case-insensitive: [`crate::text::name_key`])
 //! against the account's live rows; a match reuses the account's row, anything else is copied with its own id.
-//! Tasks keep their ids (trash included), so a repeated copy never duplicates anything. The copy is made of
-//! ordinary writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
+//! Tasks keep their ids (trash included), so a repeated copy never duplicates anything — and a task the account
+//! deleted for good (a purge pulled by the same sync cycle, or one waiting in `sync_purged`) is never copied back:
+//! the copy would carry a newer HLC than the purge and resurrect the task everywhere. The copy is made of ordinary
+//! writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -56,6 +58,8 @@ pub struct ImportReport {
     pub tasks_copied: usize,
     /// Tasks whose id the account already has (left alone).
     pub tasks_skipped: usize,
+    /// Tasks the account deleted for good (left out, so they don't come back).
+    pub tasks_purged: usize,
 }
 
 fn count(conn: &Connection, sql: &str, ws: &str) -> Result<u64> {
@@ -332,7 +336,25 @@ fn merge_named(
     Ok(map)
 }
 
-fn copy_into(conn: &Connection, ws: &str, src: &LocalData) -> Result<ImportReport> {
+/// Whether a purge of this task waits in `sync_purged` (deleted for good here, not pushed yet).
+fn purged_here(conn: &Connection, task_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sync_purged WHERE entity = 'board_tasks' AND id = ?1",
+            [task_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// `purged`: ids of tasks the account deleted for good, as the apply step of this cycle saw them.
+fn copy_into(
+    conn: &Connection,
+    ws: &str,
+    src: &LocalData,
+    purged: &HashSet<String>,
+) -> Result<ImportReport> {
     let mut r = ImportReport::default();
     let columns = merge_named(
         conn,
@@ -365,6 +387,10 @@ fn copy_into(conn: &Connection, ws: &str, src: &LocalData) -> Result<ImportRepor
     for t in &src.tasks {
         if exists(conn, "board_tasks", &t.id)? {
             r.tasks_skipped += 1;
+            continue;
+        }
+        if purged.contains(&t.id) || purged_here(conn, &t.id)? {
+            r.tasks_purged += 1;
             continue;
         }
         // A task whose local column is gone (it can only be in the trash) goes to the default column.
@@ -423,6 +449,15 @@ fn copy_into(conn: &Connection, ws: &str, src: &LocalData) -> Result<ImportRepor
 /// Copies the local profile into an account database (see the module docs) and clears `pending_import`, in one
 /// transaction of ordinary (stamped) writes. Copying again only adds what is new.
 pub fn copy_local_into_account(local: &Store, account: &mut Store) -> Result<ImportReport> {
+    copy_local(local, account, &HashSet::new())
+}
+
+/// [`copy_local_into_account`], also leaving out the tasks in `purged` (see [`ImportReport::tasks_purged`]).
+fn copy_local(
+    local: &Store,
+    account: &mut Store,
+    purged: &HashSet<String>,
+) -> Result<ImportReport> {
     if account.account_workspace_id()?.is_none() {
         return Err(Error::Invalid(
             "Local data can only be copied into an account's database.".into(),
@@ -436,7 +471,7 @@ pub fn copy_local_into_account(local: &Store, account: &mut Store) -> Result<Imp
     let src = read_local(local)?;
     let ws = account.workspace_id().to_string();
     let report = account.write(|tx| {
-        let report = copy_into(tx, &ws, &src)?;
+        let report = copy_into(tx, &ws, &src, purged)?;
         state::remove(tx, state::PENDING_IMPORT)?;
         Ok(report)
     })?;
@@ -445,10 +480,13 @@ pub fn copy_local_into_account(local: &Store, account: &mut Store) -> Result<Imp
 }
 
 /// Runs a pending copy of the local profile at `local_db` (the sync engine, after the first successful pull).
-/// A missing local database means there is nothing to copy.
+/// `purged`: the tasks whose purge the apply step of this cycle saw — the first complete pull starts from 0 and is
+/// applied in one go right before, so it holds every task the account deleted for good. A missing local database
+/// means there is nothing to copy.
 pub(crate) fn run_pending_import(
     account: &mut Store,
     local_db: &Path,
+    purged: &HashSet<String>,
 ) -> Result<Option<ImportReport>> {
     if !pending_import(account)? || !state::first_pull_done(account)? {
         return Ok(None);
@@ -458,5 +496,5 @@ pub(crate) fn run_pending_import(
         return Ok(Some(ImportReport::default()));
     }
     let local = Store::open(local_db)?;
-    copy_local_into_account(&local, account).map(Some)
+    copy_local(&local, account, purged).map(Some)
 }
