@@ -38,6 +38,24 @@ jobs:
   rust:
     name: Rust (fmt, clippy, tests)
     runs-on: ubuntu-latest
+    # The sync server's tests (crates/server) and the end-to-end tests (crates/e2e) need PostgreSQL: each test
+    # creates its own throwaway database there. WORKDESK_TEST_REQUIRE_DB makes a missing database fail the job
+    # instead of skipping those tests.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      WORKDESK_TEST_REQUIRE_DB: '1'
     steps:
       - uses: actions/checkout@v7
       - name: Linux build dependencies (WebKitGTK for the Tauri app crate)
