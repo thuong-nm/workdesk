@@ -1,0 +1,407 @@
+---
+version: alpha
+name: workdesk-sketchnote
+description: >-
+  A bullet-journal notebook you work in every day: cream paper, one ink colour for every stroke, highlighter
+  swashes for emphasis and hand-drawn shapes — but body text stays plain, readable Nunito and the density is that
+  of a real tool. Signature moves: irregular "wobbly" CSS borders picked per item, hard offset ink shadows, a
+  20px dot grid behind the board, small rough.js doodles (underlines, checkboxes, icons, empty-state drawings).
+
+# Paper theme ("paper"). Every value is a ROLE; a future "chalkboard" theme redefines the same roles
+# (src/styles/themes.css), so no component may assume a light background.
+colors:
+  canvas: "#fbf7ee"            # page / board paper (cream)
+  surface: "#fffdf8"           # cards, panels, dialogs, inputs' paper
+  surface-sunken: "#f3eee2"    # column background, sidebar (notebook spine)
+  ink: "#26221f"               # all text and EVERY stroke (borders, icons, shadows) — never pure black
+  ink-muted: "#6b635a"         # captions, counts, placeholders, input underline
+  ink-faint: "#a59c8f"         # pencil: dot grid, secondary rules, Pending dot — never text
+  on-ink: "#fbf7ee"            # text on an ink fill (primary button)
+  on-highlight: "#26221f"      # text on any highlighter swash (always ink in paper)
+  highlight-yellow: "#ffe27a"  # selected nav item, focused input, prose headings, Waiting confirm, "yellow"
+  highlight-blue: "#a9d4ff"    # Inprocess, "blue"
+  highlight-green: "#b6e3b0"   # Done, "green"
+  highlight-pink: "#ffb8c6"    # "pink"
+  highlight-orange: "#ffc98a"  # "orange"
+  highlight-pencil: "#e4ded2"  # graphite swash for the "pencil" role (badges)
+  highlight-red: "#ffb3a7"     # light red swash for the "red" role (badges) — ink text stays readable
+  status-red: "#d9483b"        # red ink: Blocking dot, destructive icon strokes — never body text
+  danger: "#b3372b"            # error and destructive TEXT (darker red ink, ≥ 4.5:1)
+  shadow: "#26221f"            # hard offset shadow colour (= ink in paper)
+  scrim: "#26221f59"           # modal backdrop (ink at 35 %)
+
+typography:
+  module-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.15 }
+  section-title: { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 22px, fontWeight: 400, lineHeight: 1.2 }
+  column-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 20px, fontWeight: 400, lineHeight: 1.2 }
+  label:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 17px, fontWeight: 400, lineHeight: 1.2 }
+  badge:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 15px, fontWeight: 400, lineHeight: 1.1 }
+  pencil-note:   { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 16px, fontWeight: 400, lineHeight: 1.2 }
+  card-title:    { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 15px, fontWeight: 600, lineHeight: 1.35 }
+  body:          { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 14px, fontWeight: 400, lineHeight: 1.5 }
+  body-strong:   { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 14px, fontWeight: 600, lineHeight: 1.5 }
+  caption:       { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 12px, fontWeight: 400, lineHeight: 1.4 }
+  initials:      { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 11px, fontWeight: 600, lineHeight: 1 }
+  prose:         { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.6 }
+  prose-h1:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.2 }
+  prose-h2:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 23px, fontWeight: 400, lineHeight: 1.25 }
+  prose-h3:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 19px, fontWeight: 400, lineHeight: 1.3 }
+  code:          { fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 13px, fontWeight: 400, lineHeight: 1.5 }
+
+# Hand-drawn shapes: the browser scales these radii down proportionally to the box, which is what makes the edge
+# look drawn. Items pick sketch-1..4 by a hash of their id (stable per item, varied across the board).
+rounded:
+  none: "0px"
+  sketch-1: "255px 15px 225px 15px / 15px 225px 15px 255px"
+  sketch-2: "15px 255px 15px 225px / 225px 15px 255px 15px"
+  sketch-3: "225px 25px 205px 15px / 25px 205px 15px 225px"
+  sketch-4: "20px 225px 30px 255px / 245px 20px 225px 30px"
+  swash: "6px 14px 8px 12px / 12px 6px 14px 8px"           # highlighter swash behind a word
+  blob: "50% 46% 52% 48% / 48% 52% 46% 54%"               # hand-drawn circle (avatars, status dots)
+  sheet: "22px 0px 0px 16px / 255px 0px 0px 225px"         # full-height side sheet: only the free (left) edge wobbles
+
+# One 4px scale (Tailwind keys) plus named layout measures. No other lengths in components.
+spacing:
+  "0": "0px"
+  px: "1px"
+  half: "2px"
+  "1": "4px"
+  "1h": "6px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "5": "20px"
+  "6": "24px"
+  "8": "32px"
+  "10": "40px"
+  "12": "48px"
+  "16": "64px"
+  "24": "96px"
+  "32": "128px"
+  "40": "160px"
+  "48": "192px"
+  "64": "256px"
+  "72": "288px"
+  avatar: "24px"
+  control-sm: "32px"           # icon buttons, small buttons, single-line fields
+  control: "36px"              # buttons
+  sidebar: "212px"
+  column: "288px"
+  panel: "460px"
+  dialog: "440px"
+  prose: "720px"
+
+components:
+  task-card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.card-title}"
+    rounded: "{rounded.sketch-1} … {rounded.sketch-4} (hash of id)"
+    border: 2px solid ink
+    shadow: 3px 3px 0 shadow
+    padding: 12px
+  column:
+    backgroundColor: "{colors.surface-sunken}"
+    typography: "{typography.column-title}"
+    rounded: "{rounded.sketch-2}"
+    width: "{spacing.column}"
+    padding: 12px
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.on-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sketch-3}"
+    padding: 6px 16px
+  button-secondary:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sketch-1}"
+    padding: 6px 16px
+  input:
+    backgroundColor: transparent
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    border: 1.5px underline ink-muted; focus 2px ink + highlight-yellow swash
+  badge:
+    backgroundColor: "highlight-<role>"
+    textColor: "{colors.on-highlight}"
+    typography: "{typography.badge}"
+    rounded: "{rounded.swash}"
+  avatar:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.initials}"
+    rounded: "{rounded.blob}"
+    size: "{spacing.avatar}"
+  sidebar-item:
+    textColor: "{colors.ink}"
+    typography: "{typography.label}"
+    selected: highlight-yellow swash behind the label
+---
+
+# Workdesk — sketch-note design system
+
+## Overview
+
+Workdesk is an offline personal workspace that should feel like opening your own bullet journal: cream paper, a
+single ink pen, a few highlighters, quick doodles in the margin. It is still a tool used all day, so the hand-drawn
+character lives in the **frame** (borders, shadows, headings, labels, icons, small drawings) while the **content**
+(task titles, descriptions, inputs) is set in a calm, highly legible sans.
+
+Key characteristics
+
+- **One ink, one stroke.** Every border, icon, underline and shadow is `ink`, 2px (1.5px for small marks).
+- **Wobbly but cheap borders.** Hand-drawn edges come from four asymmetric `border-radius` shapes (`sketch-1..4`)
+  picked by a hash of the item id — pure CSS, so hundreds of cards stay fast and drag smoothly.
+- **Hard shadows.** `3px 3px 0` ink, never blurred. Things lift (4px) on hover and press down (1px) when clicked.
+- **Highlighters are for emphasis only.** A swash behind a word (type badge, selected nav item, focused field,
+  prose headings) or a status dot — never a large filled area; at most one swash per card.
+- **Handwriting for the frame, sans for the content.** Patrick Hand for titles, column names, buttons, badges;
+  Nunito for everything people read at length; JetBrains Mono for code.
+- **Real pen strokes only where they are small.** rough.js (fixed seeds, memoised path data) draws column
+  underlines, checkboxes, arrows, icons and empty-state illustrations — never card borders, never filters over text.
+- **Role tokens, themeable.** Components reference roles (`canvas`, `surface`, `ink`, `highlight-*`), wired through
+  CSS variables, so a "chalkboard" theme is just another set of variable values.
+
+## Colors
+
+All values are paper-theme values. In code they exist only as CSS variables `--wd-color-<role>`
+(`src/styles/tokens.generated.css`) and Tailwind colours (`bg-surface`, `text-ink`, `border-ink`,
+`bg-highlight-yellow` …) that point at those variables. No component contains a hex/rgb value
+(`pnpm lint` → `scripts/check-design.mjs`).
+
+| Token | Value | Used for | Never for |
+|---|---|---|---|
+| `canvas` | `#fbf7ee` | app paper, board background under the dot grid | — |
+| `surface` | `#fffdf8` | cards, detail panel, dialogs, toasts, secondary buttons | large tinted areas |
+| `surface-sunken` | `#f3eee2` | columns, sidebar (notebook spine), code blocks | cards |
+| `ink` | `#26221f` | all text, all strokes, primary-button fill, shadows, focus outline | — (no `#000`) |
+| `ink-muted` | `#6b635a` | captions, counts, placeholders, timestamps, input underline | headings |
+| `ink-faint` | `#a59c8f` | dot grid, secondary rules, Pending ("pencil") dot | **any text** (2.5:1) |
+| `on-ink` | `#fbf7ee` | text/icons on an ink fill | — |
+| `on-highlight` | `#26221f` | text on a highlighter swash (always ink in paper) | — |
+| `highlight-yellow` | `#ffe27a` | selected nav, focused field, prose heading underline, Waiting confirm, role `yellow` | backgrounds of whole regions |
+| `highlight-blue` | `#a9d4ff` | Inprocess, role `blue` | " |
+| `highlight-green` | `#b6e3b0` | Done, role `green` | " |
+| `highlight-pink` | `#ffb8c6` | role `pink` | " |
+| `highlight-orange` | `#ffc98a` | role `orange` | " |
+| `highlight-pencil` | `#e4ded2` | badge swash for role `pencil` (graphite) | " |
+| `highlight-red` | `#ffb3a7` | badge swash for role `red` | " |
+| `status-red` | `#d9483b` | Blocking dot, destructive icon strokes | text (3.98:1 on canvas) |
+| `danger` | `#b3372b` | error messages, "Delete" labels | fills |
+| `shadow` | `#26221f` | hard offset shadows | — |
+| `scrim` | `#26221f59` | modal backdrop | — |
+
+### Palette roles (data `Color`) → tokens
+
+Columns and task types store a palette **role**, never a colour. The UI maps it:
+
+| Role | Swash behind text (badge) | Status dot fill | Default column |
+|---|---|---|---|
+| `pencil` | `highlight-pencil` | `ink-faint` | Pending |
+| `blue` | `highlight-blue` | `highlight-blue` | Inprocess |
+| `yellow` | `highlight-yellow` | `highlight-yellow` | Waiting confirm |
+| `green` | `highlight-green` | `highlight-green` | Done |
+| `pink` | `highlight-pink` | `highlight-pink` | — |
+| `orange` | `highlight-orange` | `highlight-orange` | — |
+| `red` | `highlight-red` | `status-red` | Blocking |
+
+Every dot also has a 1.5px `ink` outline, so even the pale yellow dot is visible on paper (non-text contrast
+comes from the outline, ≥ 14:1).
+
+### Contrast (WCAG 2.x, computed by `scripts/check-contrast.mjs`, part of `pnpm lint`)
+
+Minimum for every text/background pair is 4.5:1. Values from the generated tokens:
+
+| Text | Background | Ratio |
+|---|---|---|
+| ink | canvas | 14.76 |
+| ink | surface | 15.52 |
+| ink | surface-sunken | 13.63 |
+| ink-muted | canvas | 5.52 |
+| ink-muted | surface | 5.81 |
+| ink-muted | surface-sunken | 5.10 |
+| on-ink | ink | 14.76 |
+| on-highlight | highlight-yellow | 12.33 |
+| on-highlight | highlight-blue | 10.18 |
+| on-highlight | highlight-green | 10.97 |
+| on-highlight | highlight-pink | 9.71 |
+| on-highlight | highlight-orange | 10.50 |
+| on-highlight | highlight-pencil | 11.78 |
+| on-highlight | highlight-red | 9.21 |
+| danger | canvas | 5.61 |
+| danger | surface | 5.91 |
+| danger | surface-sunken | 5.19 |
+
+Consequences: placeholders use `ink-muted` (not `ink-faint`, which the brief suggested but measures 2.53:1);
+`status-red` is a stroke/dot colour only and red text uses `danger`.
+
+## Typography
+
+Families (all bundled with the app through `@fontsource/*` — no network fonts; CSP `font-src 'self' data:`):
+
+- **Patrick Hand** 400 — module titles, column names, button labels, badges, section headings, pencil notes.
+- **Nunito** 400 / 600 — card titles, descriptions, inputs, captions, prose.
+- **JetBrains Mono** 400 — inline code and code blocks.
+
+Vietnamese check (string "Đặng Thuỳ Trâm ưỡn ẹo ở Huế", checked with fontkit against the woff2 files the app imports,
+simulating the browser's `unicode-range` selection): **all three families have every glyph in NFC** — the
+`vietnamese` subset file supplies ặ ỳ â ư ỡ ẹ ở ế, `latin-ext` supplies Đ. The fontsource subsets do **not** map the
+combining marks U+0302, U+0306, U+031B used by decomposed (NFD) input, so the UI normalises every string to NFC at
+the API boundary (`src/lib/api.ts`). No fallback font was needed.
+
+| Style (`wd-text-*`) | Family | Size / line-height | Weight | Use |
+|---|---|---|---|---|
+| `module-title` | Patrick Hand | 28 / 1.15 | 400 | module name in the header ("Board", "Settings") |
+| `section-title` | Patrick Hand | 22 / 1.2 | 400 | settings sections, dialog titles, empty-state sentence |
+| `column-title` | Patrick Hand | 20 / 1.2 | 400 | column names |
+| `label` | Patrick Hand | 17 / 1.2 | 400 | buttons, field labels, sidebar items |
+| `badge` | Patrick Hand | 15 / 1.1 | 400 | type badge |
+| `pencil-note` | Patrick Hand | 16 / 1.2 | 400 | task counts, small handwritten hints (`ink-muted`) |
+| `card-title` | Nunito | 15 / 1.35 | 600 | card title, detail-panel title field |
+| `body` | Nunito | 14 / 1.5 | 400 | inputs, lists, settings rows |
+| `body-strong` | Nunito | 14 / 1.5 | 600 | emphasis in rows |
+| `caption` | Nunito | 12 / 1.4 | 400 | source line, timestamps, helper text |
+| `initials` | Nunito | 11 / 1 | 600 | avatar initials |
+| `prose` | Nunito | 16 / 1.6 | 400 | rendered markdown (max width `prose` = 720px) |
+| `prose-h1..h3` | Patrick Hand | 28 / 23 / 19 | 400 | markdown headings, with a yellow swash under the text |
+| `code` | JetBrains Mono | 13 / 1.5 | 400 | code |
+
+Principles: handwriting never for paragraphs or anything longer than a line; only weights 400 and 600; no
+letter-spacing tricks; no rotated text.
+
+## Layout
+
+- **App shell**: sidebar (`spacing.sidebar` = 212px, the notebook spine) + main area. The sidebar lists the
+  registered modules, then Settings at the bottom.
+- **Module header**: `module-title` on the left, view switch (Board / Trash), search, filters; the single primary
+  button ("New task") on the right. 16px gutters.
+- **Board**: columns side by side, `spacing.column` = 288px wide, 16px gap, the row scrolls horizontally. Each
+  column scrolls vertically on its own. The board area shows a 20px dot grid (`ink-faint`).
+- **Detail panel**: right side sheet, `spacing.panel` = 460px, full height, slides over the board.
+- **Dialogs**: centred, `spacing.dialog` = 440px wide, scrim behind.
+- **Prose**: max 720px.
+- Spacing scale (4px base): 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, plus widths 128–288 for fields and
+  controls (`control` 36px, `control-sm` 32px). Card padding 12, column padding 12,
+  gaps between cards 12, between columns 16.
+
+## Elevation & Depth
+
+Paper has no blur. Three shadow levels, all `ink` (`shadow` token), offset down-right, no blur:
+
+| Tailwind | Value | Use |
+|---|---|---|
+| `shadow-sketch` | `3px 3px 0 shadow` | cards, buttons, panel, dialogs, toasts at rest |
+| `shadow-sketch-lift` | `4px 4px 0 shadow` | hover (with `translate(-1px,-1px)` … card lifts 1px) |
+| `shadow-sketch-press` | `1px 1px 0 shadow` | active/pressed (element moves 2px down-right) |
+| `shadow-none` | — | flat items (sidebar, columns, inputs) |
+
+Surface ladder: `canvas` (board) → `surface-sunken` (column, spine) → `surface` (cards, panel, dialogs).
+Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow on its left edge.
+
+## Shapes
+
+- Cards, buttons, panels, dialogs, menus, toasts: one of `sketch-1..4`, chosen by `hashString(id) % 4` for data
+  items (stable for that item) and fixed per component type for chrome (primary button `sketch-3`, secondary
+  `sketch-1`, dialog `sketch-2`, detail panel `sheet`).
+- Tall surfaces (the full-height detail panel) use `sheet`: the sketch radii would bulge on a 900px-tall box, so
+  only the free left edge wobbles and the edges touching the window stay straight. Code blocks and other boxes
+  whose height grows with content use `swash`.
+- Badges: `swash` — a highlighter stroke behind the word.
+- Avatars and dots: `blob` — a slightly uneven circle.
+- Strokes: 2px ink on cards/buttons/panels; 1.5px on avatars, dots, chips, input underlines (Tailwind
+  `border` = 2px, `border-thin` = 1.5px).
+- No uniform `border-radius: 8px` style rounding anywhere.
+
+## Components
+
+- **Task card** — `surface`, 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content: title
+  (`card-title`, up to 3 lines), then a row: type badge (one swash, the card's only highlighter), source
+  (`caption`, `ink-muted`, hostname + link icon when it is a URL), assignee avatars on the right (max 3, then
+  "+n"). Hover lifts 1px with `shadow-sketch-lift`; active presses to `shadow-sketch-press`. While dragging, the
+  overlay copy tilts 2° and the original slot becomes a dashed `ink-faint` outline. At rest a card is never rotated.
+  No description on the card.
+- **Column** — `surface-sunken`, no full border, `sketch-2` corners. Header: status dot (role fill + ink outline),
+  name in `column-title`, a rough.js underline under the name, the count beside it as a `pencil-note` in
+  `ink-muted` ("3", or "2 / 5" when a filter hides cards), "+" and "⋯" icon buttons. Empty column: a small rough
+  arrow + handwritten hint.
+- **Buttons** — primary: `ink` fill, `on-ink` label (`label` style), sketch border, hard shadow; exactly one per
+  screen ("New task" on the board; a modal dialog counts as its own screen, so "Create task" in the quick-create
+  dialog is primary while the scrim covers the board). Secondary: `surface`, ink border, hard shadow. Quiet (icon) buttons: no
+  border until hover (`surface-sunken` behind). Destructive actions are secondary buttons with `danger` label.
+  Disabled: `ink-muted` label, no shadow, `cursor-not-allowed`.
+- **Inputs** — no box: a 1.5px `ink-muted` underline like a ruled line. Focus: underline becomes 2px `ink` and a
+  `highlight-yellow` swash appears behind the lower half of the text. Placeholder `ink-muted`. Selects share the
+  look with a hand-drawn chevron. Textareas (editor) get a full sketch border because they are multi-line.
+- **Type badge** — `badge` text on a `highlight-<role>` swash.
+- **Avatar** — `blob` circle, 1.5px ink outline, `surface` fill, initials (`initials`). Initials use the first
+  letter of the first and last word ("Đặng Thuỳ Trâm" → "ĐT").
+- **Chips (assignees input)** — `surface`, 1.5px ink outline, `swash` radius, × to remove; typing a new name and
+  pressing Enter creates the person.
+- **Detail panel** — right sheet, `surface`, `sheet` radius (wobbly left edge), `shadow-sketch`; fields stacked with `label`
+  captions; autosave on blur; Delete (→ Trash) at the bottom as a destructive secondary button.
+- **Dialogs** — `surface`, `sketch-2`, `shadow-sketch`, title in `section-title`; Escape closes; focus is trapped
+  and returns to the opener.
+- **Sidebar** — `surface-sunken` with a 2px ink right edge and a column of punched "holes" (ink-faint rings) like a
+  notebook spine. Items: rough icon + `label`; the selected item gets a `highlight-yellow` swash behind the label.
+- **Focus** — keyboard focus is always a 2px **dashed** `ink` outline, offset 2px (`:focus-visible`).
+- **Empty / error / loading states** — a small rough.js drawing (≈ 96px), one handwritten sentence
+  (`section-title`), an optional `body` detail in `ink-muted`, and one action button. Never a blank area.
+- **Markdown editor** (shared, `src/components/editor/`) — reads as prose; click or Enter turns it into a textarea;
+  blur saves; links open in the system browser; raw HTML is never rendered; task-list checkboxes are rough.js boxes.
+- **Toasts** — bottom-right, `surface`, sketch border, hard shadow; errors start with a `status-red` dot and use
+  `danger` for the title.
+- **Update banner** — a toast-like card: "Workdesk x.y.z is ready" with "Restart now" (secondary with a yellow
+  swash — the screen's primary button stays "New task") and "Later".
+
+## Do's and Don'ts
+
+Do
+
+- Keep one stroke width (2px, 1.5px for small marks) and one ink colour for every border, icon and shadow.
+- Use highlighters sparingly — at most one swash per card; a highlighter is behind text or in a dot, never a fill
+  for a region.
+- Keep text on highlighters `on-highlight` (ink).
+- Pick `sketch-N` by id hash for data items so each item keeps its shape across renders.
+- Draw doodles with rough.js using a fixed `seed` and memoise the generated paths.
+- Respect `prefers-reduced-motion`: no lift, no press offset, no 2° tilt, no drawing animations.
+- Give every icon button an `aria-label`; keep focus visible.
+- Normalise strings to NFC (Vietnamese).
+
+Don't
+
+- No gradients (the board's dot grid `radial-gradient` is the one sanctioned exception), no blurred shadows.
+- No uniform app-style rounded corners; no pill buttons.
+- No rotated text; the only rotation is the dragged card's 2° tilt.
+- No handwriting font for paragraphs or long text.
+- No emoji as icons; icons are rough.js strokes at the border's stroke width.
+- No rough.js on card borders and no SVG displacement filters over text (performance with hundreds of cards).
+- No raw hex/rgb/hsl in components, no arbitrary Tailwind values for colour/radius/spacing (`bg-[#…]`, `p-[13px]`),
+  no Tailwind default palette (the theme only contains tokens).
+- No `ink-faint` or `status-red` text.
+
+## Responsive Behavior
+
+Desktop app; minimum window 900×600.
+
+| Width | Behaviour |
+|---|---|
+| ≥ 1200px | sidebar 212px, panel 460px overlaying the board's right side |
+| 900–1199px | same; the board scrolls horizontally under the panel |
+| < 900px | sidebar collapses to icons (labels hidden, still `aria-label`ed); the panel takes the full main area |
+
+Targets: interactive controls are at least 32×32px (icon buttons) / 36px tall (buttons).
+
+## Iteration Guide
+
+1. Change tokens **here** (front matter), then regenerate:
+   `DESIGN_MD_SKILL=<path to design-md-library skill> pnpm --dir app/ui tokens` — runs the skill's
+   `scripts/tokens.py` (`--format css --prefix wd` and `--format tailwind`) and rewrites
+   `app/ui/src/styles/tokens.generated.css` / `tokens.generated.cjs`. Both are checked in because the skill is not part
+   of the repo. `pnpm --dir app/ui lint` re-checks contrast and the design rules.
+2. A new theme (e.g. "chalkboard": canvas `#2f3a33`, ink chalk white, `on-highlight` stays dark) is a new block of
+   `--wd-color-*` values under `[data-theme="chalkboard"]` in `src/styles/themes.css`; no component changes.
+3. New component: compose existing tokens; if a new role is needed add it here first with its contrast pair.
+4. New module (Notes …): add an entry to `src/modules/index.ts`; reuse `components/editor`, the states, the
+   panel and dialogs. Long text uses the `prose` style.
