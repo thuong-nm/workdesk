@@ -231,6 +231,33 @@ pub fn delete_column(store: &mut Store, column: &str, move_tasks_to: Option<&str
     })
 }
 
+/// Sync repair (`docs/sync-protocol.md` → Sync cycle): two devices can delete the last columns between them (each
+/// keeps one, the merge keeps none). Then the column deleted last (greatest HLC, the same on every device) is
+/// restored, so the board keeps a column and tasks have somewhere to be. An ordinary (stamped) write. Returns whether
+/// it restored one.
+pub(crate) fn restore_one_if_none_left(conn: &Connection, ws: &str) -> Result<bool> {
+    if !list(conn, ws)?.is_empty() {
+        return Ok(false);
+    }
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT id FROM board_columns WHERE workspace_id = ?1 AND deleted = 1
+             ORDER BY hlc DESC, id DESC LIMIT 1",
+            [ws],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = last else {
+        return Ok(false);
+    };
+    conn.execute(
+        "UPDATE board_columns SET deleted = 0, updated_at = ?2 WHERE id = ?1",
+        params![id, now_ms()],
+    )?;
+    tracing::info!(column = %id, "no column was left after sync; restored the last one deleted");
+    Ok(true)
+}
+
 /// The column new tasks go to: "Pending" if it exists, else the first one.
 pub(crate) fn default_column(conn: &Connection, ws: &str) -> Result<Column> {
     let all = list(conn, ws)?;

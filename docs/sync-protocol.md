@@ -339,8 +339,10 @@ One cycle (serialized per database; the engine uses **its own connection** to th
    - a record for another `workspace_id` is dropped with a warning;
    - a remote purge of a row that local rows still reference (a column, type, person or workspace — nothing purges
      those today) is applied as a soft delete carrying the purge's version, so it can never fail the transaction.
-4. **Repair**: live tasks whose column is deleted or missing move to the end of the default column (an ordinary,
-   stamped write), so a task created on one device in a column deleted on another is never hidden.
+4. **Repair**: when no live column is left (two devices deleted the last ones between them, each keeping one), the
+   column deleted last (greatest `hlc`, then greatest id) is restored. Then live tasks whose column is deleted or
+   missing move to the end of the default column. Both are ordinary, stamped writes, so the board always keeps a
+   column and a task created on one device in a column deleted on another is never hidden.
 5. Seed / import when this was the first successful pull (see above), then `last_sync_at` — written to the
    database only when the cycle changed something, so an idle cycle does not move `data_version` and reload the UI
    every minute (the published status keeps the time in memory).

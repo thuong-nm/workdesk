@@ -223,6 +223,7 @@ pub(crate) fn bottom_task_key(
     tasks::key_at(conn, workspace_id, column_id, task_id, &Position::Bottom)
 }
 
+pub(crate) use columns::restore_one_if_none_left as restore_a_column_if_none_left;
 pub(crate) use tasks::rehome_orphan_tasks;
 
 /// Finds the place for an item in `ordered` (sort keys, ascending, without the item itself) and returns a

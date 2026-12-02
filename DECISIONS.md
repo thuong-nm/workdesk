@@ -213,6 +213,16 @@ soon as the import question is asked, so a token left by quitting at that questi
 start. Sign-out always completes, offline included (the server call waits at most 10 s). The device id is the
 local database's (stable across profiles); the device name is the host name.
 
+**D39 — The board never ends up without a column.** Each device refuses to delete its last column, but two devices
+can delete the last ones between them. After a pull that leaves no live column, the column deleted last (greatest
+HLC, then id: the same choice on every device) is restored before orphaned tasks are moved, so tasks always have a
+column to be in. Found by the randomized end-to-end test.
+
+**D40 — The clock saturates instead of wrapping; no cap on future versions.** A record carrying the greatest HLC
+used to make the next local tick wrap to an older value, so the edit lost to the row it replaced. The clock now
+stays at its maximum. The server does not reject versions from the future: a bogus one can only come from the same
+account's own devices, and refusing pushes from a machine whose clock is off would stop its sync altogether.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

@@ -53,7 +53,9 @@ impl Hlc {
     }
 
     /// The timestamp that follows `self` for a local event at wall time `now_ms`: `(max(now, wall), counter + 1
-    /// if the wall part did not move else 0)`; a counter overflow moves the wall part on by one millisecond.
+    /// if the wall part did not move else 0)`; a counter overflow moves the wall part on by one millisecond. The
+    /// greatest HLC (reachable only by observing a bogus far-future value) is followed by itself: the clock never
+    /// goes backwards.
     pub fn next(self, now_ms: u64) -> Hlc {
         let now_ms = now_ms.min(MAX_WALL_MS);
         if now_ms > self.wall_ms {
@@ -66,11 +68,13 @@ impl Hlc {
                 wall_ms: self.wall_ms,
                 counter: self.counter + 1,
             }
-        } else {
+        } else if self.wall_ms < MAX_WALL_MS {
             Hlc {
-                wall_ms: (self.wall_ms + 1).min(MAX_WALL_MS),
+                wall_ms: self.wall_ms + 1,
                 counter: 0,
             }
+        } else {
+            self
         }
     }
 }
@@ -222,5 +226,32 @@ mod tests {
     #[test]
     fn counter_overflow_moves_the_wall_part() {
         assert_eq!(Hlc::new(7, MAX_COUNTER).next(7), Hlc::new(8, 0));
+    }
+
+    /// Regression (found by crates/e2e): after observing the greatest HLC (a record pushed with
+    /// `999999999999999-99999`), the next tick wrapped to `999999999999999-00000`, so the clock went backwards and
+    /// a local edit got an older version than the row it replaced (the server then rejected it and the edit was lost).
+    #[test]
+    fn the_clock_never_goes_backwards_at_its_maximum() {
+        let max = Hlc::new(MAX_WALL_MS, MAX_COUNTER);
+        assert_eq!(max.next(1_000), max);
+        assert_eq!(
+            Hlc::new(MAX_WALL_MS, 7).next(1_000),
+            Hlc::new(MAX_WALL_MS, 8)
+        );
+        assert_eq!(
+            Hlc::new(MAX_WALL_MS - 1, MAX_COUNTER).next(1_000),
+            Hlc::new(MAX_WALL_MS, 0)
+        );
+
+        let clock = HlcClock::with_time_source(|| 1_000);
+        clock.tick();
+        assert!(clock.observe_str("999999999999999-99999"));
+        let mut last = clock.last();
+        for _ in 0..3 {
+            let t = clock.tick();
+            assert!(t >= last, "{t} after {last}");
+            last = t;
+        }
     }
 }

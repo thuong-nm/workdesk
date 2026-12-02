@@ -547,10 +547,14 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
     })
 }
 
-/// Moves live tasks out of deleted or missing columns (ordinary, stamped writes). Returns how many moved.
+/// Restores a column when none is left, then moves live tasks out of deleted or missing columns (ordinary, stamped
+/// writes). Returns how many rows it changed (the restored column counts as one).
 pub(crate) fn repair(store: &mut Store) -> Result<usize> {
     let ws = store.workspace_id().to_string();
-    store.write(|tx| crate::board::rehome_orphan_tasks(tx, &ws))
+    store.write(|tx| {
+        let restored = crate::board::restore_a_column_if_none_left(tx, &ws)?;
+        Ok(usize::from(restored) + crate::board::rehome_orphan_tasks(tx, &ws)?)
+    })
 }
 
 /// The deterministic id of a seeded row of an account (`docs/sync-protocol.md` → Account databases): UUID v5 with

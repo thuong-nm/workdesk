@@ -441,6 +441,54 @@ async fn a_task_added_to_a_column_deleted_elsewhere_moves_to_the_default_column(
     }
 }
 
+/// Regression (found by crates/e2e): each device keeps a column locally, but between them they delete every one.
+/// The merge must not leave the board without a column, which hid every live task.
+#[tokio::test]
+async fn columns_deleted_on_two_devices_never_leave_the_board_without_a_column() {
+    for a_syncs_first in [true, false] {
+        let server = FakeServer::new();
+        let mut a = device(&server);
+        let mut b = device(&server);
+        a.sync().await;
+        let first = board::create_task(&mut a.app, task("In Pending")).unwrap();
+        a.sync().await;
+        b.sync().await;
+
+        for column in ["Pending", "Inprocess", "Waiting confirm", "Done"] {
+            board::delete_column(&mut a.app, column, Some("Blocking")).unwrap();
+        }
+        board::delete_column(&mut b.app, "Blocking", None).unwrap();
+        let second = board::create_task(&mut b.app, task("Made on B meanwhile")).unwrap();
+        let (x, y) = if a_syncs_first { (&a, &b) } else { (&b, &a) };
+        x.sync().await;
+        y.sync().await;
+        x.sync().await;
+        y.sync().await;
+        assert_same_data(&a, &b);
+        for d in [&a, &b] {
+            // "Blocking" was deleted last (B's change is newer than A's), so it comes back.
+            assert_eq!(column_names(&d.app), ["Blocking"]);
+            let mut titles: Vec<String> = board::list_tasks(&d.app, &TaskFilter::default())
+                .unwrap()
+                .into_iter()
+                .map(|t| t.title)
+                .collect();
+            titles.sort();
+            assert_eq!(titles, ["In Pending", "Made on B meanwhile"]);
+            assert_eq!(
+                board::get_task(&d.app, &first.id).unwrap().column_name,
+                "Blocking"
+            );
+            assert_eq!(
+                board::get_task(&d.app, &second.id).unwrap().column_name,
+                "Blocking"
+            );
+        }
+        assert_eq!(sync::pending_changes(&a.app).unwrap(), 0);
+        assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);
+    }
+}
+
 #[tokio::test]
 async fn a_purge_and_a_newer_restore_on_another_device_keep_the_task() {
     for a_first in [true, false] {

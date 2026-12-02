@@ -53,7 +53,7 @@ pub struct SyncReport {
     pub parked: usize,
     /// Records dropped: unknown entity, malformed, too large to push.
     pub skipped: usize,
-    /// Live tasks moved out of a deleted column.
+    /// Live tasks moved out of a deleted column, plus a column restored because none was left.
     pub repaired: usize,
     /// The account was new: its default board was created.
     pub seeded: bool,
