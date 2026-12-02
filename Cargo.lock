@@ -6163,6 +6163,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "workdesk-e2e"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "workdesk-core",
+ "workdesk-mcp",
+ "workdesk-server",
+]
+
+[[package]]
 name = "workdesk-mcp"
 version = "0.1.0"
 dependencies = [

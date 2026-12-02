@@ -110,6 +110,37 @@ pub async fn spawn_with(database_url: &str, configure: impl FnOnce(&mut Config))
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap_or_else(|err| panic!("test server: cannot bind 127.0.0.1:0: {err}"));
+    start(listener, database_url, configure).await
+}
+
+/// [`spawn_with`] on a fixed address: typically the `addr` of a [`TestServer`] that was [shut
+/// down](TestServer::shutdown), to simulate a server restart that clients reach at the same URL. Keep the old
+/// server's `jwt_secret` in `configure` (`c.jwt_secret = old.state.config.jwt_secret.clone()`) for a restart that
+/// still accepts the access tokens it issued. Retries the bind for a few seconds while the old socket is released;
+/// panics when the address stays taken.
+pub async fn spawn_at(
+    addr: SocketAddr,
+    database_url: &str,
+    configure: impl FnOnce(&mut Config),
+) -> TestServer {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let listener = loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => break listener,
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(err) => panic!("test server: cannot bind {addr}: {err}"),
+        }
+    };
+    start(listener, database_url, configure).await
+}
+
+async fn start(
+    listener: tokio::net::TcpListener,
+    database_url: &str,
+    configure: impl FnOnce(&mut Config),
+) -> TestServer {
     let addr = listener
         .local_addr()
         .unwrap_or_else(|err| panic!("test server: local address: {err}"));
