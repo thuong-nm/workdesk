@@ -103,21 +103,6 @@ where
     Ok(row.as_ref().map(UserRow::from_row).transpose()?)
 }
 
-pub(crate) async fn fetch_user_by_email<'e, E>(
-    executor: E,
-    email: &str,
-) -> Result<Option<UserRow>, ApiError>
-where
-    E: Executor<'e, Database = Postgres>,
-{
-    let row =
-        sqlx::query("SELECT id, email, name, workspace_id, created_at FROM users WHERE email = $1")
-            .bind(email)
-            .fetch_optional(executor)
-            .await?;
-    Ok(row.as_ref().map(UserRow::from_row).transpose()?)
-}
-
 /// Creates a session (= one sign-in on one device) and returns its id.
 pub(crate) async fn create_session(
     conn: &mut PgConnection,

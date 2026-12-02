@@ -415,33 +415,87 @@ async fn unknown_used_or_expired_flows_get_a_400_page() {
 }
 
 #[tokio::test]
-async fn the_same_email_links_to_the_existing_user() {
+async fn a_different_sub_with_the_same_email_gets_a_separate_account() {
     let Some(api) = setup().await else { return };
     let first = api
         .sign_in_as("sub-first", "shared@example.com", "dev-a")
         .await;
-    // Another Google account (another `sub`) with the same address, differently cased.
-    let linked = api
+    let first_records = vec![
+        record(
+            &first,
+            "workspaces",
+            &first.workspace_id(),
+            &hlc(1_000, 0),
+            "dev-a",
+            json!({ "name": "First's" }),
+        ),
+        record(
+            &first,
+            "board_tasks",
+            "t-first",
+            &hlc(1_001, 0),
+            "dev-a",
+            json!({ "title": "private" }),
+        ),
+    ];
+    assert_eq!(
+        seqs(&api.push_ok(&first.access, first_records).await).len(),
+        2
+    );
+    let first_pull = api.pull(&first.access, 0, None).await;
+
+    // The organisation gives the address to someone else: another Google account (another `sub`), here also
+    // differently cased. They get a new account and workspace, never the first one's.
+    let second = api
         .sign_in_as("sub-second", "Shared@Example.com", "dev-b")
         .await;
-    assert_eq!(linked.user["id"], first.user["id"]);
-    assert_eq!(linked.workspace_id(), first.workspace_id());
-    let identities = api
-        .scalar_i64(
-            "SELECT count(*) FROM user_identities WHERE user_id = $1",
-            first.user_id(),
-        )
+    assert_ne!(second.user["id"], first.user["id"]);
+    assert_ne!(second.workspace_id(), first.workspace_id());
+    assert_eq!(second.user["email"], "shared@example.com");
+    assert_eq!(
+        api.pull(&second.access, 0, None).await,
+        json!({ "records": [], "next_seq": 0, "has_more": false }),
+        "the second account sees none of the first account's records"
+    );
+    // Its own pushes stay its own.
+    let mut theirs = record(
+        &second,
+        "board_tasks",
+        "t-second",
+        &hlc(2_000, 0),
+        "dev-b",
+        json!({ "title": "mine" }),
+    );
+    api.push_ok(&second.access, vec![theirs.clone()]).await;
+    let second_pull = api.pull(&second.access, 0, None).await;
+    let pulled = second_pull["records"].as_array().expect("records");
+    assert_eq!(pulled.len(), 1);
+    assert_eq!(pulled[0]["id"], "t-second");
+    theirs["workspace_id"] = json!(first.workspace_id());
+    assert_field_error(
+        &api.push(&second.access, vec![theirs]).await,
+        "records[0].workspace_id",
+    );
+    assert_eq!(api.pull(&first.access, 0, None).await, first_pull);
+
+    // Each `sub` keeps finding its own account; the stored email follows the Google account's address.
+    let first_again = api
+        .sign_in_as("sub-first", "renamed@example.com", "dev-c")
         .await;
-    assert_eq!(identities, 2);
-    // From now on the second `sub` finds the user by its link, even with a changed address.
-    let by_link = api
-        .sign_in_as("sub-second", "renamed@example.com", "dev-c")
+    assert_eq!(first_again.user["id"], first.user["id"]);
+    assert_eq!(first_again.user["email"], "renamed@example.com");
+    assert_eq!(api.pull(&first_again.access, 0, None).await, first_pull);
+    let second_again = api
+        .sign_in_as("sub-second", "shared@example.com", "dev-d")
         .await;
-    assert_eq!(by_link.user["id"], first.user["id"]);
-    // A different person gets a different account and workspace.
-    let other = api
-        .sign_in_as("sub-other", "other@example.com", "dev-d")
-        .await;
-    assert_ne!(other.user["id"], first.user["id"]);
-    assert_ne!(other.workspace_id(), first.workspace_id());
+    assert_eq!(second_again.user["id"], second.user["id"]);
+    let identity_email: String = sqlx::query_scalar(
+        "SELECT email FROM user_identities WHERE provider = 'google' AND subject = 'sub-first'",
+    )
+    .fetch_one(api.server.pool())
+    .await
+    .expect("identity");
+    assert_eq!(identity_email, "renamed@example.com");
+    assert_eq!(count(&api, "SELECT count(*) FROM users").await, 2);
+    assert_eq!(count(&api, "SELECT count(*) FROM user_identities").await, 2);
 }

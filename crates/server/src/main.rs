@@ -58,17 +58,19 @@ async fn main() -> anyhow::Result<()> {
         env!("CARGO_PKG_VERSION")
     );
 
-    // PostgreSQL may still be starting (boot, docker compose): retry for about a minute.
+    // PostgreSQL may still be starting (boot, docker compose): retry for about a minute. A migration problem that
+    // waiting cannot fix (a changed or failing migration) stops at once, with its own message. A database that a
+    // newer release migrated further is fine (see `db::MIGRATOR`): that is how a rolled-back binary starts.
     let mut attempt = 0;
     let pool = loop {
         attempt += 1;
         match connect_and_migrate(&config.database_url, config.database_max_connections).await {
             Ok(pool) => break pool,
-            Err(err) if attempt < 30 => {
+            Err(err) if attempt < 30 && err.is_transient() => {
                 tracing::warn!(error = %err, attempt, "database not ready; retrying");
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
-            Err(err) => return Err(err).context("cannot connect to the database"),
+            Err(err) => return Err(err).context("cannot start on this database"),
         }
     };
     tracing::info!("database migrated");

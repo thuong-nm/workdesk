@@ -25,7 +25,10 @@ version behind it.
 - Rules for a new version: the server is deployed first; it keeps the `N − 1` behaviour for requests that say
   `N − 1`; fields are only added (never renamed or retyped); a new entity is only sent to clients that announce a
   version that knows it. Record `data` objects may gain fields at any time: clients ignore unknown fields and use
-  the local column default for missing ones.
+  the local column default for missing ones. Fields are never removed from `data`, and a client clears a field by
+  sending it as `null`, never by leaving it out: the server merges a pushed `data` into the stored one key by key
+  (see [`POST /push`](#post-push)), so the push of a client that does not know a newer field keeps that field's
+  stored value instead of erasing it on every device.
 
 | Version | Change |
 |---|---|
@@ -109,8 +112,11 @@ exists only on the server; the app has no Google client id or secret.
    returned over TLS. It checks `iss` (`https://accounts.google.com` or `accounts.google.com`), `aud` (= the client
    id), `exp` (not past), `nonce` (= the flow's) and `email_verified` (= true). The signature is not re-checked: the
    token comes straight from Google's token endpoint over TLS (OIDC Core §3.1.3.7).
-   - Success: finds the user linked to that Google `sub`, else the user with the same email (and links it), else
-     creates one (new `workspace_id`). Then redirects to `redirect_uri?code=<one-time code>&state=<app state>`.
+   - Success: finds the user linked to that Google `sub`, else creates one (new `workspace_id`). Accounts are
+     matched by `sub` only, never by email: a Google account with another `sub` gets an account of its own even
+     when its address equals an existing user's (an organisation may give an address to someone else). The user's
+     `email` is updated to the Google account's current address on each sign-in; it is informational and not
+     unique. Then redirects to `redirect_uri?code=<one-time code>&state=<app state>`.
      The one-time code is random (32 bytes, base64url), stored hashed, bound to the app's `code_challenge`, valid
      2 minutes, single use.
    - Failure: redirects to `redirect_uri?error=<access_denied | email_not_verified | provider_error>&state=<app state>`.
@@ -159,7 +165,8 @@ records of entities listed before it):
 { "server_seq": 42, "updated_at": 1731340800000 }   // updated_at = when the server stored it
 ```
 
-The server treats `data` as an opaque JSON object (it only checks that it is an object or `null`). JSONB cannot hold
+The server treats `data` as an opaque JSON object (it only checks that it is an object or `null`, and merges its
+top-level keys into the stored ones on push, see [`POST /push`](#post-push)). JSONB cannot hold
 U+0000: clients send NUL characters inside strings as U+FFFD and the server replaces any that remain. NUL in an
 envelope field is `400 validation`. For entity `workspaces` the `id` must equal the account's `workspace_id`.
 
@@ -178,9 +185,18 @@ anything is stored; one invalid record rejects the whole request with `400 valid
 For each record, atomically per (user, entity, id):
 
 - no stored record → store it, **accepted**;
-- `(incoming.hlc, incoming.device_id) > (stored.hlc, stored.device_id)` → replace, **accepted**;
+- `(incoming.hlc, incoming.device_id) > (stored.hlc, stored.device_id)` → replace, **accepted** (`data` is merged,
+  see below);
 - equal pair → idempotent retry, **accepted** with the stored `server_seq` (no new seq);
 - otherwise → **rejected**; the stored record is returned.
+
+When a version replaces the stored one, every envelope field is replaced, but `data` is **merged key by key**
+(top level only): a key the pushed object contains replaces the stored one (a `null` value included, which is how a
+field is cleared); a stored key the pushed object lacks keeps its stored value; a value that is itself an object or
+array is replaced whole. A purge (`data: null`) replaces the stored `data` with `null`, and the first version pushed
+after a purge (stored `data` is `null`) is stored as pushed. So a client that does not know a field added later
+(one protocol version older, see [Versioning](#versioning)) never erases it. Pulls and rejections return the merged
+`data`.
 
 Every accepted change gets a new, strictly increasing `server_seq`. Pushes of one user are serialized, so a pull can
 never skip a sequence number that becomes visible later.

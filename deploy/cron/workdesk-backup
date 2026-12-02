@@ -1,2 +1,7 @@
 # Nightly dump of the Workdesk sync database only (custom format), kept 14 days. Restore: DEPLOY.md → Backups.
-20 3 * * * postgres pg_dump -Fc workdesk > /var/backups/workdesk/workdesk-$(date +\%F).dump && find /var/backups/workdesk -name "workdesk-*.dump" -mtime +14 -delete
+# Written to a .tmp file and renamed only when pg_dump succeeded; on failure the .tmp file is removed, the failure is
+# logged (journalctl -t workdesk-backup) and no old dump is deleted. The cleanup only removes workdesk-*.dump files in
+# /var/backups/workdesk itself (the nightly dumps, plus the pre-deploy and manual ones named the same way).
+# -mmin +19440 = older than 13.5 days: today's dump and the 13 before it stay (14 nightly dumps), and a dump that
+# finished a few seconds early 14 days ago is still removed. `%` is special in crontab lines, hence `\%`.
+20 3 * * * postgres umask 077; f=/var/backups/workdesk/workdesk-$(date +\%F).dump; if pg_dump -Fc workdesk > "$f.tmp" && mv -f "$f.tmp" "$f"; then find /var/backups/workdesk -maxdepth 1 -type f -name 'workdesk-*.dump' -mmin +19440 -delete; else rm -f "$f.tmp"; logger -t workdesk-backup "nightly pg_dump of the workdesk database failed; older dumps kept"; fi

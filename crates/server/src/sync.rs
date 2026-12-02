@@ -1,4 +1,5 @@
-//! `/v1/sync/*` — push (last writer wins by `(hlc, device_id)`) and pull (by `server_seq`).
+//! `/v1/sync/*` — push (last writer wins by `(hlc, device_id)`, `data` merged key by key) and pull (by
+//! `server_seq`).
 //!
 //! Records are stored under the user id of the access token (primary key `(user_id, entity, id)`); no query of this
 //! module takes a user or workspace id from the request.
@@ -275,12 +276,17 @@ fn parse_record(record: Value, workspace_id: &str) -> Result<PushRecord, FieldEr
 /// Insert, or replace when the incoming `(hlc, device_id)` is strictly greater (byte-wise: "C" collation). Returns
 /// a row only when the change was applied. `nextval` runs for every statement, so ignored versions leave gaps in
 /// the (global) sequence; the numbers a user sees still strictly increase.
+///
+/// `data` is merged key by key (top level): the pushed keys win, a stored key the push lacks is kept. A client one
+/// protocol version older does not know fields added since and leaves them out; replacing `data` wholesale would
+/// erase them on every device. A purge (`data: null`) replaces, and so does the first version after a purge.
 const UPSERT_SQL: &str = "\
 INSERT INTO records (user_id, entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nextval('records_server_seq'), $10)
 ON CONFLICT (user_id, entity, id) DO UPDATE SET
     workspace_id = EXCLUDED.workspace_id,
-    data = EXCLUDED.data,
+    data = CASE WHEN EXCLUDED.data IS NULL OR records.data IS NULL THEN EXCLUDED.data
+                ELSE records.data || EXCLUDED.data END,
     version = EXCLUDED.version,
     hlc = EXCLUDED.hlc,
     deleted = EXCLUDED.deleted,

@@ -5,5 +5,6 @@
 mod auth;
 mod common;
 mod google;
+mod migrations;
 mod misc;
 mod sync;

@@ -18,15 +18,13 @@ async fn refresh(api: &Api, token: &str) -> Resp {
 #[tokio::test]
 async fn refresh_rotates_and_a_reused_token_revokes_the_session() {
     let Some(api) = setup().await else { return };
-    let s1 = api.new_user().await;
-    let other_device = api
-        .sign_in_as(
-            &format!("sub-{}", s1.user["email"].as_str().unwrap_or("")),
-            s1.user["email"].as_str().expect("email"),
-            "dev-b",
-        )
-        .await;
+    let id = Uuid::new_v4().simple().to_string();
+    let (sub, email) = (format!("sub-{id}"), format!("u-{id}@example.com"));
+    let s1 = api.sign_in_as(&sub, &email, "dev-a").await;
+    // The same Google account on another device: the same user, another session.
+    let other_device = api.sign_in_as(&sub, &email, "dev-b").await;
     assert_eq!(other_device.user["id"], s1.user["id"]);
+    assert_ne!(other_device.session_id, s1.session_id);
 
     // Rotation: a new refresh token for the same session, every time.
     let r2 = refresh(&api, &s1.refresh).await;

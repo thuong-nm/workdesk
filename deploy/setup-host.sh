@@ -4,7 +4,8 @@
 #
 #   scp -r deploy <host>:/root/workdesk-deploy && ssh <host> 'bash /root/workdesk-deploy/setup-host.sh'
 #
-# It only creates things named "workdesk" and never edits, restarts or removes anything else:
+# It refuses to start when port 8790 is already listened on by anything but workdesk-server. It only creates things
+# named "workdesk" and never edits, restarts or removes anything else:
 #   - system user `workdesk`, /opt/workdesk/{bin,.env}
 #   - PostgreSQL role + database `workdesk` (random password generated here, never printed)
 #   - systemd unit workdesk-server (enabled; the first scripts/deploy-server.sh run starts it)
@@ -27,6 +28,21 @@ ENV_FILE=/opt/workdesk/.env
 for f in systemd/workdesk-server.service nginx/workdesk-http.conf nginx/workdesk.conf cron/workdesk-backup; do
   [ -f "$HERE/$f" ] || { echo "missing $HERE/$f" >&2; exit 1; }
 done
+
+# The server listens on 127.0.0.1:$PORT and nginx proxies to it: refuse to go on (before changing anything) when
+# another program already listens on that port, on any address.
+command -v ss >/dev/null || { echo "ss (iproute2) is needed to check port $PORT" >&2; exit 1; }
+listeners=$(ss -Hltnp "sport = :$PORT")
+if [ -n "$listeners" ]; then
+  others=$(grep -v 'users:(("workdesk-server",' <<<"$listeners" || true)
+  if [ -n "$others" ]; then
+    echo "port $PORT is already in use by another program:" >&2
+    echo "$others" >&2
+    echo "workdesk-server needs it (nginx proxies to 127.0.0.1:$PORT). Free the port, or change it in this script," \
+      "deploy/nginx/workdesk.conf and scripts/deploy-server.sh. Nothing was changed." >&2
+    exit 1
+  fi
+fi
 
 say() { printf '\n== %s\n' "$*"; }
 
@@ -72,8 +88,13 @@ if [ -z "$role_exists" ]; then
   umask 077
   PW=$(openssl rand -hex 24)
   JWT=$(openssl rand -base64 48 | tr -d '\n')
-  # Through stdin, so the password is neither printed nor visible in the process list.
+  # Through stdin, so the password is neither printed nor visible in the process list. The SETs (this session
+  # only; superuser) keep the statement out of PostgreSQL's log even where the host logs statements, slow ones, or
+  # the statement of an error.
   sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 <<SQL
+SET log_statement = 'none';
+SET log_min_duration_statement = -1;
+SET log_min_error_statement = 'panic';
 CREATE ROLE workdesk LOGIN PASSWORD '$PW';
 SQL
   cat > "$ENV_FILE" <<ENV

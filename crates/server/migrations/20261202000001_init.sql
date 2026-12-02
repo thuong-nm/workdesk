@@ -2,6 +2,8 @@
 -- Auth timestamps are TIMESTAMPTZ; `records.updated_at` is milliseconds since the Unix epoch (the wire format).
 
 -- One account per person. `workspace_id` is issued here, once: one workspace per account.
+-- `email` is informational (the Google account's current address), not unique and never used to find an account:
+-- an address can pass to another person, who must get an account of their own (accounts are found by Google `sub`).
 CREATE TABLE users (
     id           UUID PRIMARY KEY,
     email        TEXT NOT NULL,
@@ -11,10 +13,9 @@ CREATE TABLE users (
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT users_email_lowercase CHECK (email = lower(email))
 );
-CREATE UNIQUE INDEX users_email_key ON users (email);
 CREATE UNIQUE INDEX users_workspace_id_key ON users (workspace_id);
 
--- Linked external accounts (provider + its stable user id, i.e. Google's `sub`).
+-- External accounts (provider + its stable user id, i.e. Google's `sub`); each one is an account of its own.
 CREATE TABLE user_identities (
     provider   TEXT NOT NULL,
     subject    TEXT NOT NULL,

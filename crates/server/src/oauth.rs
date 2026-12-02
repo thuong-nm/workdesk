@@ -6,8 +6,9 @@
 //! 2. The server stores a *flow* (10 minutes, single use) and redirects to Google with its own `state`, `nonce` and
 //!    PKCE challenge.
 //! 3. Google redirects to `GET /v1/auth/google/callback`; the server exchanges the code at Google's token endpoint,
-//!    checks the ID token (`iss`, `aud`, `exp`, `nonce`, `email_verified`), finds / links / creates the user and
-//!    redirects the browser to the app with a one-time `code` (2 minutes, single use, bound to the app's challenge).
+//!    checks the ID token (`iss`, `aud`, `exp`, `nonce`, `email_verified`), finds the user by Google `sub` (or
+//!    creates one; never by email) and redirects the browser to the app with a one-time `code` (2 minutes, single
+//!    use, bound to the app's challenge).
 //! 4. The app posts `{code, code_verifier, device_id, device_name}` to `POST /v1/auth/google/exchange` → Tokens.
 //!
 //! The ID token comes straight from Google's token endpoint over TLS, so its signature is not re-checked
@@ -30,8 +31,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::auth::{
-    create_session, fetch_user, fetch_user_by_email, insert_refresh_token, tokens_json, TokensJson,
-    UserRow, DEVICE_ID_MAX_CHARS, DEVICE_NAME_MAX_CHARS, NAME_MAX_CHARS,
+    create_session, fetch_user, insert_refresh_token, tokens_json, TokensJson, UserRow,
+    DEVICE_ID_MAX_CHARS, DEVICE_NAME_MAX_CHARS, NAME_MAX_CHARS,
 };
 use crate::config::GoogleConfig;
 use crate::error::ApiError;
@@ -398,8 +399,10 @@ async fn google_identity(
 // Accounts
 // ---------------------------------------------------------------------------------------------------------------
 
-/// The user linked to the Google `sub`, else the user with the same email (linked now), else a new user with a
-/// new `workspace_id`. Runs inside the caller's transaction.
+/// The user linked to the Google `sub`, else a new user with a new `workspace_id`. Accounts are matched by `sub`
+/// only, never by email: an organisation can give an address to someone else (who then has a new `sub`), and that
+/// person must get an account of their own, not the previous owner's data. The stored email follows the Google
+/// account's current address on every sign-in. Runs inside the caller's transaction.
 pub(crate) async fn upsert_google_user(
     conn: &mut PgConnection,
     identity: &GoogleIdentity,
@@ -415,62 +418,65 @@ pub(crate) async fn upsert_google_user(
     let user_id = match linked {
         Some(user_id) => {
             sqlx::query(
-                "UPDATE user_identities SET email = $3 WHERE provider = $1 AND subject = $2",
+                "UPDATE user_identities SET email = $3 \
+                 WHERE provider = $1 AND subject = $2 AND email <> $3",
             )
             .bind(GOOGLE)
             .bind(&identity.subject)
+            .bind(&identity.email)
+            .execute(&mut *conn)
+            .await?;
+            sqlx::query(
+                "UPDATE users SET email = $2, updated_at = now() WHERE id = $1 AND email <> $2",
+            )
+            .bind(user_id)
             .bind(&identity.email)
             .execute(&mut *conn)
             .await?;
             user_id
         }
         None => {
-            let user_id = match fetch_user_by_email(&mut *conn, &identity.email).await? {
-                Some(user) => user.id,
-                None => {
-                    let created: Option<Uuid> = sqlx::query_scalar(
-                        "INSERT INTO users (id, email, name, workspace_id) VALUES ($1, $2, $3, $4) \
-                         ON CONFLICT (email) DO NOTHING RETURNING id",
-                    )
-                    .bind(Uuid::now_v7())
-                    .bind(&identity.email)
-                    .bind(&identity.name)
-                    .bind(Uuid::new_v4())
-                    .fetch_optional(&mut *conn)
-                    .await?;
-                    match created {
-                        Some(id) => {
-                            tracing::info!(user_id = %id, "account created with google");
-                            id
-                        }
-                        // A concurrent sign-in created the account between the lookup and the insert.
-                        None => {
-                            fetch_user_by_email(&mut *conn, &identity.email)
-                                .await?
-                                .ok_or_else(|| ApiError::internal("google: account vanished"))?
-                                .id
-                        }
-                    }
-                }
-            };
+            let new_id = Uuid::now_v7();
             sqlx::query(
-                "INSERT INTO user_identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (provider, subject) DO NOTHING",
+                "INSERT INTO users (id, email, name, workspace_id) VALUES ($1, $2, $3, $4)",
             )
-            .bind(GOOGLE)
-            .bind(&identity.subject)
-            .bind(user_id)
+            .bind(new_id)
             .bind(&identity.email)
+            .bind(&identity.name)
+            .bind(Uuid::new_v4())
             .execute(&mut *conn)
             .await?;
-            // A concurrent sign-in of the same Google account may have linked it first: follow that link.
-            sqlx::query_scalar(
-                "SELECT user_id FROM user_identities WHERE provider = $1 AND subject = $2",
+            // A concurrent first sign-in of the same Google account may link it first (the insert then waits for
+            // that transaction and does nothing): follow that link and drop the user created here.
+            let linked_now: Option<Uuid> = sqlx::query_scalar(
+                "INSERT INTO user_identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (provider, subject) DO NOTHING RETURNING user_id",
             )
             .bind(GOOGLE)
             .bind(&identity.subject)
-            .fetch_one(&mut *conn)
-            .await?
+            .bind(new_id)
+            .bind(&identity.email)
+            .fetch_optional(&mut *conn)
+            .await?;
+            match linked_now {
+                Some(user_id) => {
+                    tracing::info!(%user_id, "account created with google");
+                    user_id
+                }
+                None => {
+                    sqlx::query("DELETE FROM users WHERE id = $1")
+                        .bind(new_id)
+                        .execute(&mut *conn)
+                        .await?;
+                    sqlx::query_scalar(
+                        "SELECT user_id FROM user_identities WHERE provider = $1 AND subject = $2",
+                    )
+                    .bind(GOOGLE)
+                    .bind(&identity.subject)
+                    .fetch_one(&mut *conn)
+                    .await?
+                }
+            }
         }
     };
     if !identity.name.is_empty() {

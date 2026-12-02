@@ -223,6 +223,24 @@ used to make the next local tick wrap to an older value, so the edit lost to the
 stays at its maximum. The server does not reject versions from the future: a bogus one can only come from the same
 account's own devices, and refusing pushes from a machine whose clock is off would stop its sync altogether.
 
+**D41 — Accounts are found by Google `sub`, never by email.** An organisation can give an address to someone else,
+who arrives with a new `sub`; linking by email would hand them the previous owner's data. Email is informational,
+not unique, and follows the Google account on each sign-in.
+
+**D42 — The server merges a pushed record's `data` key by key.** The server accepts clients one protocol version
+older and `data` may gain fields at any time; replacing `data` wholesale would let an older client erase a newer
+field on every device. Fields are only added, a field is cleared by sending `null`, and a purge still replaces.
+
+**D43 — Server migrations are additive and run with `ignore_missing`; every deploy dumps the database first.** sqlx
+refuses to start on a database that has a migration the binary does not know, so an automatic rollback after any
+migrating release would crash-loop. Additive migrations let the previous binary run on the newer schema; the
+pre-deploy dump covers a migration that breaks the rule.
+
+**D44 — The host setup only takes what is free and leaves no secret behind.** `setup-host.sh` refuses a port that
+another program holds; the role's password is set with that session's statement logging off, so it never reaches
+PostgreSQL's log; backups are written to a temp file and renamed only on success, so a failed dump never replaces a
+good one or triggers the cleanup, which only touches `workdesk-*.dump` in its own folder.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

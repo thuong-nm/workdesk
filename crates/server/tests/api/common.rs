@@ -93,18 +93,23 @@ pub async fn setup() -> Option<Api> {
 /// Like [`setup`], with changes to the server's configuration.
 pub async fn setup_with(configure: impl FnOnce(&mut Config)) -> Option<Api> {
     let database_url = test_database().await?;
+    Some(setup_on(&database_url, configure).await)
+}
+
+/// A server with Google sign-in (the fake) on an existing database (migrated by the server at start).
+pub async fn setup_on(database_url: &str, configure: impl FnOnce(&mut Config)) -> Api {
     let google = FakeGoogle::start().await;
     let google_config = google.config();
-    let server = spawn_with(&database_url, move |c| {
+    let server = spawn_with(database_url, move |c| {
         c.google = Some(google_config);
         configure(c);
     })
     .await;
-    Some(Api {
+    Api {
         server,
         google: Some(google),
         http: client(),
-    })
+    }
 }
 
 /// A server without Google.

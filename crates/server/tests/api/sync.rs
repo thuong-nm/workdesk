@@ -192,6 +192,99 @@ async fn last_writer_wins_by_hlc_then_device_id() {
     assert_eq!(records[0]["data"], json!({ "title": "h5" }));
 }
 
+/// The account's only record, as pulled.
+async fn the_only_record(api: &Api, s: &Session) -> Value {
+    let pulled = api.pull(&s.access, 0, None).await;
+    let records = pulled["records"].as_array().expect("records");
+    assert_eq!(records.len(), 1, "one row per record: {pulled}");
+    records[0].clone()
+}
+
+/// `records.data` of the account's task `t`, as stored.
+async fn stored_task_data(api: &Api, s: &Session) -> Option<Value> {
+    sqlx::query_scalar(
+        "SELECT data FROM records WHERE user_id = $1 AND entity = 'board_tasks' AND id = 't'",
+    )
+    .bind(s.user_id())
+    .fetch_one(api.server.pool())
+    .await
+    .expect("stored row")
+}
+
+#[tokio::test]
+async fn data_is_merged_key_by_key() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let task = |h: &str, data: Value| record(&s, "board_tasks", "t", h, "dev-a", data);
+    let stored = || the_only_record(&api, &s);
+    let stored_in_db = || stored_task_data(&api, &s);
+
+    // A newer client stores {a, b}; an older one, which does not know `b`, pushes a newer version without it.
+    api.push_ok(
+        &s.access,
+        vec![task(&hlc(1_000, 0), json!({ "a": 1, "b": 2 }))],
+    )
+    .await;
+    let older_client = api
+        .push_ok(&s.access, vec![task(&hlc(2_000, 0), json!({ "a": 3 }))])
+        .await;
+    assert_eq!(older_client["rejected"], json!([]));
+    let s2 = seqs(&older_client)[0];
+    let merged = stored().await;
+    assert_eq!(merged["data"], json!({ "a": 3, "b": 2 }));
+    assert_eq!(merged["hlc"], hlc(2_000, 0).as_str());
+    assert_eq!(merged["server_seq"], s2);
+    assert_eq!(stored_in_db().await, Some(json!({ "a": 3, "b": 2 })));
+
+    // A key sent as null is cleared, not kept; an object value is replaced whole.
+    api.push_ok(
+        &s.access,
+        vec![task(
+            &hlc(3_000, 0),
+            json!({ "b": null, "n": { "x": 1, "y": 2 } }),
+        )],
+    )
+    .await;
+    api.push_ok(
+        &s.access,
+        vec![task(&hlc(3_500, 0), json!({ "n": { "x": 5 } }))],
+    )
+    .await;
+    assert_eq!(
+        stored().await["data"],
+        json!({ "a": 3, "b": null, "n": { "x": 5 } })
+    );
+
+    // A losing version changes nothing, and the rejection returns the merged record.
+    let stale = api
+        .push_ok(&s.access, vec![task(&hlc(1_500, 0), json!({ "z": 1 }))])
+        .await;
+    assert_eq!(
+        stale["rejected"][0]["server_record"]["data"],
+        json!({ "a": 3, "b": null, "n": { "x": 5 } })
+    );
+
+    // A purge replaces the data with null.
+    let mut purge = task(&hlc(4_000, 0), Value::Null);
+    purge["deleted"] = json!(true);
+    api.push_ok(&s.access, vec![purge]).await;
+    let purged = stored().await;
+    assert_eq!(purged["data"], Value::Null);
+    assert_eq!(purged["deleted"], true);
+    assert_eq!(stored_in_db().await, None);
+
+    // Created again after the purge: only the new version's data, nothing of before.
+    api.push_ok(&s.access, vec![task(&hlc(5_000, 0), json!({ "c": 1 }))])
+        .await;
+    let recreated = stored().await;
+    assert_eq!(recreated["data"], json!({ "c": 1 }));
+    assert_eq!(recreated["deleted"], false);
+    // And later versions merge into that again.
+    api.push_ok(&s.access, vec![task(&hlc(6_000, 0), json!({ "d": 2 }))])
+        .await;
+    assert_eq!(stored().await["data"], json!({ "c": 1, "d": 2 }));
+}
+
 #[tokio::test]
 async fn sequence_numbers_strictly_increase_and_pages_follow_them() {
     let Some(api) = setup().await else { return };
