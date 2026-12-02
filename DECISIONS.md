@@ -1,0 +1,141 @@
+# Decisions
+
+Choices made where the spec left room, and why. Newest at the bottom of each section.
+
+## Architecture
+
+**D1 — Core owns all SQL.** `crates/core` (no Tauri dependency) holds models, rules and every SQL statement.
+The Tauri commands (`app/src-tauri/src/commands/`) and the MCP tools (`crates/mcp/src/board.rs`) are one-line
+wrappers. Each app module is a Rust module (`core::board`), a UI folder (`app/ui/src/modules/board/`), an MCP file
+(`crates/mcp/src/board.rs`) and a commands file (`commands/board.rs`); a Notes module adds the same four.
+
+**D2 — References instead of ids.** Every core function that names a column, type, person or task takes a
+"reference": an id, or a name compared case-insensitively (trimmed, inner spaces collapsed, accents kept: "Tâm" ≠
+"Tam"). Tasks can also be referenced by exact title; two tasks with the same title produce an `Ambiguous` error
+listing both ids. The UI always sends ids; Claude can send names. One code path serves both.
+
+**D3 — Errors explain the fix.** Core errors are sentences that list the valid alternatives ("Column "Doing" not
+found. Valid columns: Pending, …"; "Column "Done" still has 2 task(s). Say which column they should move to (one
+of: …)"). The UI shows them as they are and the MCP server returns them as tool errors (`isError: true`).
+
+**D4 — People are shared, not board-specific.** The `people` table has no `board_` prefix because Notes will mention
+people too. Assigning an unknown name creates the person. There is no screen to rename or delete people yet (the
+spec only needs names); unused people simply stay in the list.
+
+## Data
+
+**D5 — Database location.** `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db` (computed with `dirs`, the same
+folder Tauri's `app_data_dir()` uses for that identifier): `~/.local/share/…` on Linux, `~/Library/Application
+Support/…` on macOS, `%APPDATA%\…` on Windows. `WORKDESK_DB=<file>` overrides it (tests, development, a second
+profile). The app and the MCP server compute it with the same function, so they always share the file.
+
+**D6 — Workspace.** A `workspaces` table holds one row created on first run ("Personal"); its id fills
+`workspace_id` everywhere. First run = no workspace row, so deleting every column never re-seeds the board.
+
+**D7 — Colours are roles.** Columns and types store a palette role (`pencil`, `blue`, `yellow`, `green`, `pink`,
+`orange`, `red`), never a hex value; the theme maps roles to colours. Seeds: Pending=pencil, Inprocess=blue,
+Waiting confirm=yellow, Done=green, Blocking=red; types Bug=pink, Feature=green, Task=blue, Question=yellow.
+
+**D8 — Sort keys.** Base-62 fractional strings (`0-9A-Za-z`, byte order = SQLite `BINARY` order) without trailing
+`0`; a move writes the midpoint of its two neighbours, so only the moved row changes. Repeated inserts at the same
+spot lengthen keys by about one character per five inserts; when a new key would exceed 24 characters the whole
+list (one column) is re-spread in the same transaction — rare, and still correct.
+
+**D9 — New tasks go to the top.** The "+" sits at the top of a column, so a new task appears right under it, and
+`board_create_task` / `board_move_task` default to the top as well (one rule everywhere). Restored tasks also go to
+the top of their column; tasks moved out of a deleted column go to the bottom of the target.
+
+**D10 — Deleting.** Tasks: soft delete → Trash (restore, delete permanently, empty trash). Columns: soft delete; a
+column with tasks requires a target column; the last column can't be deleted; a trashed task whose column was
+deleted is restored into Pending (or the first column). Types: soft delete; tasks of that type are left without a
+type (the UI says how many before confirming).
+
+**D11 — Search.** One entry point, `core::search::search(query { text, kinds })`, with a kind per module (only
+`task` today); `board::list_tasks` uses it for its text filter. Matching is accent- and case-insensitive
+("dang thuy" finds "Đặng Thuỳ") through a `wd_fold()` SQL function registered on each connection; every word must
+appear in the title or description; title matches rank first. A linear scan is instant at personal scale; FTS5
+can replace it behind the same function later.
+
+**D12 — Migrations.** `rusqlite_migration` (schema version in `user_version`), append-only. `0002_app_settings`
+adds the per-installation settings table (auto-update switch). `crates/core/tests/migrations.rs` pins a hash of every
+released migration (editing one fails the test), builds a v1 database with data, opens it with the current code
+and checks the data and the upgraded schema (identical to a fresh one); a database from a newer version is refused
+rather than damaged. `.gitattributes` forces LF so the hashes match on Windows checkouts.
+
+**D13 — Concurrency.** WAL, `busy_timeout` 5 s, writes in `BEGIN IMMEDIATE` transactions (no lock-upgrade
+deadlocks between the app and the MCP server), `foreign_keys` on.
+
+## App ↔ MCP
+
+**D14 — MCP server path: the app binary itself (`workdesk --mcp`).** Considered:
+
+1. *`workdesk --mcp`*: `main()` checks for `--mcp` before starting Tauri and runs the MCP server
+   (`workdesk_mcp::run_stdio`) on stdin/stdout; no window, no WebView.
+2. *Sidecar copied to app-data on every start*: bundle `workdesk-mcp` as a Tauri `externalBin` and copy it to
+   `<data dir>/bin/` at launch.
+
+Chose 1. The path Claude is configured with is the installed app, which updates in place: Windows NSIS
+`%LOCALAPPDATA%\Workdesk\workdesk.exe`, macOS `/Applications/Workdesk.app/Contents/MacOS/workdesk`, Linux the
+AppImage file itself (`$APPIMAGE` — the binary inside lives in a fresh `/tmp/.mount_*` each run, so Settings shows
+the AppImage path, which is what the updater replaces). The server is always the same version as the app, with no
+copy step that could fail or lag (option 2 only refreshes after the app has been opened, can't overwrite a running
+`.exe` on Windows without rename tricks, and needs per-target sidecar builds plus a `lipo` step for the universal
+macOS build). Costs of option 1: each MCP start loads the app binary (WebKit libraries are linked but GTK is
+never initialised — measured startup below); on Windows the release binary uses the GUI subsystem, which has no
+console but does inherit the pipe handles a parent passes (Claude Desktop / Claude Code spawn servers with
+redirected stdio), so stdio works; and the NSIS updater closes running `workdesk.exe` processes, which ends a
+running MCP session until Claude restarts it. `crates/mcp` still builds a standalone `workdesk-mcp` binary for
+development and tests.
+
+**D15 — Change notification.** The app polls `PRAGMA data_version` every 400 ms on its own connection (the same one
+its commands use, so its own writes never trigger it) and emits `workdesk://data-changed`; the UI reloads. Worst
+case ≈ 0.4 s plus a reload, within the 1 s target, with no file watcher.
+
+## Updates
+
+**D16 — Updater like Rocketly, minus what doesn't apply.** Kept: minisign signatures, `requireSignedVersion`,
+background download + verify, ask before restart, 6-hour checks, "Check for updates" + auto-update switch,
+Mozilla roots trusted on top of the OS store, readable error messages. Dropped: Microsoft Store detection and the
+certificate-probe diagnostics. Added: our own `version_comparator` (`updater::is_newer`, unit-tested): strictly
+newer only, never a downgrade, pre-releases only for pre-release builds.
+
+## UI and design
+
+**D17 — Tailwind 3.4, theme replaced.** `scripts/tokens.py DESIGN.md --format tailwind` (design-md skill) emits a
+v3 `theme.extend` object; it is checked in as `app/ui/src/styles/tokens.generated.*` (regenerate with
+`DESIGN_MD_SKILL=<skill dir> pnpm --dir app/ui tokens`). The Tailwind theme is *replaced*, so only DESIGN.md tokens
+exist, and colours resolve to `--wd-color-*` CSS variables: a chalkboard theme is one more set of values in
+`themes.css`. `pnpm lint` runs `check-design.mjs` (no raw hex/rgb, arbitrary values, default palette, gradients,
+blur, emoji) and `check-contrast.mjs` (17 text/background pairs, all ≥ 4.5:1).
+
+**D18 — Contrast adjustments.** ink-faint (#a59c8f, 2.5:1) and the red ink (#d9483b, 4.0:1) never carry text:
+placeholders use ink-muted and red text uses a darker `danger` token (#b3372b, ≥ 5.2:1). The red ink stays as the
+Blocking status dot.
+
+**D19 — Fonts.** Patrick Hand, Nunito (400/600) and JetBrains Mono from `@fontsource`, bundled into the build (no
+network). A fontkit check against the imported woff2 files found every glyph of "Đặng Thuỳ Trâm ưỡn ẹo ở Huế" (NFC)
+in all four faces, so no substitute was needed. The fontsource unicode ranges miss some combining marks used by
+decomposed (NFD) text, so `api.ts` normalises all strings to NFC in both directions.
+
+**D20 — Interaction details.** Search/filter is debounced and goes through `board_list_tasks` (core search). Drops
+send `{before: <visible card>}` or `bottom`, so moves stay right while filters hide cards. The detail panel is
+non-modal and autosaves each field on blur; Escape leaves the description editor first, then closes the panel.
+Keyboard drag: Space picks up/drops, Enter opens a card. One primary button per screen ("New task"); the update
+banner's "Restart now" is secondary. The Board module contributes the Types section to Settings through the
+module registry.
+
+## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
+
+- `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
+  `pnpm ui:check` (typecheck, lint + design/contrast checks, 46 UI tests) and `pnpm tauri build --debug` (deb, rpm,
+  AppImage): all clean.
+- Real app (X11 via XWayland, driven with XTEST): first run seeds the five columns; `C` → title → Enter creates a
+  task; mouse drag moves it to Inprocess (persisted — confirmed through MCP); `workdesk --mcp` against the same
+  database created a task while the window was open and it appeared on the board within 1 s; Settings → MCP
+  shows the real path.
+- `workdesk --mcp` stdio verified through the debug binary and through the AppImage (FUSE mount and
+  `APPIMAGE_EXTRACT_AND_RUN=1`). Process start-up costs ~50 ms CPU. Not verifiable here: Windows (GUI-subsystem
+  binary with piped stdio) and macOS — to check on the first release.
+- `--config src-tauri/tauri.updater.conf.json` with the key produces `Workdesk_0.1.0_amd64.AppImage.sig`, signed
+  by key id C69F65B3BE97B083 (the public key in `tauri.conf.json`). The full update path (feed → download →
+  verify → install → restart) needs a published release: see RELEASING.md, "Verifying auto-update with v0.1.1".
