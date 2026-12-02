@@ -36,6 +36,21 @@ pub enum Error {
     Migration(#[from] rusqlite_migration::Error),
     #[error("Can't open the database: {0}")]
     Io(#[from] std::io::Error),
+    /// A push or pull failed (`docs/sync-protocol.md` → Errors). The message never contains a token.
+    #[error("{0}")]
+    Sync(#[from] crate::sync::TransportError),
+    /// The database belongs to another account (or is the local profile), so it must not be synced with the
+    /// signed-in account's session.
+    #[error(
+        "This database belongs to a different account than the one signed in, so it can't be synced. Sign in \
+         with that account again, or sign out."
+    )]
+    WrongAccount {
+        /// The signed-in account's workspace id.
+        expected: String,
+        /// The database's workspace id ("" when it has none, e.g. the local profile).
+        found: String,
+    },
 }
 
 impl Error {
@@ -47,6 +62,13 @@ impl Error {
             Error::ColumnNotEmpty { .. } => "column_not_empty",
             Error::Invalid(_) => "invalid",
             Error::Sqlite(_) | Error::Migration(_) | Error::Io(_) => "storage",
+            Error::Sync(e) => match e {
+                crate::sync::TransportError::Offline(_) => "offline",
+                crate::sync::TransportError::SignedOut => "signed_out",
+                crate::sync::TransportError::UnsupportedProtocol => "unsupported_protocol",
+                crate::sync::TransportError::Server { .. } => "server",
+            },
+            Error::WrongAccount { .. } => "wrong_account",
         }
     }
 

@@ -254,7 +254,8 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 
 - Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`) have four more columns:
   `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`, `device_id TEXT`.
-- `sync_state(key, value)`: per-database bookkeeping — `device_id` (created by the migration), `last_pulled_seq`,
+- `sync_state(key, value)`: per-database bookkeeping — `device_id` (created by the migration),
+  `account_workspace_id` (marks an account database and the workspace it is bound to), `last_pulled_seq`,
   `last_sync_at`, `first_pull_done`, `pending_import`.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
@@ -282,8 +283,10 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
   the workspace row is inserted as a **placeholder** (HLC `000000000000000-00000`, `dirty = 0`), so any version
   from the server wins over it and it is never pushed unless changed. Account databases are **not** seeded on open.
 - After the **first successful pull** of an account database (`first_pull_done` not yet set):
-  - if that pull returned **no records at all**, the account is new: the client writes the workspace row ("Personal",
-    stamped normally) and seeds the default columns and types (`DEFAULT_COLUMNS`, `DEFAULT_TYPES`);
+  - if the server had **no records at all** for the account (the pull cursor is still 0 once the first pull has
+    completed — not "this page was empty", so a first pull interrupted after staging some pages never seeds on
+    resume), the account is new: the client writes the workspace row ("Personal", stamped normally) and seeds the
+    default columns and types (`DEFAULT_COLUMNS`, `DEFAULT_TYPES`);
   - the seeded rows get **deterministic ids**: UUID v5 with the workspace id as namespace and
     `"board_columns/<name>"` / `"board_task_types/<name>"` as name. Two devices that sign in to the same new
     account at the same moment therefore create the *same* rows, which merge into 5 columns, never 10;
@@ -329,10 +332,15 @@ One cycle (serialized per database; the engine uses **its own connection** to th
    - smaller → ignore;
    - no local row, but a `sync_purged` entry: compare with it the same way;
    - a record whose references are missing locally (a task's `column_id`, a non-null `type_id`) stays in the inbox
-     for the next cycle instead of failing the transaction; everything else is removed from the inbox.
+     for the next cycle instead of failing the transaction; everything else is removed from the inbox;
+   - a record for another `workspace_id` is dropped with a warning;
+   - a remote purge of a row that local rows still reference (a column, type, person or workspace — nothing purges
+     those today) is applied as a soft delete carrying the purge's version, so it can never fail the transaction.
 4. **Repair**: live tasks whose column is deleted or missing move to the end of the default column (an ordinary,
    stamped write), so a task created on one device in a column deleted on another is never hidden.
-5. Seed / import when this was the first successful pull (see above), then `last_sync_at`.
+5. Seed / import when this was the first successful pull (see above), then `last_sync_at` — written to the
+   database only when the cycle changed something, so an idle cycle does not move `data_version` and reload the UI
+   every minute (the published status keeps the time in memory).
 
 When a cycle wrote anything, the app's own connection sees `PRAGMA data_version` change and the existing
 `workdesk://data-changed` event reloads the UI — the same path as changes made by the MCP server.

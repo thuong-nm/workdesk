@@ -71,24 +71,57 @@ pub struct Store {
     suppression: Suppression,
 }
 
+/// What [`Store::init`] does about the workspace row.
+enum Profile<'a> {
+    /// Any database: an account database keeps the workspace it is bound to; any other database is the local
+    /// profile and gets a default workspace, seeded on first run.
+    Any,
+    /// An account database for this workspace id: a placeholder workspace row when missing, never seeded.
+    Account(&'a str),
+    /// The sync engine's own connection: nothing is created (the engine checks the binding on every cycle).
+    Engine,
+}
+
+fn open_file(path: &Path) -> Result<Connection> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let conn = Connection::open(path)?;
+    // WAL: readers don't block the writer, and the app + MCP server can share the file.
+    let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        tracing::warn!(mode, "SQLite refused WAL mode");
+    }
+    Ok(conn)
+}
+
 impl Store {
-    /// Opens (creating if needed) the database at `path`, upgrades its schema and seeds a new workspace.
+    /// Opens (creating if needed) the database at `path` and upgrades its schema. A new database is the local
+    /// profile: it gets the default workspace, seeded with the default columns and types. An existing account
+    /// database (see [`Store::open_account`]) keeps the workspace it is bound to and is never seeded, so the MCP
+    /// server can open whichever database is active with this function — as long as the file exists.
     pub fn open(path: &Path) -> Result<Store> {
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
-        }
-        let conn = Connection::open(path)?;
-        // WAL: readers don't block the writer, and the app + MCP server can share the file.
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-        if !mode.eq_ignore_ascii_case("wal") {
-            tracing::warn!(mode, "SQLite refused WAL mode");
-        }
-        Self::init(conn)
+        Self::init(open_file(path)?, Profile::Any)
+    }
+
+    /// Opens (creating if needed) the database of a signed-in account (`accounts/<user id>/workdesk.db`) whose
+    /// workspace id is `workspace_id` (`docs/sync-protocol.md` → Account databases). A new one gets a
+    /// **placeholder** workspace row (HLC `000000000000000-00000`, not dirty) that any server version beats, and
+    /// nothing else: the default board is created after the first pull, only if the account turns out to be new.
+    ///
+    /// Fails with [`Error::WrongAccount`] when the file belongs to another account or is a local-profile database.
+    pub fn open_account(path: &Path, workspace_id: &str) -> Result<Store> {
+        Self::init(open_file(path)?, Profile::Account(workspace_id))
+    }
+
+    /// The sync engine's connection: opens the file without creating any row.
+    pub(crate) fn open_for_sync(path: &Path) -> Result<Store> {
+        Self::init(open_file(path)?, Profile::Engine)
     }
 
     /// A private in-memory database (tests).
     pub fn open_in_memory() -> Result<Store> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, Profile::Any)
     }
 
     /// Opens the database at [`default_db_path`].
@@ -96,7 +129,7 @@ impl Store {
         Self::open(&default_db_path()?)
     }
 
-    fn init(mut conn: Connection) -> Result<Store> {
+    fn init(mut conn: Connection, profile: Profile<'_>) -> Result<Store> {
         // Another process may hold the write lock for a moment.
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
@@ -106,12 +139,35 @@ impl Store {
         register_functions(&conn, &suppression)?;
         MIGRATIONS.to_latest(&mut conn)?;
         crate::sync::stamp::observe_database(&conn)?;
-        let workspace_id = ensure_workspace(&mut conn)?;
+        let workspace_id = match profile {
+            Profile::Any => match account_binding(&conn)? {
+                Some(ws) => ws,
+                None => ensure_workspace(&mut conn)?,
+            },
+            Profile::Account(ws) => {
+                ensure_account_workspace(&mut conn, &suppression, ws)?;
+                ws.trim().to_string()
+            }
+            Profile::Engine => match account_binding(&conn)? {
+                Some(ws) => ws,
+                None => first_workspace(&conn)?.unwrap_or_default(),
+            },
+        };
         Ok(Store {
             conn,
             workspace_id,
             suppression,
         })
+    }
+
+    /// The workspace id this database is bound to when it is an account database (`None` for the local profile).
+    pub fn account_workspace_id(&self) -> Result<Option<String>> {
+        account_binding(&self.conn)
+    }
+
+    /// Points this connection at `workspace_id` (the sync engine, once it has checked the binding).
+    pub(crate) fn set_workspace_id(&mut self, workspace_id: &str) {
+        workspace_id.clone_into(&mut self.workspace_id);
     }
 
     /// This connection's switch for the sync stamping triggers. Only the sync engine, applying remote records on
@@ -168,6 +224,86 @@ fn register_functions(conn: &Connection, suppression: &Suppression) -> Result<()
             Ok(s.map(|s| crate::text::fold(&s)))
         },
     )?;
+    Ok(())
+}
+
+/// The account workspace an account database is bound to (`sync_state.account_workspace_id`).
+fn account_binding(conn: &Connection) -> Result<Option<String>> {
+    crate::sync::state::get(conn, crate::sync::state::ACCOUNT_WORKSPACE_ID)
+}
+
+fn first_workspace(conn: &Connection) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM workspaces WHERE deleted = 0 ORDER BY created_at, id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Binds a database to an account's workspace and creates the placeholder workspace row when it is missing.
+fn ensure_account_workspace(
+    conn: &mut Connection,
+    suppression: &Suppression,
+    workspace_id: &str,
+) -> Result<()> {
+    use crate::sync::state;
+    let ws = workspace_id.trim();
+    if ws.is_empty() {
+        return Err(Error::Invalid(
+            "An account database needs the account's workspace id.".into(),
+        ));
+    }
+    let has_row = |c: &Connection| -> Result<bool> {
+        Ok(
+            c.query_row("SELECT 1 FROM workspaces WHERE id = ?1", [ws], |_| Ok(()))
+                .optional()?
+                .is_some(),
+        )
+    };
+    // Already set up: nothing to write (no write lock when the app reopens it).
+    if account_binding(conn)?.as_deref() == Some(ws) && has_row(conn)? {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    match state::get(&tx, state::ACCOUNT_WORKSPACE_ID)? {
+        Some(bound) if bound == ws => {}
+        Some(bound) => {
+            return Err(Error::WrongAccount {
+                expected: ws.to_string(),
+                found: bound,
+            })
+        }
+        None => {
+            // A database that already has another workspace is the local profile (or someone else's).
+            let other: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM workspaces WHERE id <> ?1 ORDER BY created_at, id LIMIT 1",
+                    [ws],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(found) = other {
+                return Err(Error::WrongAccount {
+                    expected: ws.to_string(),
+                    found,
+                });
+            }
+            state::set(&tx, state::ACCOUNT_WORKSPACE_ID, ws)?;
+        }
+    }
+    if !has_row(&tx)? {
+        // Not stamped: HLC zero and not dirty, so any version from the server wins and it is never pushed as is.
+        let _quiet = suppression.suppress();
+        let now = now_ms();
+        tx.execute(
+            "INSERT INTO workspaces (id, name, created_at, updated_at, hlc, dirty, version, device_id)
+             VALUES (?1, 'Personal', ?2, ?2, ?3, 0, 0, '')",
+            rusqlite::params![ws, now, crate::sync::Hlc::ZERO.to_string()],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 

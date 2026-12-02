@@ -454,6 +454,36 @@ pub fn purge_task(store: &mut Store, task: &str) -> Result<()> {
     })
 }
 
+/// Sync repair (`docs/sync-protocol.md` → Sync cycle, D29): live tasks whose column is deleted or missing move to
+/// the bottom of the default column, keeping their order. Ordinary (stamped) writes. Returns how many moved; 0
+/// when the board has no live column to move them to.
+pub(crate) fn rehome_orphan_tasks(conn: &Connection, ws: &str) -> Result<usize> {
+    let orphans: Vec<String> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT t.id FROM board_tasks t LEFT JOIN board_columns c ON c.id = t.column_id
+             WHERE t.workspace_id = ?1 AND t.deleted = 0 AND (c.id IS NULL OR c.deleted = 1)
+             ORDER BY t.column_id, t.sort_key, t.id",
+        )?;
+        let ids = stmt.query_map([ws], |r| r.get(0))?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    if orphans.is_empty() {
+        return Ok(0);
+    }
+    let Some(target) = super::default_column_id(conn, ws)? else {
+        return Ok(0);
+    };
+    let now = now_ms();
+    for id in &orphans {
+        let key = key_at(conn, ws, &target, Some(id), &Position::Bottom)?;
+        conn.execute(
+            "UPDATE board_tasks SET column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, target, key, now],
+        )?;
+    }
+    Ok(orphans.len())
+}
+
 /// Permanently deletes everything in the trash; returns how many tasks were removed.
 pub fn empty_trash(store: &mut Store) -> Result<usize> {
     let ws = store.workspace_id().to_string();

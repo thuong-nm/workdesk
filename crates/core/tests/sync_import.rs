@@ -1,0 +1,275 @@
+//! Copying the local profile into an account (`docs/sync-protocol.md` → Copying local data into an account).
+
+mod support;
+
+use support::{assert_same_data, device, local_db, FakeServer};
+use workdesk_core::board::{self, NewTask, TaskPatch};
+use workdesk_core::sync::{
+    self, copy_local_into_account, local_summary, pending_import, seed_id, set_pending_import,
+};
+use workdesk_core::Store;
+
+fn names<T>(items: Vec<T>, name: impl Fn(&T) -> String) -> Vec<String> {
+    items.iter().map(name).collect()
+}
+
+#[test]
+fn the_local_summary_says_whether_there_is_anything_to_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut local = Store::open(&local_db(dir.path())).unwrap();
+    let s = local_summary(&local).unwrap();
+    assert_eq!((s.tasks, s.columns, s.types, s.people), (0, 5, 4, 0));
+    assert!(
+        !s.has_data(),
+        "a fresh local profile has nothing worth copying"
+    );
+    assert_eq!(
+        serde_json::to_value(s).unwrap(),
+        serde_json::json!({"tasks": 0, "columns": 5, "types": 4, "people": 0})
+    );
+
+    // Colours alone don't count; names do.
+    board::set_column_color(&mut local, "Done", "pink").unwrap();
+    assert!(!local_summary(&local).unwrap().has_data());
+    board::rename_column(&mut local, "Done", "Finished").unwrap();
+    assert!(local_summary(&local).unwrap().has_data());
+    board::rename_column(&mut local, "Finished", "done").unwrap();
+    assert!(
+        !local_summary(&local).unwrap().has_data(),
+        "case-insensitive"
+    );
+    board::delete_type(&mut local, "Question").unwrap();
+    assert!(local_summary(&local).unwrap().has_data());
+    board::create_type(&mut local, "Question", None).unwrap();
+    assert!(!local_summary(&local).unwrap().has_data());
+
+    // A task in the trash counts.
+    let t = board::create_task(
+        &mut local,
+        NewTask {
+            title: "Old".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    board::delete_task(&mut local, &t.id).unwrap();
+    let s = local_summary(&local).unwrap();
+    assert_eq!(s.tasks, 1);
+    assert!(s.has_data());
+}
+
+/// A local profile with a bit of everything.
+fn fill_local(local: &mut Store) -> (String, String, String) {
+    board::create_column(local, "Review", Some("orange"), None).unwrap();
+    board::create_type(local, "Chore", Some("pink")).unwrap();
+    let bug = board::create_task(
+        local,
+        NewTask {
+            title: "Fix the login".into(),
+            task_type: Some("Bug".into()),
+            assignees: vec!["an".into(), "Chi".into()],
+            description: "Steps…".into(),
+            source: "Email".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let review = board::create_task(
+        local,
+        NewTask {
+            title: "Review the spec".into(),
+            column: Some("Review".into()),
+            task_type: Some("Chore".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let trashed = board::create_task(
+        local,
+        NewTask {
+            title: "Never mind".into(),
+            column: Some("Done".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    board::delete_task(local, &trashed.id).unwrap();
+    (bug.id, review.id, trashed.id)
+}
+
+#[tokio::test]
+async fn local_data_is_copied_into_a_new_account() {
+    let server = FakeServer::new();
+    let mut dev = device(&server);
+    let mut local = Store::open(&local_db(dev.dir.path())).unwrap();
+    let (bug, review, trashed) = fill_local(&mut local);
+    let before = local_summary(&local).unwrap();
+    assert!(before.has_data());
+
+    set_pending_import(&mut dev.app, true).unwrap();
+    assert!(pending_import(&dev.app).unwrap());
+    let rep = dev.sync().await;
+    assert!(rep.seeded);
+    let imported = rep.imported.expect("the import ran after the first pull");
+    assert_eq!((imported.columns_copied, imported.columns_merged), (1, 5));
+    assert_eq!((imported.types_copied, imported.types_merged), (1, 4));
+    assert_eq!((imported.people_copied, imported.people_merged), (2, 0));
+    assert_eq!(imported.tasks_copied, 3);
+    assert!(!pending_import(&dev.app).unwrap());
+    assert_eq!(
+        sync::pending_changes(&dev.app).unwrap(),
+        0,
+        "pushed in the same cycle"
+    );
+
+    let app = &dev.app;
+    let ws = &server.workspace_id;
+    assert_eq!(
+        names(board::list_columns(app).unwrap(), |c| c.name.clone()),
+        [
+            "Pending",
+            "Inprocess",
+            "Waiting confirm",
+            "Done",
+            "Blocking",
+            "Review"
+        ]
+    );
+    let t = board::get_task(app, &bug).unwrap();
+    assert_eq!(t.column_id, seed_id(ws, "board_columns", "Pending"));
+    assert_eq!(t.type_id, Some(seed_id(ws, "board_task_types", "Bug")));
+    assert_eq!(
+        names(t.assignees.clone(), |p| p.name.clone()),
+        ["an", "Chi"]
+    );
+    assert_eq!(
+        (t.source.as_str(), t.description.as_str()),
+        ("Email", "Steps…")
+    );
+    let r = board::get_task(app, &review).unwrap();
+    assert_eq!(r.column_name, "Review");
+    assert_eq!(r.type_name.as_deref(), Some("Chore"));
+    let trash = board::list_trash(app).unwrap();
+    assert_eq!(
+        names(trash, |t| t.id.clone()),
+        std::slice::from_ref(&trashed)
+    );
+    assert_eq!(board::get_task(app, &trashed).unwrap().column_name, "Done");
+
+    // The local profile is left as it was.
+    assert_eq!(local_summary(&local).unwrap(), before);
+    assert_ne!(
+        board::resolve_column(&local, "Pending").unwrap().id,
+        seed_id(ws, "board_columns", "Pending")
+    );
+
+    // Another device of the account gets all of it.
+    let other = device(&server);
+    other.sync().await;
+    assert_eq!(board::get_task(&other.app, &bug).unwrap(), t);
+    assert_same_data(&dev, &other);
+}
+
+#[tokio::test]
+async fn local_data_merges_by_name_into_an_existing_account() {
+    let server = FakeServer::new();
+    let mut first = device(&server);
+    first.sync().await;
+    board::update_type(&mut first.app, "Bug", Some("bug"), None).unwrap();
+    board::create_task(
+        &mut first.app,
+        NewTask {
+            title: "From the other device".into(),
+            assignees: vec!["An".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    first.sync().await;
+
+    let mut dev = device(&server);
+    let mut local = Store::open(&local_db(dev.dir.path())).unwrap();
+    let (bug, _, _) = fill_local(&mut local);
+    set_pending_import(&mut dev.app, true).unwrap();
+    let rep = dev.sync().await;
+    assert!(!rep.seeded);
+    let imported = rep.imported.unwrap();
+    assert_eq!((imported.columns_copied, imported.columns_merged), (1, 5));
+    assert_eq!((imported.types_copied, imported.types_merged), (1, 4));
+    assert_eq!((imported.people_copied, imported.people_merged), (1, 1));
+
+    let app = &dev.app;
+    assert_eq!(board::list_columns(app).unwrap().len(), 6);
+    let types = names(board::list_types(app).unwrap(), |t| t.name.clone());
+    assert_eq!(types, ["bug", "Feature", "Task", "Question", "Chore"]);
+    let people = names(board::list_people(app).unwrap(), |p| p.name.clone());
+    assert_eq!(people, ["An", "Chi"]);
+    let t = board::get_task(app, &bug).unwrap();
+    assert_eq!(t.type_name.as_deref(), Some("bug"));
+    assert_eq!(names(t.assignees, |p| p.name.clone()), ["An", "Chi"]);
+
+    // Copying again duplicates nothing.
+    let again = copy_local_into_account(&local, &mut dev.app).unwrap();
+    assert_eq!(again.tasks_copied, 0);
+    assert_eq!(again.tasks_skipped, 3);
+    assert_eq!(
+        (
+            again.columns_copied,
+            again.types_copied,
+            again.people_copied
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(board::list_columns(&dev.app).unwrap().len(), 6);
+    assert_eq!(board::list_types(&dev.app).unwrap().len(), 5);
+    assert_eq!(board::list_people(&dev.app).unwrap().len(), 2);
+    assert_eq!(dev.count("SELECT count(*) FROM board_tasks"), 4);
+
+    // An edit made in the account since is not overwritten by another copy.
+    board::update_task(
+        &mut dev.app,
+        &bug,
+        TaskPatch {
+            title: Some("Fixed in the account".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    copy_local_into_account(&local, &mut dev.app).unwrap();
+    assert_eq!(
+        board::get_task(&dev.app, &bug).unwrap().title,
+        "Fixed in the account"
+    );
+
+    dev.sync().await;
+    first.sync().await;
+    assert_same_data(&first, &dev);
+}
+
+#[tokio::test]
+async fn a_pending_import_without_a_local_database_is_dropped() {
+    let server = FakeServer::new();
+    let mut dev = device(&server);
+    set_pending_import(&mut dev.app, true).unwrap();
+    let rep = dev.sync().await;
+    assert_eq!(rep.imported, Some(Default::default()));
+    assert!(!pending_import(&dev.app).unwrap());
+    assert!(
+        !local_db(dev.dir.path()).exists(),
+        "no local database is created"
+    );
+    assert_eq!(board::list_columns(&dev.app).unwrap().len(), 5);
+}
+
+#[test]
+fn only_the_local_profile_is_copied_into_an_account_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Store::open(&local_db(dir.path())).unwrap();
+    let mut not_an_account = Store::open(&dir.path().join("other.db")).unwrap();
+    assert_eq!(
+        copy_local_into_account(&local, &mut not_an_account)
+            .unwrap_err()
+            .code(),
+        "invalid"
+    );
+}

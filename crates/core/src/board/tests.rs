@@ -562,3 +562,29 @@ fn source_suggestions_are_distinct_and_recent_first() {
     assert_eq!(sources.len(), 2);
     assert!(sources.contains(&"Slack".to_string()));
 }
+
+#[test]
+fn a_move_between_two_tasks_with_the_same_key_respreads_the_column() {
+    // Sync can leave two neighbours with equal keys (two devices moved tasks to the same place offline).
+    let mut s = store();
+    let a = create_task(&mut s, new("A")).unwrap();
+    let b = create_task(&mut s, new("B")).unwrap();
+    let c = create_task(&mut s, new("C")).unwrap();
+    s.conn()
+        .execute(
+            "UPDATE board_tasks SET sort_key = 'V' WHERE id IN (?1, ?2)",
+            [&a.id, &b.id],
+        )
+        .unwrap();
+    // A and B now share a key (A first: ties break by id); drop C between them.
+    move_task(&mut s, &c.id, None, Position::After(a.id.clone())).unwrap();
+    assert_eq!(titles(&s, "Pending"), ["A", "C", "B"]);
+    let keys: Vec<String> = list_tasks(&s, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.sort_key)
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 3, "keys are distinct again: {keys:?}");
+}

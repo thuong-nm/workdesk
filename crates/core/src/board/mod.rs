@@ -155,27 +155,75 @@ pub struct TaskFilter {
     pub limit: Option<usize>,
 }
 
-/// Creates the default columns and types of a new workspace.
+/// Creates the default columns and types of a new workspace (random ids: the local profile).
 pub(crate) fn seed(tx: &rusqlite::Transaction<'_>, workspace_id: &str) -> crate::Result<()> {
+    seed_with_ids(tx, workspace_id, |_, _| crate::new_id())
+}
+
+/// Creates the default columns and types with the ids `id_for(table, name)` gives (account databases use
+/// deterministic ids, see [`crate::sync::seed_id`]). Rows whose id already exists are left alone.
+pub(crate) fn seed_with_ids(
+    conn: &rusqlite::Connection,
+    workspace_id: &str,
+    id_for: impl Fn(&str, &str) -> String,
+) -> crate::Result<()> {
     let now = crate::now_ms();
     let keys = crate::sortkey::spread(DEFAULT_COLUMNS.len());
     for ((name, color), key) in DEFAULT_COLUMNS.iter().zip(keys) {
-        tx.execute(
+        conn.execute(
             "INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
-            rusqlite::params![crate::new_id(), workspace_id, now, name, color, key],
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
+            rusqlite::params![
+                id_for("board_columns", name),
+                workspace_id,
+                now,
+                name,
+                color,
+                key
+            ],
         )?;
     }
     let keys = crate::sortkey::spread(DEFAULT_TYPES.len());
     for ((name, color), key) in DEFAULT_TYPES.iter().zip(keys) {
-        tx.execute(
+        conn.execute(
             "INSERT INTO board_task_types (id, workspace_id, created_at, updated_at, name, color, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
-            rusqlite::params![crate::new_id(), workspace_id, now, name, color, key],
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
+            rusqlite::params![
+                id_for("board_task_types", name),
+                workspace_id,
+                now,
+                name,
+                color,
+                key
+            ],
         )?;
     }
     Ok(())
 }
+
+/// The id of the column tasks go to by default ("Pending", else the first live column); `None` when the board
+/// has no live column.
+pub(crate) fn default_column_id(
+    conn: &rusqlite::Connection,
+    workspace_id: &str,
+) -> crate::Result<Option<String>> {
+    if columns::list(conn, workspace_id)?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(columns::default_column(conn, workspace_id)?.id))
+}
+
+/// A sort key that puts a task at the bottom of `column_id` (re-spreading the column when keys got too long).
+pub(crate) fn bottom_task_key(
+    conn: &rusqlite::Connection,
+    workspace_id: &str,
+    column_id: &str,
+    task_id: Option<&str>,
+) -> crate::Result<String> {
+    tasks::key_at(conn, workspace_id, column_id, task_id, &Position::Bottom)
+}
+
+pub(crate) use tasks::rehome_orphan_tasks;
 
 /// Finds the place for an item in `ordered` (sort keys, ascending, without the item itself) and returns a
 /// sort key for it, or `None` when the list must be re-spread first.
@@ -206,6 +254,11 @@ pub(crate) fn key_for_position(
     };
     let before = index.checked_sub(1).map(|i| ordered[i].1.as_str());
     let after = ordered.get(index).map(|(_, k)| k.as_str());
+    // Sync can leave two neighbours with the same key (two devices moved a task to the same place offline). There is
+    // no key between equal keys: ask the caller to re-spread the list first.
+    if before.is_some() && before == after {
+        return Ok(None);
+    }
     let key = crate::sortkey::between(before, after)?;
     Ok((key.len() <= crate::sortkey::MAX_LEN).then_some(key))
 }

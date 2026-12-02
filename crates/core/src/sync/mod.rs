@@ -4,14 +4,34 @@
 //! - [`stamp`]: the SQL functions behind the stamping triggers of migration `0003_sync.sql`.
 //! - [`wire`]: the records and bodies of the sync endpoints.
 //! - [`transport`]: push / pull as the engine sees them ([`crate::account`] implements it over HTTP).
+//! - [`state`]: per-database bookkeeping (`sync_state`: cursor, device id, first pull, pending import).
+//! - `codec` (crate-private): a row ↔ a record's `data`.
+//! - `merge` (crate-private): the local steps of a cycle (push results, staged pulls, apply, repair, seed).
+//! - [`import`]: copying the local profile into an account database.
+//! - [`engine`]: one sync cycle ([`SyncEngine`]).
+//! - [`scheduler`]: runs the engine in the background and publishes a [`SyncStatus`].
 
+pub(crate) mod codec;
+pub mod engine;
 pub mod hlc;
+pub mod import;
+pub(crate) mod merge;
+pub mod scheduler;
 pub mod stamp;
+pub mod state;
 pub mod transport;
 pub mod wire;
 
+pub use engine::{SyncEngine, SyncReport};
 pub use hlc::{Hlc, HlcClock};
+pub use import::{
+    copy_local_into_account, local_summary, pending_import, set_pending_import, ImportReport,
+    LocalSummary,
+};
+pub use merge::seed_id;
+pub use scheduler::{SchedulerConfig, SyncScheduler, SyncState, SyncStatus};
 pub use stamp::{SuppressGuard, Suppression};
+pub use state::{last_sync_at, pending_changes};
 pub use transport::{BoxFuture, SyncTransport, TransportError};
 pub use wire::{PullResponse, PushAccepted, PushRejected, PushRequest, PushResponse, SyncRecord};
 

@@ -1,0 +1,462 @@
+//! Copying the local profile into an account database (`docs/sync-protocol.md` → Copying local data into an
+//! account, D28).
+//!
+//! Columns, types and people are matched **by name** (trimmed, case-insensitive: [`crate::text::name_key`])
+//! against the account's live rows; a match reuses the account's row, anything else is copied with its own id.
+//! Tasks keep their ids (trash included), so a repeated copy never duplicates anything. The copy is made of
+//! ordinary writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+use super::state;
+use crate::board::{DEFAULT_COLUMNS, DEFAULT_TYPES};
+use crate::text::name_key;
+use crate::{sortkey, Error, Result, Store};
+
+/// What the local profile holds (the "copy your data?" prompt; `docs/ipc.md` → `localSummary`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSummary {
+    /// Tasks, trash included.
+    pub tasks: u64,
+    /// Live columns.
+    pub columns: u64,
+    /// Live task types.
+    pub types: u64,
+    /// People.
+    pub people: u64,
+    /// The live columns or types are not the default set (by name).
+    #[serde(skip)]
+    pub custom_board: bool,
+}
+
+impl LocalSummary {
+    /// The contract's "has data" rule: at least one task (trash included) or person, or columns / types other
+    /// than the default set.
+    pub fn has_data(&self) -> bool {
+        self.tasks > 0 || self.people > 0 || self.custom_board
+    }
+}
+
+/// What a copy did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    pub columns_copied: usize,
+    /// Columns that matched one of the account's (by name, or the same id from an earlier copy).
+    pub columns_merged: usize,
+    pub types_copied: usize,
+    pub types_merged: usize,
+    pub people_copied: usize,
+    pub people_merged: usize,
+    pub tasks_copied: usize,
+    /// Tasks whose id the account already has (left alone).
+    pub tasks_skipped: usize,
+}
+
+fn count(conn: &Connection, sql: &str, ws: &str) -> Result<u64> {
+    let n: i64 = conn.query_row(sql, [ws], |r| r.get(0))?;
+    Ok(n.max(0) as u64)
+}
+
+fn live_name_keys(conn: &Connection, table: &str, ws: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT name FROM {table} WHERE workspace_id = ?1 AND deleted = 0"
+    ))?;
+    let rows = stmt.query_map([ws], |r| r.get::<_, String>(0))?;
+    let mut keys: Vec<String> = rows
+        .map(|n| n.map(|n| name_key(&n)))
+        .collect::<rusqlite::Result<_>>()?;
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
+}
+
+fn default_keys(defaults: &[(&str, &str)]) -> Vec<String> {
+    let mut keys: Vec<String> = defaults.iter().map(|(n, _)| name_key(n)).collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// Counts what the local profile holds and whether it is worth copying ([`LocalSummary::has_data`]).
+pub fn local_summary(local: &Store) -> Result<LocalSummary> {
+    let conn = local.conn();
+    let ws = local.workspace_id();
+    let custom_board = live_name_keys(conn, "board_columns", ws)? != default_keys(DEFAULT_COLUMNS)
+        || live_name_keys(conn, "board_task_types", ws)? != default_keys(DEFAULT_TYPES);
+    Ok(LocalSummary {
+        tasks: count(
+            conn,
+            "SELECT count(*) FROM board_tasks WHERE workspace_id = ?1",
+            ws,
+        )?,
+        columns: count(
+            conn,
+            "SELECT count(*) FROM board_columns WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )?,
+        types: count(
+            conn,
+            "SELECT count(*) FROM board_task_types WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )?,
+        people: count(
+            conn,
+            "SELECT count(*) FROM people WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )?,
+        custom_board,
+    })
+}
+
+/// Asks for (or cancels) a copy of the local profile into this account database, run by the sync engine right
+/// after the first successful pull (`pending_import = "local"`).
+pub fn set_pending_import(account: &mut Store, pending: bool) -> Result<()> {
+    account.write(|tx| {
+        if pending {
+            state::set(tx, state::PENDING_IMPORT, state::IMPORT_LOCAL)
+        } else {
+            state::remove(tx, state::PENDING_IMPORT)
+        }
+    })
+}
+
+/// Whether a copy of the local profile is waiting to run in this account database.
+pub fn pending_import(account: &Store) -> Result<bool> {
+    Ok(state::get(account.conn(), state::PENDING_IMPORT)?.as_deref() == Some(state::IMPORT_LOCAL))
+}
+
+struct NamedRow {
+    id: String,
+    name: String,
+    color: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+struct LocalTask {
+    id: String,
+    column_id: String,
+    title: String,
+    type_id: Option<String>,
+    source: String,
+    description: String,
+    sort_key: String,
+    created_at: i64,
+    updated_at: i64,
+    deleted: bool,
+    assignees: Vec<String>,
+}
+
+struct LocalData {
+    columns: Vec<NamedRow>,
+    types: Vec<NamedRow>,
+    people: Vec<NamedRow>,
+    tasks: Vec<LocalTask>,
+}
+
+fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Result<Vec<NamedRow>> {
+    let (color, order) = if has_color {
+        ("color", "sort_key, id")
+    } else {
+        ("''", "created_at, id")
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, name, {color}, created_at, updated_at FROM {table}
+         WHERE workspace_id = ?1 AND deleted = 0 ORDER BY {order}"
+    ))?;
+    let rows = stmt.query_map([ws], |r| {
+        Ok(NamedRow {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            color: r.get(2)?,
+            created_at: r.get(3)?,
+            updated_at: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn read_local(local: &Store) -> Result<LocalData> {
+    let conn = local.conn();
+    let ws = local.workspace_id();
+    let mut assignees: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT task_id, person_id FROM board_task_assignees ORDER BY task_id, position, person_id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (task, person) = row?;
+            assignees.entry(task).or_default().push(person);
+        }
+    }
+    let tasks = {
+        let mut stmt = conn.prepare(
+            "SELECT id, column_id, title, type_id, source, description, sort_key, created_at, updated_at, deleted
+             FROM board_tasks WHERE workspace_id = ?1 ORDER BY deleted, column_id, sort_key, id",
+        )?;
+        let rows = stmt.query_map([ws], |r| {
+            Ok(LocalTask {
+                id: r.get(0)?,
+                column_id: r.get(1)?,
+                title: r.get(2)?,
+                type_id: r.get(3)?,
+                source: r.get(4)?,
+                description: r.get(5)?,
+                sort_key: r.get(6)?,
+                created_at: r.get(7)?,
+                updated_at: r.get(8)?,
+                deleted: r.get::<_, i64>(9)? != 0,
+                assignees: Vec::new(),
+            })
+        })?;
+        let mut tasks: Vec<LocalTask> = rows.collect::<rusqlite::Result<_>>()?;
+        for t in &mut tasks {
+            t.assignees = assignees.remove(&t.id).unwrap_or_default();
+        }
+        tasks
+    };
+    Ok(LocalData {
+        columns: read_named(conn, "board_columns", ws, true)?,
+        types: read_named(conn, "board_task_types", ws, true)?,
+        people: read_named(conn, "people", ws, false)?,
+        tasks,
+    })
+}
+
+fn exists(conn: &Connection, table: &str, id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT 1 FROM {table} WHERE id = ?1"),
+            [id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Live rows of the account by name key (the first one in list order wins), and the last sort key.
+fn account_names(
+    conn: &Connection,
+    table: &str,
+    ws: &str,
+    sorted: bool,
+) -> Result<(HashMap<String, String>, Option<String>)> {
+    let order = if sorted {
+        "sort_key, id"
+    } else {
+        "created_at, id"
+    };
+    let key = if sorted { "sort_key" } else { "''" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, name, {key} FROM {table} WHERE workspace_id = ?1 AND deleted = 0 ORDER BY {order}"
+    ))?;
+    let rows = stmt.query_map([ws], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut by_name = HashMap::new();
+    let mut last = None;
+    for row in rows {
+        let (id, name, key) = row?;
+        by_name.entry(name_key(&name)).or_insert(id);
+        last = Some(key);
+    }
+    Ok((by_name, last.filter(|k| sortkey::is_valid(k))))
+}
+
+/// Matches or copies columns / types (`sorted` tables, appended at the end in local order) or people.
+fn merge_named(
+    conn: &Connection,
+    table: &str,
+    ws: &str,
+    rows: &[NamedRow],
+    sorted: bool,
+    copied: &mut usize,
+    merged: &mut usize,
+) -> Result<HashMap<String, String>> {
+    let (mut by_name, mut last_key) = account_names(conn, table, ws, sorted)?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let k = name_key(&row.name);
+        if let Some(id) = by_name.get(&k) {
+            map.insert(row.id.clone(), id.clone());
+            *merged += 1;
+            continue;
+        }
+        if exists(conn, table, &row.id)? {
+            // Copied before and renamed or deleted in the account since: keep pointing at it.
+            map.insert(row.id.clone(), row.id.clone());
+            *merged += 1;
+            continue;
+        }
+        if sorted {
+            let key = sortkey::between(last_key.as_deref(), None)?;
+            conn.execute(
+                &format!(
+                    "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                ),
+                params![
+                    row.id,
+                    ws,
+                    row.created_at,
+                    row.updated_at,
+                    row.name,
+                    row.color,
+                    key
+                ],
+            )?;
+            last_key = Some(key);
+        } else {
+            conn.execute(
+                &format!(
+                    "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name)
+                     VALUES (?1, ?2, ?3, ?4, ?5)"
+                ),
+                params![row.id, ws, row.created_at, row.updated_at, row.name],
+            )?;
+        }
+        by_name.insert(k, row.id.clone());
+        map.insert(row.id.clone(), row.id.clone());
+        *copied += 1;
+    }
+    Ok(map)
+}
+
+fn copy_into(conn: &Connection, ws: &str, src: &LocalData) -> Result<ImportReport> {
+    let mut r = ImportReport::default();
+    let columns = merge_named(
+        conn,
+        "board_columns",
+        ws,
+        &src.columns,
+        true,
+        &mut r.columns_copied,
+        &mut r.columns_merged,
+    )?;
+    let types = merge_named(
+        conn,
+        "board_task_types",
+        ws,
+        &src.types,
+        true,
+        &mut r.types_copied,
+        &mut r.types_merged,
+    )?;
+    let people = merge_named(
+        conn,
+        "people",
+        ws,
+        &src.people,
+        false,
+        &mut r.people_copied,
+        &mut r.people_merged,
+    )?;
+    let default_column = crate::board::default_column_id(conn, ws)?;
+    for t in &src.tasks {
+        if exists(conn, "board_tasks", &t.id)? {
+            r.tasks_skipped += 1;
+            continue;
+        }
+        // A task whose local column is gone (it can only be in the trash) goes to the default column.
+        let column = columns
+            .get(&t.column_id)
+            .or(default_column.as_ref())
+            .cloned()
+            .ok_or_else(|| {
+                Error::Invalid(
+                    "The account's board has no column to copy the local tasks into. Create a column first."
+                        .into(),
+                )
+            })?;
+        let type_id = t.type_id.as_ref().and_then(|ty| types.get(ty)).cloned();
+        let key = if t.deleted && sortkey::is_valid(&t.sort_key) {
+            t.sort_key.clone()
+        } else {
+            crate::board::bottom_task_key(conn, ws, &column, None)?
+        };
+        conn.execute(
+            "INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, deleted, column_id, title, type_id,
+                                      source, description, sort_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                t.id,
+                ws,
+                t.created_at,
+                t.updated_at,
+                i64::from(t.deleted),
+                column,
+                t.title,
+                type_id,
+                t.source,
+                t.description,
+                key
+            ],
+        )?;
+        let mut position = 0i64;
+        let mut seen: Vec<&str> = Vec::new();
+        for person in t.assignees.iter().filter_map(|p| people.get(p)) {
+            if seen.contains(&person.as_str()) {
+                continue;
+            }
+            seen.push(person);
+            conn.execute(
+                "INSERT INTO board_task_assignees (task_id, person_id, position) VALUES (?1, ?2, ?3)",
+                params![t.id, person, position],
+            )?;
+            position += 1;
+        }
+        r.tasks_copied += 1;
+    }
+    Ok(r)
+}
+
+/// Copies the local profile into an account database (see the module docs) and clears `pending_import`, in one
+/// transaction of ordinary (stamped) writes. Copying again only adds what is new.
+pub fn copy_local_into_account(local: &Store, account: &mut Store) -> Result<ImportReport> {
+    if account.account_workspace_id()?.is_none() {
+        return Err(Error::Invalid(
+            "Local data can only be copied into an account's database.".into(),
+        ));
+    }
+    if local.account_workspace_id()?.is_some() {
+        return Err(Error::Invalid(
+            "Only the local profile can be copied into an account.".into(),
+        ));
+    }
+    let src = read_local(local)?;
+    let ws = account.workspace_id().to_string();
+    let report = account.write(|tx| {
+        let report = copy_into(tx, &ws, &src)?;
+        state::remove(tx, state::PENDING_IMPORT)?;
+        Ok(report)
+    })?;
+    tracing::info!(?report, "copied the local profile into the account");
+    Ok(report)
+}
+
+/// Runs a pending copy of the local profile at `local_db` (the sync engine, after the first successful pull).
+/// A missing local database means there is nothing to copy.
+pub(crate) fn run_pending_import(
+    account: &mut Store,
+    local_db: &Path,
+) -> Result<Option<ImportReport>> {
+    if !pending_import(account)? || !state::first_pull_done(account)? {
+        return Ok(None);
+    }
+    if !local_db.exists() {
+        set_pending_import(account, false)?;
+        return Ok(Some(ImportReport::default()));
+    }
+    let local = Store::open(local_db)?;
+    copy_local_into_account(&local, account).map(Some)
+}
