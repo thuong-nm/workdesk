@@ -1,0 +1,47 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+coverage/
+.vite/
+
+# Tauri generated
+app/src-tauri/gen/schemas/
+
+# Local data — never commit databases or real task data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Secrets — signing keys, passwords, env files
+.env
+.env.*
+!.env.example
+*.key
+*.key.pub
+*.key.password
+*.password
+*.pem
+*.p12
+*.pfx
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.log
+
+# Claude Code local state / agent worktrees
+.claude/
