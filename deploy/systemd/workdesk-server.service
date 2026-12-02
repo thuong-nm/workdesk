@@ -1,0 +1,40 @@
+# Workdesk sign-in + sync server (crates/server), native under systemd next to nginx and PostgreSQL.
+# Installed by deploy/setup-host.sh; updated by scripts/deploy-server.sh. See DEPLOY.md.
+[Unit]
+Description=Workdesk sync server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=workdesk
+Group=workdesk
+# root:root 0600 — systemd reads it before dropping privileges; the service user cannot read the file itself.
+EnvironmentFile=/opt/workdesk/.env
+ExecStart=/opt/workdesk/bin/workdesk-server
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

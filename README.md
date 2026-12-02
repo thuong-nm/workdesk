@@ -1,8 +1,9 @@
 # Workdesk
 
-An offline personal workspace for your desktop. Everything stays in a local SQLite file, and nothing needs an
-account or a network connection (only the optional update check goes online). The first module is a **kanban
-board** for todos. More modules, starting with notes, will join it in the same window later.
+An offline-first personal workspace for your desktop. Everything lives in a local SQLite file and works without an
+account or a network connection. If you sign in with Google, your board also syncs between your computers through
+a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). The first module is a
+**kanban board** for todos. More modules, starting with notes, will join it in the same window later.
 
 Claude can work on your board too. Workdesk ships an **MCP server**, so Claude Code or Claude Desktop can read,
 create, move and update tasks for you. Anything you can do in the window, Claude can do through MCP.
@@ -12,6 +13,8 @@ create, move and update tasks for you. Anything you can do in the window, Claude
   (free text, opens in the browser if it is a link), assignees, and a description in Markdown.
 - **Working with tasks:** drag and drop between and within columns. Search by title or description, ignoring case
   and accents, and filter by type and assignee. Deleted tasks go to a trash where you can restore them.
+- **Sync (optional):** sign in with Google in Settings → Account and the board follows you to your other
+  computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md).
 - **Updates:** installed copies update themselves. Updates are signed; see [`RELEASING.md`](RELEASING.md).
 
@@ -95,8 +98,56 @@ The database is a single SQLite file in WAL mode:
 - macOS: `~/Library/Application Support/io.github.thuongnm.workdesk/workdesk.db`
 - Windows: `%APPDATA%\io.github.thuongnm.workdesk\workdesk.db`
 
+That file is the **local profile**, used while nobody is signed in; it is never synced. Each Google account that
+signs in on the computer gets its own database next to it, `accounts/<user id>/workdesk.db`, and `profile.json`
+in the same folder names the active one. The app and the MCP server always open the active database, so Claude
+sees the same board as the window, before and after you sign in or out.
+
 To back it up, close the app and copy the folder. Setting `WORKDESK_DB=/path/to/file.db` points both the app and
-the MCP server at another file, which is useful for testing.
+the MCP server at another file (and the folder around it), which is useful for testing.
+
+## Sign-in and sync
+
+Signing in is optional and never needed for anything but sync. In **Settings → Account**:
+
+- **Server**: the sync server's address, `https://workdesk.thuongnm.info.vn` by default. Change it to use your own
+  server (below). The Google button appears only when that server has Google sign-in configured.
+- **Sign in with Google** opens your browser. The first time an account signs in on a computer that already has
+  tasks in its local profile, Workdesk asks whether to copy them into the account. Columns, types and people with
+  the same name (ignoring case) are merged, and copying twice never duplicates a task.
+- Once signed in, the account's board syncs on its own: at start, a few seconds after each change (yours or
+  Claude's), every minute, and with **Sync now**. The small indicator in the sidebar shows syncing, synced, offline
+  or an error. Without a connection everything keeps working and syncs later.
+- **Sign out** switches back to the local profile. The account's data stays on the computer, and signing in again
+  continues where it left off.
+
+Conflicts are settled per item: when the same task is changed on two computers before they sync, the later change
+wins and every computer ends up with the same result. Deleting, restoring and emptying the trash sync as well.
+
+The sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS Keychain, Secret Service
+on Linux). Where there is none, the sign-in lasts until the app quits. Workdesk never stores tokens in a file.
+
+The protocol is documented in [`docs/sync-protocol.md`](docs/sync-protocol.md).
+
+## Self-hosting the sync server
+
+The server is `crates/server`: one binary (Axum) and a PostgreSQL database. It stores each account's records,
+issues tokens and runs the Google sign-in; it keeps no other data and sends no email.
+
+1. Build it: `cargo build --release -p workdesk-server` (Rust 1.94 or newer) → `target/release/workdesk-server`.
+2. Create a PostgreSQL database and role for it. Migrations run when the server starts.
+3. Configure it with environment variables; [`crates/server/.env.example`](crates/server/.env.example) lists them
+   (`DATABASE_URL`, `JWT_SECRET`, `BIND_ADDR`, `PUBLIC_URL`, `TRUST_PROXY`, and optionally `GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`). Keep the real values in a file only the service can read; never commit them.
+4. For Google sign-in, create an OAuth client of type *Web application* in the Google Cloud Console with the
+   authorized redirect URI `<PUBLIC_URL>/v1/auth/google/callback`. Without it the server runs and the app simply
+   shows no sign-in button.
+5. Put it behind a reverse proxy with HTTPS that forwards `/v1/` and `/healthz`, and set `TRUST_PROXY=true`.
+   `GET /healthz` answers `{"status":"ok","protocol":1}` when the server and its database are up.
+
+[`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
+server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic
+swap, restart, health check, automatic rollback). See [`DEPLOY.md`](DEPLOY.md).
 
 ## Build from source
 
@@ -123,6 +174,10 @@ cargo test --all
 pnpm ui:check                  # typecheck + lint (incl. design-token check) + tests of the UI
 ```
 
+The server and end-to-end tests need PostgreSQL: they use `TEST_DATABASE_URL` (a server where they may create
+databases) or start a throwaway `postgres:16-alpine` container with Docker. With neither, those tests print
+`SKIPPED` and pass; set `WORKDESK_TEST_REQUIRE_DB=1` to make that a failure (CI does).
+
 On WSL2, if the window stays white, start it with
 `WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
@@ -132,9 +187,13 @@ On WSL2, if the window stays white, start it with
 |---|---|
 | `crates/core` | Models, rules and the SQLite store (all SQL lives here). One Rust module per app module (`board`) |
 | `crates/mcp` | The MCP server: one file of tools per module (`board.rs`) |
-| `app/src-tauri` | Thin Tauri shell: commands that call core, the change watcher, the updater, `--mcp` |
+| `crates/server` | The sync server: Google sign-in, tokens, push/pull (Axum + PostgreSQL) |
+| `crates/e2e` | End-to-end tests: real clients (core) against the real server |
+| `app/src-tauri` | Thin Tauri shell: commands that call core, account & sync wiring, the change watcher, the updater, `--mcp` |
 | `app/ui` | React + TypeScript UI: `src/modules/<module>/`, shared components (`components/editor/` = Markdown editor) |
 | `docs/ipc.md` | The UI ↔ Tauri command contract |
+| `docs/sync-protocol.md` | The sync protocol and the client rules (profiles, merge, scheduler) |
+| `deploy/`, `scripts/deploy-server.sh`, `DEPLOY.md` | Running the sync server on a Linux host |
 | `DESIGN.md`, `DECISIONS.md`, `RELEASING.md` | Design system, design decisions, release process |
 
 ## License

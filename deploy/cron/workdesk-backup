@@ -1,0 +1,2 @@
+# Nightly dump of the Workdesk sync database only (custom format), kept 14 days. Restore: DEPLOY.md → Backups.
+20 3 * * * postgres pg_dump -Fc workdesk > /var/backups/workdesk/workdesk-$(date +\%F).dump && find /var/backups/workdesk -name "workdesk-*.dump" -mtime +14 -delete
