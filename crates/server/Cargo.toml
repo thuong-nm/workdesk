@@ -1,0 +1,56 @@
+[package]
+name = "workdesk-server"
+description = "Workdesk sign-in & sync server (Axum + PostgreSQL), see docs/sync-protocol.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# sqlx 0.9 needs Rust 1.94 (the rest of the workspace builds with older toolchains).
+rust-version = "1.94"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "workdesk-server"
+path = "src/main.rs"
+
+[features]
+# Compiles `workdesk_server::test_support` (throwaway PostgreSQL, in-process server, fake Google). This crate's own
+# tests enable it through the self dev-dependency below; other crates' tests depend on
+# `workdesk-server = { path = "…/crates/server", features = ["test-support"] }`.
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+tokio = { workspace = true, features = ["net", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "form", "tokio"] }
+tower-http = { version = "0.6", default-features = false, features = ["trace", "limit"] }
+futures-core = "0.3"
+# Runtime-checked queries only (`sqlx::query*`), so building needs no database; migrations are embedded with
+# `sqlx::migrate!` (see build.rs).
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate", "uuid", "chrono", "json"] }
+jsonwebtoken = { version = "9", default-features = false }
+governor = "0.10"
+getrandom = "0.3"
+sha2 = "0.11"
+base64 = "0.23"
+url = "2"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Google's token endpoint. rustls with the ring provider (installed in `AppState::new`), the OS roots plus Mozilla's
+# (webpki-root-certs) so a minimal host without a CA bundle still works. Same setup as the app's updater.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+webpki-root-certs = "1"
+
+[dev-dependencies]
+workdesk-server = { path = ".", features = ["test-support"] }
+tokio = { workspace = true, features = ["full"] }
+# Streamed (chunked) request bodies in the 413 test.
+reqwest = { version = "0.13", default-features = false, features = ["stream"] }

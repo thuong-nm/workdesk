@@ -1,0 +1,360 @@
+//! Server configuration, read from environment variables (see the crate docs for the list).
+
+use std::fmt;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+
+/// Minimum accepted length of `JWT_SECRET`, in bytes.
+pub const MIN_JWT_SECRET_LEN: usize = 32;
+/// Default `BIND_ADDR`.
+pub const DEFAULT_BIND_ADDR: SocketAddr =
+    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8790));
+/// Default PostgreSQL pool size.
+pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
+
+/// Google's authorization endpoint.
+pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+/// Google's token endpoint.
+pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+/// Accepted `iss` values of Google ID tokens.
+pub const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("{0} is required")]
+    Missing(&'static str),
+    #[error("{name} is invalid: {reason}")]
+    Invalid { name: &'static str, reason: String },
+}
+
+fn invalid(name: &'static str, reason: impl Into<String>) -> ConfigError {
+    ConfigError::Invalid {
+        name,
+        reason: reason.into(),
+    }
+}
+
+/// "Sign in with Google": a Google OAuth client of type *Web application* whose authorized redirect URI is
+/// `<PUBLIC_URL>/v1/auth/google/callback`. The endpoints and issuers are fields so tests can point them at a fake.
+#[derive(Clone)]
+pub struct GoogleConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    /// Authorization endpoint (default [`GOOGLE_AUTH_URL`]).
+    pub auth_url: String,
+    /// Token endpoint (default [`GOOGLE_TOKEN_URL`]).
+    pub token_url: String,
+    /// Accepted ID token issuers (default [`GOOGLE_ISSUERS`]).
+    pub issuers: Vec<String>,
+}
+
+impl GoogleConfig {
+    /// Google's real endpoints and issuers.
+    pub fn new(client_id: impl Into<String>, client_secret: impl Into<String>) -> Self {
+        GoogleConfig {
+            client_id: client_id.into(),
+            client_secret: client_secret.into(),
+            auth_url: GOOGLE_AUTH_URL.to_string(),
+            token_url: GOOGLE_TOKEN_URL.to_string(),
+            issuers: GOOGLE_ISSUERS.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+impl fmt::Debug for GoogleConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoogleConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"<redacted>")
+            .field("auth_url", &self.auth_url)
+            .field("token_url", &self.token_url)
+            .field("issuers", &self.issuers)
+            .finish()
+    }
+}
+
+/// Requests per minute and client IP (docs/sync-protocol.md → Limits). Not read from the environment: the
+/// defaults are the contract's values; tests and embedders may change them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimits {
+    /// `GET /v1/auth/google/start`.
+    pub google_start: u32,
+    /// `GET /v1/auth/google/callback`.
+    pub google_callback: u32,
+    /// `POST /v1/auth/google/exchange`.
+    pub google_exchange: u32,
+    /// `POST /v1/auth/refresh`.
+    pub refresh: u32,
+}
+
+impl Default for RateLimits {
+    fn default() -> Self {
+        RateLimits {
+            google_start: 20,
+            google_callback: 20,
+            google_exchange: 10,
+            refresh: 30,
+        }
+    }
+}
+
+/// Runtime configuration. Build it with [`Config::from_env`] (the binary) or [`Config::new`] (tests, embedding).
+#[derive(Clone)]
+pub struct Config {
+    /// `DATABASE_URL` — PostgreSQL connection string.
+    pub database_url: String,
+    /// `JWT_SECRET` — HS256 key of the access tokens (≥ [`MIN_JWT_SECRET_LEN`] bytes).
+    pub jwt_secret: Vec<u8>,
+    /// `BIND_ADDR` — listen address (default `127.0.0.1:8790`).
+    pub bind_addr: SocketAddr,
+    /// `PUBLIC_URL` — the externally visible base URL, no trailing slash. The Google redirect URI is
+    /// `<public_url>/v1/auth/google/callback`.
+    pub public_url: String,
+    /// `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`; `None` = Google sign-in off (`providers: []`, Google routes 404).
+    pub google: Option<GoogleConfig>,
+    /// `TRUST_PROXY` — take the client IP from `X-Forwarded-For` / `X-Real-IP` (only behind a reverse proxy).
+    pub trust_proxy: bool,
+    /// Pool size (default [`DEFAULT_DATABASE_MAX_CONNECTIONS`]; not read from the environment).
+    pub database_max_connections: u32,
+    /// Per-IP rate limits (the contract's values by default).
+    pub rate_limits: RateLimits,
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &"<redacted>")
+            .field("jwt_secret", &"<redacted>")
+            .field("bind_addr", &self.bind_addr)
+            .field("public_url", &self.public_url)
+            .field("google", &self.google)
+            .field("trust_proxy", &self.trust_proxy)
+            .field("database_max_connections", &self.database_max_connections)
+            .field("rate_limits", &self.rate_limits)
+            .finish()
+    }
+}
+
+impl Config {
+    /// Reads the configuration from the process environment.
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// Reads the configuration through `lookup` (used by [`Config::from_env`] and the unit tests). Empty values
+    /// count as unset. Error messages never contain a secret's value.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let get = |key: &str| {
+            lookup(key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+
+        let database_url = get("DATABASE_URL").ok_or(ConfigError::Missing("DATABASE_URL"))?;
+
+        // Used verbatim (not trimmed).
+        let jwt_secret = lookup("JWT_SECRET")
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(ConfigError::Missing("JWT_SECRET"))?
+            .into_bytes();
+        if jwt_secret.len() < MIN_JWT_SECRET_LEN {
+            return Err(invalid(
+                "JWT_SECRET",
+                format!(
+                    "must be at least {MIN_JWT_SECRET_LEN} bytes (e.g. `openssl rand -base64 48`)"
+                ),
+            ));
+        }
+
+        let bind_addr = match get("BIND_ADDR") {
+            Some(v) => v
+                .parse::<SocketAddr>()
+                .map_err(|_| invalid("BIND_ADDR", "expected <ip>:<port>, e.g. 127.0.0.1:8790"))?,
+            None => DEFAULT_BIND_ADDR,
+        };
+
+        let google = match (get("GOOGLE_CLIENT_ID"), get("GOOGLE_CLIENT_SECRET")) {
+            (None, None) => None,
+            (Some(id), Some(secret)) => Some(GoogleConfig::new(id, secret)),
+            (Some(_), None) => return Err(ConfigError::Missing("GOOGLE_CLIENT_SECRET")),
+            (None, Some(_)) => return Err(ConfigError::Missing("GOOGLE_CLIENT_ID")),
+        };
+
+        let public_url = match get("PUBLIC_URL") {
+            Some(u) => {
+                let parsed =
+                    url::Url::parse(&u).map_err(|_| invalid("PUBLIC_URL", "not a valid URL"))?;
+                if !matches!(parsed.scheme(), "http" | "https")
+                    || parsed.query().is_some()
+                    || parsed.fragment().is_some()
+                {
+                    return Err(invalid(
+                        "PUBLIC_URL",
+                        "expected http(s)://host[:port][/path] without query or fragment",
+                    ));
+                }
+                u.trim_end_matches('/').to_string()
+            }
+            // The Google redirect URI is built from it, so a guess is not good enough there.
+            None if google.is_some() => return Err(ConfigError::Missing("PUBLIC_URL")),
+            None => format!("http://{bind_addr}"),
+        };
+
+        let trust_proxy = match get("TRUST_PROXY")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("0") | Some("false") | Some("no") | Some("off") => false,
+            Some("1") | Some("true") | Some("yes") | Some("on") => true,
+            Some(_) => return Err(invalid("TRUST_PROXY", "expected true or false")),
+        };
+
+        Ok(Config {
+            database_url,
+            jwt_secret,
+            bind_addr,
+            public_url,
+            google,
+            trust_proxy,
+            database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
+            rate_limits: RateLimits::default(),
+        })
+    }
+
+    /// A configuration for tests / embedding: Google off, no proxy, default limits, bound to `127.0.0.1:0`.
+    pub fn new(
+        database_url: impl Into<String>,
+        jwt_secret: impl Into<Vec<u8>>,
+        public_url: impl Into<String>,
+    ) -> Self {
+        Config {
+            database_url: database_url.into(),
+            jwt_secret: jwt_secret.into(),
+            bind_addr: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)),
+            public_url: public_url.into().trim_end_matches('/').to_string(),
+            google: None,
+            trust_proxy: false,
+            database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
+            rate_limits: RateLimits::default(),
+        }
+    }
+
+    /// `<public_url>/v1/auth/google/callback` — the redirect URI registered with Google.
+    pub fn google_redirect_uri(&self) -> String {
+        format!("{}/v1/auth/google/callback", self.public_url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    fn cfg(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let map: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn requires_database_url_and_a_long_secret() {
+        assert!(matches!(
+            cfg(&[]),
+            Err(ConfigError::Missing("DATABASE_URL"))
+        ));
+        assert!(matches!(
+            cfg(&[("DATABASE_URL", "postgres://x")]),
+            Err(ConfigError::Missing("JWT_SECRET"))
+        ));
+        let err = cfg(&[
+            ("DATABASE_URL", "postgres://x"),
+            ("JWT_SECRET", "too-short-secret"),
+        ])
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                name: "JWT_SECRET",
+                ..
+            }
+        ));
+        assert!(!err.to_string().contains("too-short-secret"));
+    }
+
+    #[test]
+    fn defaults() {
+        let c = cfg(&[("DATABASE_URL", "postgres://x"), ("JWT_SECRET", SECRET)]).unwrap();
+        assert_eq!(c.bind_addr, "127.0.0.1:8790".parse().unwrap());
+        assert_eq!(c.public_url, "http://127.0.0.1:8790");
+        assert!(c.google.is_none());
+        assert!(!c.trust_proxy);
+        assert_eq!(c.rate_limits, RateLimits::default());
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains(SECRET) && !dbg.contains("postgres://x"));
+    }
+
+    #[test]
+    fn google_needs_both_values_and_a_public_url() {
+        let base = [("DATABASE_URL", "postgres://x"), ("JWT_SECRET", SECRET)];
+        let c = cfg(&[
+            base[0],
+            base[1],
+            ("GOOGLE_CLIENT_ID", "id.apps.googleusercontent.com"),
+            ("GOOGLE_CLIENT_SECRET", "GOCSPX-not-a-real-secret"),
+            ("PUBLIC_URL", "https://sync.example.com/"),
+            ("BIND_ADDR", "127.0.0.1:9000"),
+            ("TRUST_PROXY", "true"),
+        ])
+        .unwrap();
+        let g = c.google.clone().unwrap();
+        assert_eq!(g.token_url, GOOGLE_TOKEN_URL);
+        assert_eq!(g.issuers, GOOGLE_ISSUERS);
+        assert_eq!(c.public_url, "https://sync.example.com");
+        assert_eq!(
+            c.google_redirect_uri(),
+            "https://sync.example.com/v1/auth/google/callback"
+        );
+        assert_eq!(c.bind_addr.port(), 9000);
+        assert!(c.trust_proxy);
+        assert!(!format!("{c:?}").contains("GOCSPX-not-a-real-secret"));
+
+        assert!(matches!(
+            cfg(&[base[0], base[1], ("GOOGLE_CLIENT_ID", "id")]),
+            Err(ConfigError::Missing("GOOGLE_CLIENT_SECRET"))
+        ));
+        assert!(matches!(
+            cfg(&[base[0], base[1], ("GOOGLE_CLIENT_SECRET", "s")]),
+            Err(ConfigError::Missing("GOOGLE_CLIENT_ID"))
+        ));
+        assert!(matches!(
+            cfg(&[
+                base[0],
+                base[1],
+                ("GOOGLE_CLIENT_ID", "id"),
+                ("GOOGLE_CLIENT_SECRET", "s")
+            ]),
+            Err(ConfigError::Missing("PUBLIC_URL"))
+        ));
+    }
+
+    #[test]
+    fn invalid_values() {
+        let base = [("DATABASE_URL", "postgres://x"), ("JWT_SECRET", SECRET)];
+        for (key, bad) in [
+            ("BIND_ADDR", "localhost"),
+            ("PUBLIC_URL", "ftp://example.com"),
+            ("PUBLIC_URL", "https://example.com/?x=1"),
+            ("TRUST_PROXY", "maybe"),
+        ] {
+            let err = cfg(&[base[0], base[1], (key, bad)]).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Invalid { name, .. } if name == key),
+                "{key}={bad}: {err}"
+            );
+        }
+    }
+}

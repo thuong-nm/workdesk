@@ -1,0 +1,57 @@
+//! Shared application state.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use sqlx::PgPool;
+
+use crate::config::Config;
+use crate::security::{JwtKeys, RateLimiters};
+
+/// Cheap to clone; everything is behind `Arc`s.
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub config: Arc<Config>,
+    pub jwt: Arc<JwtKeys>,
+    pub limiters: Arc<RateLimiters>,
+    /// Outgoing HTTPS (Google's token endpoint). Never follows redirects.
+    pub http: reqwest::Client,
+}
+
+impl AppState {
+    pub fn new(config: Config, pool: PgPool) -> Self {
+        // reqwest is built with `rustls-no-provider`: use ring, like sqlx's TLS. A provider already installed by
+        // the embedding process is kept.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("workdesk-server/", env!("CARGO_PKG_VERSION")))
+            .tls_certs_merge(bundled_roots().iter().cloned())
+            .build()
+            .unwrap_or_else(|err| {
+                tracing::error!(error = %err, "cannot build the HTTPS client; using the defaults");
+                reqwest::Client::new()
+            });
+        AppState {
+            jwt: Arc::new(JwtKeys::new(&config.jwt_secret)),
+            limiters: RateLimiters::new(config.rate_limits),
+            config: Arc::new(config),
+            pool,
+            http,
+        }
+    }
+}
+
+/// Mozilla's root certificates, trusted on top of the OS store (a minimal host may have no CA bundle).
+fn bundled_roots() -> &'static [reqwest::Certificate] {
+    static ROOTS: OnceLock<Vec<reqwest::Certificate>> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|c| reqwest::Certificate::from_der(c).ok())
+            .collect()
+    })
+}
