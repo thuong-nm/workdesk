@@ -16,5 +16,10 @@ export interface ModuleDef {
   Component: ComponentType;
   /** Called on `workdesk://data-changed` (another process wrote to the database). */
   onDataChanged?: () => void;
+  /**
+   * Called on `workdesk://profile-changed` (sign-in / sign-out switched database): drop everything shown from the
+   * previous database at once, then load again.
+   */
+  onProfileChanged?: () => void;
   settings?: ModuleSettingsSection[];
 }

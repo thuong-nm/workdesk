@@ -93,8 +93,10 @@ Sign-in, profiles and sync (wire protocol and client rules: `docs/sync-protocol.
 ```ts
 interface AccountUser { id: string; email: string; name: string }
 interface AccountStatus {
-  signedIn: boolean;
-  user: AccountUser | null;          // null when signed out
+  signedIn: boolean;                 // an account's database is active (= profile 'account'), also when its session
+                                     // has ended (no keychain after a restart, or the server ended it): then
+                                     // SyncStatus.state is 'signedOut' and signing in again with that account resumes
+  user: AccountUser | null;          // null on the local profile; `name` is "" after a restart (not stored on disk)
   serverUrl: string;                 // last used / default "https://workdesk.thuongnm.info.vn"
   profile: 'local' | 'account';      // which database the app shows
   rememberSignIn: boolean;           // false when no OS keychain is available (sign-in lasts until the app quits)
@@ -117,9 +119,9 @@ type SignInResult =
 |---|---|---|
 | `account_status` | — | `AccountStatus` |
 | `account_providers` | `{ serverUrl }` | `string[]` sign-in providers of that server (`['google']` or `[]`); rejects with `offline` / `server` / `invalid` (bad URL) |
-| `account_sign_in_google` | `{ serverUrl }` | `SignInResult`. Opens the system browser and waits (up to 5 minutes) for Google; rejects with `cancelled`, `offline`, `server`, `auth` |
-| `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled` |
-| `account_finish_sign_in` | `{ importLocal: boolean }` | `AccountStatus` (after `askImport`; `importLocal: true` copies the local data into the account) |
+| `account_sign_in_google` | `{ serverUrl }` | `SignInResult`. Opens the system browser and waits (up to 5 minutes) for Google; rejects with `cancelled`, `offline`, `server`, `auth`; `invalid` for a bad URL, while another sign-in is open, or while an account is signed in and syncing (sign out first); `storage` / `wrong_account` when the account's database can't be created or opened (nothing switched, the new session is ended) |
+| `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled`; after `askImport` it drops that sign-in (its session is ended) |
+| `account_finish_sign_in` | `{ importLocal: boolean }` | `AccountStatus` (after `askImport`; `importLocal: true` copies the local data into the account); `invalid` when no sign-in waits for the answer |
 | `account_sign_out` | — | `AccountStatus` (signed out, local profile). Works offline. |
 | `sync_status` | — | `SyncStatus` |
 | `sync_now` | — | `null` (progress arrives as `workdesk://sync-status`) |
@@ -130,6 +132,7 @@ refused or expired), `cancelled`, `keychain`.
 Events:
 
 - `workdesk://profile-changed` (no payload): the app switched database (sign-in, sign-out). The UI reloads
-  everything it shows and re-reads `account_status`.
+  everything it shows and re-reads `account_status`. Not sent when signing in again to the account already shown
+  (same database).
 - `workdesk://sync-status` (payload `SyncStatus`): whenever the sync status changes.
 - `workdesk://data-changed` (existing): also fires after a sync wrote pulled changes.

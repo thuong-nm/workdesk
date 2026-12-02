@@ -3,7 +3,8 @@ import { api, errorMessage, SETTING_AUTO_UPDATE, type AppInfo } from '@/lib/api'
 import { S } from '@/lib/strings';
 import { toastError } from './toasts';
 
-export type View = { kind: 'module'; id: string } | { kind: 'settings' };
+/** `section`: scroll Settings to that section (e.g. 'account' from the sidebar sync indicator). */
+export type View = { kind: 'module'; id: string } | { kind: 'settings'; section?: string };
 
 interface AppState {
   view: View;
@@ -15,6 +16,8 @@ interface AppState {
   loadSettings: () => Promise<void>;
   setSetting: (key: string, value: string) => Promise<void>;
   loadInfo: () => Promise<void>;
+  /** The app switched database (`workdesk://profile-changed`): re-read settings and app details. */
+  reloadForProfile: () => Promise<void>;
 }
 
 const KNOWN_SETTINGS = [SETTING_AUTO_UPDATE];
@@ -48,6 +51,11 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (e) {
       set({ infoError: errorMessage(e) });
     }
+  },
+  reloadForProfile: async () => {
+    // `info.dbPath` names the previous database: drop it (Settings reloads it when shown).
+    set({ info: null, infoError: null });
+    await get().loadSettings();
   },
 }));
 

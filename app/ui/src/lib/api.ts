@@ -108,7 +108,61 @@ export interface UpdateProgress {
   total: number | null;
 }
 
-export type ApiErrorCode = 'not_found' | 'ambiguous' | 'column_not_empty' | 'invalid' | 'storage' | (string & {});
+// Account & sync (docs/ipc.md → Account & sync). The UI never sees a token.
+export interface AccountUser {
+  id: string;
+  email: string;
+  name: string;
+}
+export interface AccountStatus {
+  signedIn: boolean;
+  /** null when signed out. */
+  user: AccountUser | null;
+  /** Last used server, or the default one. */
+  serverUrl: string;
+  /** Which database the app shows. */
+  profile: 'local' | 'account';
+  /** false when no OS keychain is available (sign-in lasts until the app quits). */
+  rememberSignIn: boolean;
+}
+export type SyncState = 'disabled' | 'idle' | 'syncing' | 'offline' | 'error' | 'signedOut';
+export interface SyncStatus {
+  /** 'disabled' when signed out. */
+  state: SyncState;
+  /** ms epoch of the last successful sync. */
+  lastSyncAt: number | null;
+  /** Local changes not pushed yet. */
+  pending: number;
+  /** Readable sentence, never a token. */
+  lastError: string | null;
+  /** 'offline' | 'server' | 'signed_out' | 'unsupported_protocol' | 'wrong_account' | … */
+  lastErrorCode: string | null;
+}
+/** What the local profile holds (asked about on the first sign-in of an account on this device). */
+export interface LocalSummary {
+  tasks: number;
+  columns: number;
+  types: number;
+  people: number;
+}
+export type SignInResult =
+  | { kind: 'signedIn'; status: AccountStatus }
+  /** First sign-in of this account here and the local profile has data: ask, then `accountFinishSignIn`. */
+  | { kind: 'askImport'; user: AccountUser; localSummary: LocalSummary };
+
+export type ApiErrorCode =
+  | 'not_found'
+  | 'ambiguous'
+  | 'column_not_empty'
+  | 'invalid'
+  | 'storage'
+  | 'update'
+  | 'offline'
+  | 'server'
+  | 'auth'
+  | 'cancelled'
+  | 'keychain'
+  | (string & {});
 export interface ApiError {
   code: ApiErrorCode;
   message: string;
@@ -117,6 +171,10 @@ export interface ApiError {
 /** Settings keys (docs/ipc.md). */
 export const SETTING_AUTO_UPDATE = 'autoUpdate';
 export const DATA_CHANGED_EVENT = 'workdesk://data-changed';
+export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
+export const SYNC_STATUS_EVENT = 'workdesk://sync-status';
+/** Server address offered when nothing else is known (`account_status` normally returns it). */
+export const DEFAULT_SERVER_URL = 'https://workdesk.thuongnm.info.vn';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Helpers
@@ -211,9 +269,30 @@ export const api = {
   /** Installs the downloaded update and restarts the app (never resolves on success). */
   updateInstall: () => call<void>('update_install'),
 
+  // Account & sync
+  accountStatus: () => call<AccountStatus>('account_status'),
+  /** Sign-in providers of that server (`['google']` or `[]`); rejects with `offline` / `server` / `invalid`. */
+  accountProviders: (serverUrl: string) => call<string[]>('account_providers', { serverUrl }),
+  /** Opens the system browser and waits (≤ 5 min); rejects with `cancelled`, `offline`, `server`, `auth`. */
+  accountSignInGoogle: (serverUrl: string) => call<SignInResult>('account_sign_in_google', { serverUrl }),
+  /** A waiting `accountSignInGoogle` then rejects with `cancelled`. */
+  accountCancelSignIn: () => call<null>('account_cancel_sign_in'),
+  /** After `askImport`; `importLocal: true` copies the local data into the account. */
+  accountFinishSignIn: (importLocal: boolean) => call<AccountStatus>('account_finish_sign_in', { importLocal }),
+  /** Signs out (works offline); the app goes back to the local profile. */
+  accountSignOut: () => call<AccountStatus>('account_sign_out'),
+  syncStatus: () => call<SyncStatus>('sync_status'),
+  /** Starts a sync; progress arrives as `workdesk://sync-status`. */
+  syncNow: () => call<null>('sync_now'),
+
   // Events and system
   /** `workdesk://data-changed`: another process (the MCP server) wrote to the database. Returns an unsubscribe. */
   onDataChanged: async (handler: () => void): Promise<() => void> => listen(DATA_CHANGED_EVENT, () => handler()),
+  /** `workdesk://profile-changed`: the app switched database (sign-in, sign-out). Returns an unsubscribe. */
+  onProfileChanged: async (handler: () => void): Promise<() => void> => listen(PROFILE_CHANGED_EVENT, () => handler()),
+  /** `workdesk://sync-status`: the sync status changed. Returns an unsubscribe. */
+  onSyncStatus: async (handler: (status: SyncStatus) => void): Promise<() => void> =>
+    listen<SyncStatus>(SYNC_STATUS_EVENT, (e) => handler(nfc(e.payload))),
   /** Opens a URL in the system browser. */
   openUrl: async (url: string) => {
     try {

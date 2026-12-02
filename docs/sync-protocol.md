@@ -49,6 +49,7 @@ an internal error or SQL.
 | 401 | `invalid_token` | unknown, expired or revoked refresh token; unknown / used / expired Google exchange code; PKCE verifier mismatch |
 | 401 | `token_reused` | an already-rotated refresh token was presented; the whole session is revoked |
 | 404 | `not_found` | unknown route; Google endpoints when Google is not configured |
+| 405 | `method_not_allowed` | known route, wrong method |
 | 413 | `payload_too_large` | request body over 5 MiB |
 | 426 | `unsupported_protocol` | `Workdesk-Protocol` outside `[N − 1, N]` |
 | 429 | `rate_limited` | too many requests (`Retry-After` header, seconds) |
@@ -80,12 +81,13 @@ There is no email/password sign-in and the server sends no email. The only sign-
 | `GET /providers` | – | – | `200 {"providers": ["google"]}`, or `{"providers": []}` when Google is not configured. |
 | `GET /google/start` | – (browser) | query, see below | `302` to Google; `400` HTML page for invalid input; `404` HTML page when Google is off. |
 | `GET /google/callback` | – (browser, from Google) | query `code` + `state`, or `error` + `state` | `302` to the app's `redirect_uri` (see below); `400` HTML page for an unknown / used / expired flow. |
-| `POST /google/exchange` | – | `{code, code_verifier, device_id, device_name}` | `200 Tokens` (a new session); `401 invalid_token` when the code is unknown, used or expired, or the verifier does not match (the code is burnt either way). |
+| `POST /google/exchange` | – | `{code, code_verifier, device_id, device_name}` | `200 Tokens` (a new session); `401 invalid_token` when the code is unknown, used or expired, or the verifier does not match (the code is burnt either way); `400 validation` for a malformed body, e.g. a verifier outside 43–128 chars `[A-Za-z0-9-._~]` (the code is not burnt). |
 | `POST /refresh` | – | `{refresh_token}` | `200 Tokens` with a new refresh token; `401 invalid_token` / `token_reused`. |
 | `POST /logout` | Bearer | – | `204`; revokes the current session (its refresh tokens stop working at once). |
 | `GET /me` | Bearer | – | `200 {"user": User}` |
 
-`device_id` (≤ 64 chars) and `device_name` (≤ 100 chars) are informational; the server stores them with the session.
+`device_id` (≤ 64 chars) and `device_name` (≤ 100 chars) are optional and informational; the server stores them with
+the session.
 
 ### Sign in with Google
 
@@ -216,7 +218,8 @@ user id. No endpoint takes a user id or workspace id that selects whose data is 
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
 
-`429 rate_limited` carries `Retry-After` (seconds). Behind a reverse proxy the client IP is taken from
+Each row is its own bucket (`start` and `callback` are counted separately). `429 rate_limited` carries
+`Retry-After` (seconds) and has the JSON error body, also on the browser routes. Behind a reverse proxy the client IP is taken from
 `X-Forwarded-For` / `X-Real-IP` only when the server is told to trust them (`TRUST_PROXY=true`).
 
 ## Other routes

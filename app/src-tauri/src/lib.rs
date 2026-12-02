@@ -1,16 +1,49 @@
-//! Workdesk desktop app: a thin Tauri layer. Commands call `workdesk-core` (no SQL here); a watcher tells the
-//! UI when another process (the MCP server) changed the database; the updater keeps installed copies current.
+//! Workdesk desktop app: a thin Tauri layer. Commands call `workdesk-core` (no SQL here); `profiles` owns the active
+//! database, the account session and the sync scheduler; a watcher tells the UI when another connection (the MCP
+//! server, or a sync that pulled changes) changed the database; the updater keeps installed copies current.
 
 mod commands;
 mod error;
+mod keychain;
+mod profiles;
 mod state;
 mod updater;
 mod watcher;
 
-use tauri::Manager;
+use std::sync::Arc;
 
+use tauri::{Emitter, Manager};
+
+use crate::profiles::{AppEvent, Options, Profiles};
 use crate::state::AppState;
 use crate::updater::UpdaterState;
+
+/// The account / sync side of the app, wired to Tauri: events go to the webview, the browser is the system one.
+fn open_profiles(app: &tauri::AppHandle) -> Profiles {
+    let (creds, remember_sign_in) = keychain::detect();
+    let handle = app.clone();
+    let emit: profiles::Emit = Arc::new(move |event: AppEvent| {
+        let name = event.name();
+        let sent = match event {
+            AppEvent::ProfileChanged => handle.emit(name, ()),
+            AppEvent::SyncStatus(status) => handle.emit(name, status),
+        };
+        if let Err(e) = sent {
+            tracing::warn!("can't send {name}: {e}");
+        }
+    });
+    let open_browser: profiles::OpenBrowser = Arc::new(|url: &str| {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    });
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    Profiles::open(Options::new(
+        creds,
+        remember_sign_in,
+        emit,
+        open_browser,
+        runtime,
+    ))
+}
 
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -24,9 +57,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AppState::open())
         .manage(UpdaterState::default())
         .setup(|app| {
+            // Local only: the keychain and the database. Sync (if signed in) starts in the background.
+            app.manage(AppState::new(open_profiles(app.handle())));
             watcher::spawn(app.handle().clone());
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Workdesk");
@@ -60,6 +94,14 @@ pub fn run() {
             commands::app::settings_get,
             commands::app::settings_set,
             commands::app::app_info,
+            commands::account::account_status,
+            commands::account::account_providers,
+            commands::account::account_sign_in_google,
+            commands::account::account_cancel_sign_in,
+            commands::account::account_finish_sign_in,
+            commands::account::account_sign_out,
+            commands::account::sync_status,
+            commands::account::sync_now,
             commands::updater::update_support,
             commands::updater::update_check,
             commands::updater::update_download,

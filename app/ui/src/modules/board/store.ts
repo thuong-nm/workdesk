@@ -54,6 +54,8 @@ export interface BoardState {
 
   load: () => Promise<void>;
   reload: () => Promise<void>;
+  /** Another database is now active: forget everything (filters, selection, trash, dialogs) and load it. */
+  resetForProfile: () => Promise<void>;
   reloadTasks: () => Promise<void>;
   setSearchText: (text: string) => void;
   setFilter: (patch: Partial<Omit<BoardFilter, 'text'>>) => void;
@@ -103,6 +105,8 @@ export const hasFilter = (f: BoardFilter) => !!(f.text.trim() || f.taskType || f
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let tasksRequest = 0;
+/** Bumped when the active database changes: answers to requests made before are dropped. */
+let epoch = 0;
 
 /** Optimistic local placement of a moved task in the board-ordered list. */
 function placeTask(tasks: Task[], moved: Task, position: Position): Task[] {
@@ -160,6 +164,7 @@ export const useBoard = create<BoardState>((set, get) => {
     load: async () => {
       set({ status: 'loading', error: null });
       const req = ++tasksRequest;
+      const ep = epoch;
       try {
         const [columns, tasks, types, people, sources] = await Promise.all([
           api.boardListColumns(),
@@ -168,9 +173,10 @@ export const useBoard = create<BoardState>((set, get) => {
           api.boardListPeople(),
           api.boardListSources(),
         ]);
+        if (ep !== epoch) return;
         set({ columns, types, people, sources, status: 'ready', ...(req === tasksRequest ? { tasks } : {}) });
       } catch (e) {
-        set({ status: 'error', error: errorMessage(e) });
+        if (ep === epoch) set({ status: 'error', error: errorMessage(e) });
       }
     },
 
@@ -178,6 +184,7 @@ export const useBoard = create<BoardState>((set, get) => {
     reload: async () => {
       if (get().status !== 'ready') return get().load();
       const req = ++tasksRequest;
+      const ep = epoch;
       try {
         const [columns, tasks, types, people, sources] = await Promise.all([
           api.boardListColumns(),
@@ -186,8 +193,10 @@ export const useBoard = create<BoardState>((set, get) => {
           api.boardListPeople(),
           api.boardListSources(),
         ]);
+        if (ep !== epoch) return;
         set({ columns, types, people, sources, ...(req === tasksRequest ? { tasks } : {}) });
       } catch (e) {
+        if (ep !== epoch) return;
         toastError(S.board.errorTitle, e);
       }
       const { selectedId, view } = get();
@@ -200,6 +209,15 @@ export const useBoard = create<BoardState>((set, get) => {
         }
       }
       if (view === 'trash') void get().loadTrash();
+    },
+
+    resetForProfile: async () => {
+      epoch++;
+      tasksRequest++;
+      clearTimeout(searchTimer);
+      // Back to the initial state in one step, so nothing from the previous database stays on screen.
+      set(useBoard.getInitialState(), true);
+      await get().load();
     },
 
     reloadTasks: async () => {
@@ -381,10 +399,12 @@ export const useBoard = create<BoardState>((set, get) => {
 
     loadTrash: async () => {
       set({ trashStatus: get().trashStatus === 'ready' ? 'ready' : 'loading', trashError: null });
+      const ep = epoch;
       try {
-        set({ trash: await api.boardListTrash(), trashStatus: 'ready' });
+        const trash = await api.boardListTrash();
+        if (ep === epoch) set({ trash, trashStatus: 'ready' });
       } catch (e) {
-        set({ trashStatus: 'error', trashError: errorMessage(e) });
+        if (ep === epoch) set({ trashStatus: 'error', trashError: errorMessage(e) });
       }
     },
     restoreTask: async (id) => {

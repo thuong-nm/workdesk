@@ -3,6 +3,7 @@ import { cn } from '@/lib/cn';
 import { MODULES } from '@/modules';
 import { useApp, type View } from '@/stores/app';
 import { Icon, type IconName } from '@/components/sketch/Icon';
+import { SyncIndicator } from './SyncIndicator';
 
 function NavItem({ icon, label, active, onClick }: { icon: IconName; label: string; active: boolean; onClick: () => void }) {
   return (
@@ -23,7 +24,7 @@ function NavItem({ icon, label, active, onClick }: { icon: IconName; label: stri
 
 const isActive = (view: View, id: string) => (id === 'settings' ? view.kind === 'settings' : view.kind === 'module' && view.id === id);
 
-/** Notebook spine: app name, registered modules, Settings at the bottom. */
+/** Notebook spine: app name, registered modules, then the sync indicator (signed in) and Settings at the bottom. */
 export function Sidebar() {
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
@@ -40,6 +41,7 @@ export function Sidebar() {
           </li>
         ))}
       </ul>
+      <SyncIndicator />
       <NavItem icon="settings" label={S.app.settings} active={isActive(view, 'settings')} onClick={() => setView({ kind: 'settings' })} />
     </nav>
   );

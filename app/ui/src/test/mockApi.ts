@@ -1,7 +1,7 @@
 // A vi.fn() for every `api` method, with defaults that serve the fixtures. Use with:
 //   vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 import { vi, type Mock } from 'vitest';
-import type { Api, TaskFilter, TaskPatch } from '@/lib/api';
+import type { Api, SyncStatus, TaskFilter, TaskPatch } from '@/lib/api';
 import * as fx from './fixtures';
 
 type MockApi = { [K in keyof Api]: Mock<Api[K]> };
@@ -10,11 +10,17 @@ export const mockApi = {} as MockApi;
 
 /** The handler the App registered for `workdesk://data-changed`. */
 export let dataChangedHandler: (() => void) | null = null;
+/** The handler the App registered for `workdesk://profile-changed`. */
+export let profileChangedHandler: (() => void) | null = null;
+/** The handler the App registered for `workdesk://sync-status`. */
+export let syncStatusHandler: ((status: SyncStatus) => void) | null = null;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 export function resetMockApi() {
   dataChangedHandler = null;
+  profileChangedHandler = null;
+  syncStatusHandler = null;
   const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
     boardListColumns: async () => clone(fx.columns),
     boardListTasks: async (filter: TaskFilter) =>
@@ -54,6 +60,26 @@ export function resetMockApi() {
         dataChangedHandler = null;
       };
     },
+    accountStatus: async () => clone(fx.signedOut),
+    accountProviders: async () => ['google'],
+    accountSignInGoogle: async () => ({ kind: 'signedIn', status: clone(fx.signedIn) }),
+    accountCancelSignIn: async () => null,
+    accountFinishSignIn: async () => clone(fx.signedIn),
+    accountSignOut: async () => clone(fx.signedOut),
+    syncStatus: async () => clone(fx.syncDisabled),
+    syncNow: async () => null,
+    onProfileChanged: async (handler: () => void) => {
+      profileChangedHandler = handler;
+      return () => {
+        profileChangedHandler = null;
+      };
+    },
+    onSyncStatus: async (handler: (status: SyncStatus) => void) => {
+      syncStatusHandler = handler;
+      return () => {
+        syncStatusHandler = null;
+      };
+    },
   };
   const names: (keyof Api)[] = [
     'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
@@ -61,6 +87,8 @@ export function resetMockApi() {
     'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
     'boardListPeople', 'boardListSources', 'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
+    'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
+    'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',
   ];
   for (const n of names) {
     (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));

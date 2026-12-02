@@ -1,5 +1,9 @@
 // All UI text in one place (English for now; content itself is often Vietnamese).
-import type { Color } from './api';
+import type { Color, LocalSummary } from './api';
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "a, b and c" */
+const listing = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 export const S = {
   app: { name: 'Workdesk', modules: 'Modules', settings: 'Settings' },
@@ -126,6 +130,7 @@ export const S = {
   },
   settings: {
     title: 'Settings',
+    account: 'Account',
     types: 'Types',
     typesDetail: 'Labels for tasks, like Bug or Meeting. Each one gets a highlighter colour.',
     typeName: 'Type name',
@@ -149,6 +154,77 @@ export const S = {
     version: 'Version',
     database: 'Data file',
     loadFailed: "Couldn't read the app details.",
+  },
+  account: {
+    intro: 'Sign in to keep your board in sync between your computers. Without an account, everything stays on this computer.',
+    server: 'Server address',
+    checking: 'Checking the server…',
+    enterServer: 'Enter the address of a Workdesk server.',
+    noGoogle: "This server doesn't offer Google sign-in.",
+    unreachable: "Can't reach this server. Check the address and your connection.",
+    serverError: 'The server answered with an error. Try again later.',
+    badAddress: "That doesn't look like a server address.",
+    signInGoogle: 'Sign in with Google',
+    signInFailed: 'Could not sign in.',
+    waitingTitle: 'Finish signing in in your browser…',
+    waitingDetail: 'A Google sign-in page opened in your browser. Come back here when you are done.',
+    cancelling: 'Cancelling…',
+    cancelFailed: 'Could not cancel the sign-in',
+    importTitle: (email: string) => `Signed in as ${email}. Copy the data on this computer into your account?`,
+    importDetail: (s: LocalSummary) => {
+      const parts = [
+        s.tasks > 0 && plural(s.tasks, 'task', 'tasks'),
+        s.columns > 0 && plural(s.columns, 'column', 'columns'),
+        s.types > 0 && plural(s.types, 'type', 'types'),
+        s.people > 0 && plural(s.people, 'person', 'people'),
+      ].filter((p): p is string => !!p);
+      return parts.length ? `This computer has ${listing(parts)}.` : 'This computer has data of its own.';
+    },
+    importKeep: 'Either way, it stays on this computer and comes back when you sign out.',
+    copy: 'Copy to my account',
+    startFresh: "Start with the account's data",
+    finishing: 'Opening your account…',
+    signedInAs: 'Signed in as',
+    sync: 'Sync',
+    syncNow: 'Sync now',
+    syncFailed: 'Could not sync',
+    signInAgain: 'Sign in again',
+    pending: (n: number) => `${plural(n, 'change', 'changes')} waiting to sync`,
+    notRemembered: "This computer has no keychain, so sign-in won't be remembered after you close Workdesk.",
+    signOut: 'Sign out',
+    signingOut: 'Signing out…',
+    signOutTitle: 'Sign out?',
+    signOutDetail:
+      "The account's data stays on this computer and comes back when you sign in again. Until then, Workdesk shows the data that belongs to this computer only.",
+    signOutFailed: 'Could not sign out',
+    loadFailed: "Couldn't read the account details.",
+  },
+  sync: {
+    loading: 'Checking…',
+    syncing: 'Syncing…',
+    synced: (ago: string) => `Synced ${ago}`,
+    notYet: 'Not synced yet',
+    offline: 'Offline — changes are kept on this computer',
+    error: (message: string) => `Error: ${message}`,
+    errorFallback: 'sync failed.',
+    signedOut: 'Not signed in — sign in again to keep syncing',
+    disabled: 'Sync is off',
+    /** Sidebar label (wide sidebar only). */
+    short: {
+      idle: 'Synced',
+      syncing: 'Syncing…',
+      offline: 'Offline',
+      error: 'Sync error',
+      signedOut: 'Sign in again',
+      disabled: 'Sync off',
+    },
+    indicator: (words: string) => `Sync: ${words.replace(/[.…]+$/, '')}. Open account settings`,
+  },
+  time: {
+    justNow: 'just now',
+    minutesAgo: (n: number) => `${plural(n, 'minute', 'minutes')} ago`,
+    hoursAgo: (n: number) => `${plural(n, 'hour', 'hours')} ago`,
+    daysAgo: (n: number) => (n === 1 ? 'yesterday' : `${n} days ago`),
   },
   update: {
     title: 'Software update',

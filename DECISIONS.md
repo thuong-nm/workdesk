@@ -179,6 +179,40 @@ would have to move tasks between columns the user did not touch.
 **D31 — Tokens only in the OS keychain.** Unlike Rocketly there is no file fallback: without a keychain (e.g. WSL
 without a Secret Service) the refresh token stays in memory and the app says sign-in will not be remembered.
 
+**D32 — The server alone needs a newer Rust.** sqlx 0.9 needs Rust 1.94, so `crates/server` declares
+`rust-version = "1.94"` while the app, core and MCP crates keep 1.89. CI and release builds use stable anyway.
+
+**D33 — Server tests bring their own PostgreSQL.** Each test creates a throwaway database, on `TEST_DATABASE_URL`
+or else in one `postgres:16-alpine` container started through Docker. With neither, the test prints `SKIPPED` and
+passes, so `cargo test --all` still works on a machine without Postgres; CI sets `WORKDESK_TEST_REQUIRE_DB=1` so a
+missing database fails the job instead of silently skipping. The helpers (fake Google included) sit behind the
+`test-support` feature so the end-to-end crate reuses them and the release binary does not contain them.
+
+**D34 — Strict input, no clamping.** Out-of-range `since`/`limit`, missing envelope fields or a malformed PKCE
+verifier are `400 validation`, not silently fixed: a client bug shows up at once. Access tokens get no `exp`
+leeway (15 minutes is already short and the client refreshes on `401`).
+
+**D35 — Keychain through `keyring`, checked at start.** keyring 4 uses each OS's native store, and on Linux a
+pure-Rust Secret Service client over the `zbus` the opener plugin already pulls in, so no system package is needed.
+At start the app reads a never-written key on its own thread with a 4 s limit (a Secret Service being activated can
+hang); if that fails it keeps the sign-in in memory and the UI says it won't be remembered.
+
+**D36 — A lost session never switches data silently.** When the session ends (refresh refused, or no keychain after
+a restart) the account's database stays active with sync state `signedOut` and a "Sign in again" button; the user
+decides when to go back to the local profile by signing out. Signing in again to the active account keeps the open
+connection and sends no `profile-changed` (nothing to reload).
+
+**D37 — A token is proven to belong to the database before it syncs.** A refresh token found in the keychain at
+start is checked with `GET /v1/auth/me` before the first push or pull; if its workspace is not the database's, the
+app signs out on this device and syncs nothing. A new sign-in is refused while another is in progress or an account
+is signed in and syncing, so two sessions never meet in one client.
+
+**D38 — Switching is all or nothing.** The scheduler is stopped first; if the account database or `profile.json`
+cannot be written, nothing switches and the new session is logged out. `profile.json` gets the server address as
+soon as the import question is asked, so a token left by quitting at that question is found and cleared at the next
+start. Sign-out always completes, offline included (the server call waits at most 10 s). The device id is the
+local database's (stable across profiles); the device name is the host name.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

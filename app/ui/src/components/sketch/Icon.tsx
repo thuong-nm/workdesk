@@ -60,6 +60,10 @@ const ICONS = {
     g.polygon([[15.5, 4], [20, 8.5], [9, 19.5], [4, 20], [4.5, 15]], o(40)),
     g.line(13, 6.5, 17.5, 11, o(41, { strokeWidth: 1.5 })),
   ],
+  /** Sync (sidebar indicator). */
+  cloud: (g) => [
+    g.path('M7 18.5 C3.5 18.5 2.5 14.5 5.2 13 C4.6 9.5 8.2 7.8 10.6 9.4 C11.6 5.6 17.6 5.8 18.1 10.4 C21.6 10.8 22 16 18.6 18.5 Z', o(42)),
+  ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;

@@ -9,5 +9,6 @@ export const boardModule: ModuleDef = {
   icon: 'board',
   Component: BoardModule,
   onDataChanged: () => void useBoard.getState().reload(),
+  onProfileChanged: () => void useBoard.getState().resetForProfile(),
   settings: [{ id: 'types', title: 'Types', Component: TypesSettings }],
 };

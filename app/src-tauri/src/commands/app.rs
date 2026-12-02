@@ -76,7 +76,7 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
     };
     AppInfo {
         version: app.package_info().version.to_string(),
-        db_path: state.db_path.as_ref().map(|p| p.display().to_string()),
+        db_path: state.db_path().map(|p| p.display().to_string()),
         mcp: mcp_launch(appimage, std::env::current_exe().ok()),
         platform: platform(),
     }

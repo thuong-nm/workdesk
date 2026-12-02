@@ -2,7 +2,25 @@
 // Tauri) so the design can be looked at. Loaded by main.tsx behind `import.meta.env.DEV && !__TAURI_INTERNALS__`,
 // so it is never part of a production build nor active inside the Tauri app.
 import { mockIPC } from '@tauri-apps/api/mocks';
-import type { Color, Column, NewTask, Person, Position, Task, TaskFilter, TaskPatch, TaskType } from '@/lib/api';
+import { emit } from '@tauri-apps/api/event';
+import {
+  DEFAULT_SERVER_URL,
+  PROFILE_CHANGED_EVENT,
+  SYNC_STATUS_EVENT,
+  type AccountStatus,
+  type AccountUser,
+  type Color,
+  type Column,
+  type NewTask,
+  type Person,
+  type Position,
+  type SignInResult,
+  type SyncStatus,
+  type Task,
+  type TaskFilter,
+  type TaskPatch,
+  type TaskType,
+} from '@/lib/api';
 
 let seq = 100;
 const id = (p: string) => `${p}${++seq}`;
@@ -100,7 +118,86 @@ function place<T extends { id: string }>(list: T[], item: T, pos: Position | und
 
 type Args = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+// Account & sync: a pretend Google sign-in that "finishes in the browser" after 2 s. Both profiles show the same
+// in-memory board; the first sign-in asks about copying the local data, later ones don't.
+const account = { user: null as AccountUser | null, serverUrl: DEFAULT_SERVER_URL, known: false, lastSyncAt: null as number | null };
+let signInWait: { timer: ReturnType<typeof setTimeout>; reject: (e: unknown) => void } | null = null;
+const accountStatus = (): AccountStatus => ({
+  signedIn: !!account.user,
+  user: account.user,
+  serverUrl: account.serverUrl,
+  profile: account.user ? 'account' : 'local',
+  rememberSignIn: true,
+});
+const syncStatus = (state?: SyncStatus['state']): SyncStatus => ({
+  state: state ?? (account.user ? 'idle' : 'disabled'),
+  lastSyncAt: account.user ? account.lastSyncAt : null,
+  pending: 0,
+  lastError: null,
+  lastErrorCode: null,
+});
+const switchProfile = (user: AccountUser | null) => {
+  account.user = user;
+  account.lastSyncAt = user ? now() : null;
+  void emit(PROFILE_CHANGED_EVENT);
+  void emit(SYNC_STATUS_EVENT, syncStatus());
+};
+
+function handleAccount(cmd: string, a: Args): unknown {
+  switch (cmd) {
+    case 'account_status':
+      return accountStatus();
+    case 'account_providers':
+      if (!/^https?:\/\/[^\s/]+/.test(a.serverUrl)) throw err('invalid', 'That is not a server address.');
+      return ['google'];
+    case 'account_sign_in_google':
+      return new Promise<SignInResult>((resolve, reject) => {
+        account.serverUrl = a.serverUrl;
+        const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+        const timer = setTimeout(() => {
+          signInWait = null;
+          if (!account.known && rows.length > 0) {
+            resolve({ kind: 'askImport', user, localSummary: { tasks: rows.length, columns: columns.length, types: types.length, people: people.length } });
+          } else {
+            account.known = true;
+            switchProfile(user);
+            resolve({ kind: 'signedIn', status: accountStatus() });
+          }
+        }, 2000);
+        signInWait = { timer, reject };
+      });
+    case 'account_cancel_sign_in':
+      if (signInWait) {
+        clearTimeout(signInWait.timer);
+        signInWait.reject(err('cancelled', 'Sign-in was cancelled.'));
+        signInWait = null;
+      }
+      return null;
+    case 'account_finish_sign_in':
+      account.known = true;
+      switchProfile({ id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' });
+      return accountStatus();
+    case 'account_sign_out':
+      switchProfile(null);
+      return accountStatus();
+    case 'sync_status':
+      return syncStatus();
+    case 'sync_now':
+      if (account.user) {
+        void emit(SYNC_STATUS_EVENT, syncStatus('syncing'));
+        setTimeout(() => {
+          account.lastSyncAt = now();
+          void emit(SYNC_STATUS_EVENT, syncStatus());
+        }, 800);
+      }
+      return null;
+    default:
+      throw err('invalid', `Mock backend: unknown command ${cmd}`);
+  }
+}
+
 function handle(cmd: string, a: Args): unknown {
+  if (cmd.startsWith('account_') || cmd.startsWith('sync_')) return handleAccount(cmd, a);
   switch (cmd) {
     case 'board_list_columns':
       return columns.map(colView);
@@ -265,7 +362,7 @@ export function installMockBackend() {
         throw err('storage', 'The database file is locked by another program. Close it and try again.');
       }
       // Copy results so the UI never shares objects with the "database".
-      return structuredClone(handle(cmd, (payload ?? {}) as Args));
+      return structuredClone(await handle(cmd, (payload ?? {}) as Args));
     },
     { shouldMockEvents: true },
   );

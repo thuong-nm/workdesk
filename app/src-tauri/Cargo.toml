@@ -34,6 +34,17 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 webpki-root-certs = "1"
 semver = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio.workspace = true
+# The refresh token lives in the OS keychain (DECISIONS D31): macOS Keychain, Windows Credential Manager, the Secret
+# Service on Linux (pure Rust over zbus — the same zbus the opener plugin already uses — so no system packages).
+# keyring's default `v1` feature picks the native store of each target.
+keyring = "4.2"
+hostname = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net"] }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json", "query"] }
 
 [features]
 # Enables Tauri's custom protocol for production builds (set automatically by the Tauri CLI).

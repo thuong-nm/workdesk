@@ -1,64 +1,63 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use workdesk_core::Store;
 
-use crate::error::{CmdError, CmdResult};
+use crate::error::CmdResult;
+use crate::profiles::Profiles;
 
-/// The app's single database connection. Commands and the change watcher share it, so the app's own writes
-/// never look like outside changes (`PRAGMA data_version` only moves for other connections).
+/// The app's state: the active profile and its database connection (see [`Profiles`]). Commands and the change
+/// watcher share the one connection, so the app's own writes never look like outside changes (`PRAGMA
+/// data_version` only moves for other connections — the MCP server and the sync engine).
 pub struct AppState {
-    pub db_path: Option<PathBuf>,
-    store: Mutex<Result<Store, String>>,
+    pub profiles: Arc<Profiles>,
 }
 
 impl AppState {
-    /// Opens the database at the default location. A failure is kept and reported by every command, so the
-    /// UI can show it instead of a blank window.
-    pub fn open() -> Self {
-        let path = workdesk_core::default_db_path();
-        let store = match &path {
-            Ok(p) => Store::open(p).map_err(|e| format!("{e} ({})", p.display())),
-            Err(e) => Err(e.to_string()),
-        };
-        match &store {
-            Ok(_) => tracing::info!(path = ?path.as_ref().ok(), "database open"),
-            Err(e) => tracing::error!("can't open the database: {e}"),
-        }
+    pub fn new(profiles: Profiles) -> Self {
         AppState {
-            db_path: path.ok(),
-            store: Mutex::new(store),
+            profiles: Arc::new(profiles),
         }
     }
 
-    #[cfg(test)]
-    pub fn in_memory() -> Self {
-        AppState {
-            db_path: None,
-            store: Mutex::new(Ok(Store::open_in_memory().unwrap())),
-        }
-    }
-
-    /// Runs `f` with the store.
+    /// Runs `f` with the active database. Never waits for the network.
     pub fn with<T>(&self, f: impl FnOnce(&mut Store) -> workdesk_core::Result<T>) -> CmdResult<T> {
-        let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_mut() {
-            Ok(store) => Ok(f(store)?),
-            Err(e) => Err(CmdError::new("storage", e.clone())),
-        }
+        self.profiles.db().with(f)
+    }
+
+    /// The file of the active database.
+    pub fn db_path(&self) -> Option<PathBuf> {
+        self.profiles.db().path()
+    }
+
+    /// `(store generation, PRAGMA data_version)` for the change watcher.
+    pub fn data_version(&self) -> Option<(u64, i64)> {
+        self.profiles.db().data_version()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::Options;
+    use workdesk_core::account::MemoryCredentialStore;
+    use workdesk_core::profile::DataDir;
 
-    #[test]
-    fn commands_reach_the_store() {
-        let state = AppState::in_memory();
+    #[tokio::test]
+    async fn commands_reach_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options::new(
+            Arc::new(MemoryCredentialStore::new()),
+            false,
+            Arc::new(|_: crate::profiles::AppEvent| {}),
+            Arc::new(|_: &str| Ok(())),
+            tokio::runtime::Handle::current(),
+        );
+        let state = AppState::new(Profiles::open_in(Ok(DataDir::new(dir.path())), options));
         let cols = state
             .with(|s| workdesk_core::board::list_columns(s))
             .unwrap();
         assert_eq!(cols.len(), 5);
+        assert_eq!(state.db_path(), Some(dir.path().join("workdesk.db")));
     }
 }

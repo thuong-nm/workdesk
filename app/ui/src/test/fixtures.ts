@@ -1,4 +1,4 @@
-import type { AppInfo, Column, Person, Task, TaskType } from '@/lib/api';
+import type { AccountStatus, AppInfo, Column, Person, SyncStatus, Task, TaskType } from '@/lib/api';
 
 export const columns: Column[] = [
   { id: 'c1', name: 'Pending', color: 'pencil', sortKey: 'a', taskCount: 2, createdAt: 1, updatedAt: 1 },
@@ -64,3 +64,15 @@ export const appInfo: AppInfo = {
   mcp: { command: '/opt/Workdesk App/workdesk-mcp', args: ['--db', '/home/me/My Data/workdesk.db'] },
   platform: 'linux',
 };
+
+export const SERVER = 'https://workdesk.thuongnm.info.vn';
+
+export const signedOut: AccountStatus = { signedIn: false, user: null, serverUrl: SERVER, profile: 'local', rememberSignIn: true };
+
+export const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+
+export const signedIn: AccountStatus = { signedIn: true, user, serverUrl: SERVER, profile: 'account', rememberSignIn: true };
+
+export const syncDisabled: SyncStatus = { state: 'disabled', lastSyncAt: null, pending: 0, lastError: null, lastErrorCode: null };
+
+export const syncIdle = (lastSyncAt = Date.now()): SyncStatus => ({ state: 'idle', lastSyncAt, pending: 0, lastError: null, lastErrorCode: null });

@@ -27,6 +27,14 @@ impl From<workdesk_core::Error> for CmdError {
     }
 }
 
+/// Account client errors keep their readable sentence (never a token) under the codes of `docs/ipc.md` → Account &
+/// sync: `offline`, `server`, `auth`, `cancelled`, `keychain`, `invalid` (a bad server address).
+impl From<workdesk_core::account::ApiError> for CmdError {
+    fn from(e: workdesk_core::account::ApiError) -> Self {
+        CmdError::new(e.category(), e.to_string())
+    }
+}
+
 impl From<crate::updater::UpdateError> for CmdError {
     fn from(e: crate::updater::UpdateError) -> Self {
         CmdError::new("update", e.0)
@@ -44,5 +52,24 @@ mod tests {
             CmdError::from(e),
             CmdError::new("invalid", "A task needs a title.")
         );
+    }
+
+    #[test]
+    fn account_errors_use_the_documented_codes() {
+        use workdesk_core::account::ApiError;
+        for (e, code) in [
+            (ApiError::Offline("connection refused".into()), "offline"),
+            (ApiError::Cancelled, "cancelled"),
+            (ApiError::Credentials("locked".into()), "keychain"),
+            (ApiError::InvalidUrl("use https://".into()), "invalid"),
+            (ApiError::InvalidToken, "auth"),
+            (ApiError::EmailNotVerified, "auth"),
+            (ApiError::TimedOut, "auth"),
+            (ApiError::UnsupportedProtocol, "server"),
+            (ApiError::RateLimited { retry_after: None }, "server"),
+        ] {
+            let message = e.to_string();
+            assert_eq!(CmdError::from(e), CmdError::new(code, message));
+        }
     }
 }

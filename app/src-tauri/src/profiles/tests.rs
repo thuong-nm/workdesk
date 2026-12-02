@@ -1,0 +1,876 @@
+//! The profile orchestration against a small in-process sync server (axum) and a fake browser that follows the
+//! server's redirect to the app's loopback listener, like a real one after the user picked a Google account.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use workdesk_core::account::{ClientOptions, CredentialStore, MemoryCredentialStore};
+use workdesk_core::board::{self, NewTask};
+use workdesk_core::profile::{DataDir, Profile};
+use workdesk_core::sync::{SchedulerConfig, SyncRecord, SyncState};
+use workdesk_core::Store;
+
+use super::*;
+
+const ADA: &str = "0190a2b4-5c6d-7e8f-9a0b-00000000000a";
+const ADA_WS: &str = "0190a2b4-5c6d-7e8f-9a0b-0000000000a1";
+const BEN: &str = "0190a2b4-5c6d-7e8f-9a0b-00000000000b";
+const BEN_WS: &str = "0190a2b4-5c6d-7e8f-9a0b-0000000000b1";
+
+fn ada() -> Value {
+    json!({ "id": ADA, "email": "ada@example.com", "name": "Ada", "workspace_id": ADA_WS, "created_at": 1 })
+}
+
+fn ben() -> Value {
+    json!({ "id": BEN, "email": "ben@example.com", "name": "Ben", "workspace_id": BEN_WS, "created_at": 1 })
+}
+
+// --------------------------------------------------------------------------------------------- mock server
+
+#[derive(Default)]
+struct MockState {
+    /// Who the next Google sign-in turns out to be.
+    google_user: Option<Value>,
+    codes: HashMap<String, Value>,
+    access: HashMap<String, Value>,
+    refresh: HashMap<String, Value>,
+    issued: u32,
+    /// Latest version of every record, with its `server_seq`.
+    records: Vec<SyncRecord>,
+    seq: i64,
+    exchanges: Vec<Value>,
+    logouts: u32,
+    /// Every request: "METHOD /path".
+    requests: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct Mock(Arc<Mutex<MockState>>);
+
+impl Mock {
+    fn lock(&self) -> MutexGuard<'_, MockState> {
+        self.0.lock().unwrap()
+    }
+
+    fn issue(&self, user: &Value) -> Value {
+        let mut m = self.lock();
+        m.issued += 1;
+        let n = m.issued;
+        let (access, refresh) = (format!("access-{n}"), format!("refresh-{n}"));
+        m.access.insert(access.clone(), user.clone());
+        m.refresh.insert(refresh.clone(), user.clone());
+        json!({ "user": user, "access_token": access, "refresh_token": refresh, "expires_in": 900,
+                "session_id": format!("session-{n}") })
+    }
+
+    /// A refresh token of `user`, as if signed in during an earlier run.
+    fn session(&self, user: &Value) -> String {
+        self.issue(user)["refresh_token"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn google_signs_in(&self, user: Value) {
+        self.lock().google_user = Some(user);
+    }
+
+    fn records(&self, workspace: &str) -> Vec<SyncRecord> {
+        self.lock()
+            .records
+            .iter()
+            .filter(|r| r.workspace_id == workspace)
+            .cloned()
+            .collect()
+    }
+
+    fn requests(&self, prefix: &str) -> usize {
+        self.lock()
+            .requests
+            .iter()
+            .filter(|r| r.starts_with(prefix))
+            .count()
+    }
+}
+
+fn error(status: StatusCode, code: &str) -> Response {
+    (
+        status,
+        Json(json!({ "error": { "code": code, "message": "A readable sentence." } })),
+    )
+        .into_response()
+}
+
+fn bearer(m: &Mock, headers: &HeaderMap) -> Result<(String, Value), Response> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default()
+        .to_string();
+    match m.lock().access.get(&token) {
+        Some(user) => Ok((token, user.clone())),
+        None => Err(error(StatusCode::UNAUTHORIZED, "unauthorized")),
+    }
+}
+
+async fn log_request(
+    State(m): State<Mock>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    m.lock()
+        .requests
+        .push(format!("{} {}", req.method(), req.uri().path()));
+    next.run(req).await
+}
+
+async fn providers() -> Json<Value> {
+    Json(json!({ "providers": ["google"] }))
+}
+
+async fn google_start(State(m): State<Mock>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let redirect = q.get("redirect_uri").cloned().unwrap_or_default();
+    let state = q.get("state").cloned().unwrap_or_default();
+    let mut s = m.lock();
+    let user = s.google_user.clone().expect("a user for the next sign-in");
+    s.issued += 1;
+    let code = format!("code-{}", s.issued);
+    s.codes.insert(code.clone(), user);
+    let target = format!("{redirect}?code={code}&state={state}");
+    (StatusCode::FOUND, [(header::LOCATION, target)]).into_response()
+}
+
+async fn google_exchange(State(m): State<Mock>, Json(body): Json<Value>) -> Response {
+    let user = {
+        let mut s = m.lock();
+        s.exchanges.push(body.clone());
+        s.codes.remove(body["code"].as_str().unwrap_or_default())
+    };
+    match user {
+        Some(user) => Json(m.issue(&user)).into_response(),
+        None => error(StatusCode::UNAUTHORIZED, "invalid_token"),
+    }
+}
+
+async fn refresh(State(m): State<Mock>, Json(body): Json<Value>) -> Response {
+    let user = m
+        .lock()
+        .refresh
+        .remove(body["refresh_token"].as_str().unwrap_or_default());
+    match user {
+        Some(user) => Json(m.issue(&user)).into_response(),
+        None => error(StatusCode::UNAUTHORIZED, "invalid_token"),
+    }
+}
+
+async fn logout(State(m): State<Mock>, headers: HeaderMap) -> Response {
+    match bearer(&m, &headers) {
+        Ok((token, user)) => {
+            let mut s = m.lock();
+            s.logouts += 1;
+            s.access.remove(&token);
+            s.refresh.retain(|_, u| u["id"] != user["id"]);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(r) => r,
+    }
+}
+
+async fn me(State(m): State<Mock>, headers: HeaderMap) -> Response {
+    match bearer(&m, &headers) {
+        Ok((_, user)) => Json(json!({ "user": user })).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn push(State(m): State<Mock>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    let records: Vec<SyncRecord> = serde_json::from_value(body["records"].clone()).unwrap();
+    let mut s = m.lock();
+    let mut accepted = Vec::new();
+    for r in records {
+        if r.workspace_id != user["workspace_id"] {
+            return error(StatusCode::BAD_REQUEST, "validation");
+        }
+        s.seq += 1;
+        let seq = s.seq;
+        s.records
+            .retain(|o| (&o.entity, &o.id) != (&r.entity, &r.id));
+        accepted.push(json!({ "entity": r.entity, "id": r.id, "server_seq": seq }));
+        s.records.push(SyncRecord {
+            server_seq: Some(seq),
+            updated_at: Some(seq),
+            ..r
+        });
+    }
+    Json(json!({ "accepted": accepted, "rejected": [] })).into_response()
+}
+
+async fn pull(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut records: Vec<SyncRecord> = m
+        .lock()
+        .records
+        .iter()
+        .filter(|r| r.workspace_id == user["workspace_id"] && r.server_seq.unwrap() > since)
+        .cloned()
+        .collect();
+    records.sort_by_key(|r| r.server_seq);
+    let next_seq = records.last().map_or(since, |r| r.server_seq.unwrap());
+    Json(json!({ "records": records, "next_seq": next_seq, "has_more": false })).into_response()
+}
+
+async fn spawn_mock(m: &Mock) -> String {
+    let app = Router::new()
+        .route("/v1/auth/providers", get(providers))
+        .route("/v1/auth/google/start", get(google_start))
+        .route("/v1/auth/google/exchange", post(google_exchange))
+        .route("/v1/auth/refresh", post(refresh))
+        .route("/v1/auth/logout", post(logout))
+        .route("/v1/auth/me", get(me))
+        .route("/v1/sync/push", post(push))
+        .route("/v1/sync/pull", get(pull))
+        .layer(axum::middleware::from_fn_with_state(m.clone(), log_request))
+        .with_state(m.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+// --------------------------------------------------------------------------------------------- the app side
+
+/// The system browser: follows the server's redirects to the app's loopback listener.
+fn browser() -> OpenBrowser {
+    Arc::new(|url: &str| {
+        let url = url.to_string();
+        tokio::spawn(async move {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let _ = client.get(url).send().await;
+        });
+        Ok(())
+    })
+}
+
+/// A browser where the user never finishes: remembers that it was opened.
+fn idle_browser(opened: Arc<Mutex<u32>>) -> OpenBrowser {
+    Arc::new(move |_url: &str| {
+        *opened.lock().unwrap() += 1;
+        Ok(())
+    })
+}
+
+struct Env {
+    _dir: tempfile::TempDir,
+    data: DataDir,
+    mock: Mock,
+    url: String,
+    creds: Arc<MemoryCredentialStore>,
+    events: Arc<Mutex<Vec<AppEvent>>>,
+}
+
+impl Env {
+    /// A data folder whose `profile.json` points at a fresh mock server (local profile).
+    async fn new() -> Env {
+        let mock = Mock::default();
+        let url = spawn_mock(&mock).await;
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        data.save_profile(&Profile {
+            server_url: url.clone(),
+            ..Profile::default()
+        })
+        .unwrap();
+        Env {
+            _dir: dir,
+            data,
+            mock,
+            url,
+            creds: Arc::new(MemoryCredentialStore::new()),
+            events: Arc::default(),
+        }
+    }
+
+    fn options(&self, open_browser: OpenBrowser) -> Options {
+        let events = self.events.clone();
+        Options {
+            creds: self.creds.clone(),
+            remember_sign_in: false,
+            emit: Arc::new(move |e| events.lock().unwrap().push(e)),
+            open_browser,
+            device_name: "Test laptop".into(),
+            runtime: tokio::runtime::Handle::current(),
+            client: ClientOptions {
+                connect_timeout: Duration::from_secs(2),
+                timeout: Duration::from_secs(5),
+                probe_timeout: Duration::from_secs(2),
+                logout_timeout: Duration::from_secs(2),
+            },
+            scheduler: SchedulerConfig {
+                debounce: Duration::from_millis(50),
+                interval: Duration::from_secs(60),
+                poll: Duration::from_millis(50),
+                min_backoff: Duration::from_millis(50),
+                max_backoff: Duration::from_secs(1),
+                stop_grace: Duration::from_secs(2),
+            },
+            sign_in_timeout: Duration::from_secs(20),
+        }
+    }
+
+    fn open(&self) -> Profiles {
+        self.open_with(browser())
+    }
+
+    fn open_with(&self, open_browser: OpenBrowser) -> Profiles {
+        Profiles::open_in(Ok(self.data.clone()), self.options(open_browser))
+    }
+
+    fn account_db(&self, user_id: &str) -> PathBuf {
+        self.data.account_db_path(user_id).unwrap()
+    }
+
+    /// Profile file naming `user` (as a sign-in in an earlier run left it).
+    fn activate(&self, user: &Value) {
+        self.data
+            .save_profile(&Profile {
+                active_user_id: Some(user["id"].as_str().unwrap().into()),
+                server_url: self.url.clone(),
+                email: Some(user["email"].as_str().unwrap().into()),
+            })
+            .unwrap();
+    }
+
+    /// An account database on this device, as an earlier sign-in created it.
+    fn create_account_db(&self, user: &Value) {
+        Store::open_account(
+            &self.account_db(user["id"].as_str().unwrap()),
+            user["workspace_id"].as_str().unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn add_local_task(&self, title: &str) {
+        let mut store = Store::open(self.data.local_db_path()).unwrap();
+        board::create_task(
+            &mut store,
+            NewTask {
+                title: title.into(),
+                ..NewTask::default()
+            },
+        )
+        .unwrap();
+    }
+
+    fn stored_token(&self) -> Option<String> {
+        self.creds.get(&self.url).unwrap()
+    }
+
+    fn profile_changes(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| **e == AppEvent::ProfileChanged)
+            .count()
+    }
+
+    fn last_sync_event(&self) -> Option<SyncStatus> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                AppEvent::SyncStatus(s) => Some(s.clone()),
+                AppEvent::ProfileChanged => None,
+            })
+    }
+}
+
+fn titles(p: &Profiles) -> Vec<String> {
+    p.db()
+        .with(|s| board::list_tasks(s, &board::TaskFilter::default()))
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect()
+}
+
+/// Waits (up to 20 s: CI machines can be slow) until `f` is true.
+async fn eventually(mut f: impl FnMut() -> bool) -> bool {
+    let end = tokio::time::Instant::now() + Duration::from_secs(20);
+    while tokio::time::Instant::now() < end {
+        if f() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    f()
+}
+
+fn synced(p: &Profiles) -> bool {
+    let s = p.sync_status();
+    s.state == SyncState::Idle && s.last_sync_at.is_some() && s.pending == 0
+}
+
+fn signed_in(result: CmdResult<SignInResult>) -> AccountStatus {
+    match result {
+        Ok(SignInResult::SignedIn { status }) => status,
+        other => panic!("expected signedIn, got {other:?}"),
+    }
+}
+
+// --------------------------------------------------------------------------------------------- startup
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_start_uses_the_local_profile() {
+    let env = Env::new().await;
+    let p = env.open();
+    let status = p.account_status().await;
+    assert_eq!(
+        status,
+        AccountStatus {
+            signed_in: false,
+            user: None,
+            server_url: env.url.clone(),
+            profile: ProfileKind::Local,
+            remember_sign_in: false,
+        }
+    );
+    assert_eq!(p.sync_status(), SyncStatus::disabled());
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    assert_eq!(
+        serde_json::to_value(&status).unwrap(),
+        json!({ "signedIn": false, "user": null, "serverUrl": env.url, "profile": "local", "rememberSignIn": false })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_account_database_falls_back_to_the_local_profile() {
+    let env = Env::new().await;
+    env.activate(&ada());
+    let p = env.open();
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    let profile = env.data.load_profile();
+    assert_eq!(
+        profile.active_user_id, None,
+        "reset so the MCP server follows"
+    );
+    assert_eq!(profile.email, None);
+    assert_eq!(profile.server_url, env.url);
+    assert_eq!(p.account_status().await.profile, ProfileKind::Local);
+    assert_eq!(p.sync_status().state, SyncState::Disabled);
+    assert!(!env.account_db(ADA).exists(), "never created at startup");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_with_a_stored_sign_in_syncs_in_the_background() {
+    let env = Env::new().await;
+    env.create_account_db(&ada());
+    env.activate(&ada());
+    env.creds.set(&env.url, &env.mock.session(&ada())).unwrap();
+    let p = env.open();
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    let status = p.account_status().await;
+    assert!(status.signed_in);
+    assert_eq!(status.profile, ProfileKind::Account);
+    assert_eq!(status.user.unwrap().email, "ada@example.com");
+
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    // The session was checked against the account before anything was sent.
+    assert!(env.mock.requests("GET /v1/auth/me") >= 1);
+    // A new account: its default board was created and pushed; the app's connection sees it.
+    assert_eq!(p.db().with(|s| board::list_columns(s)).unwrap().len(), 5);
+    assert!(env.mock.records(ADA_WS).len() >= 5);
+    assert_eq!(env.last_sync_event(), Some(p.sync_status()));
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_without_a_session_stays_active_and_asks_to_sign_in_again() {
+    let env = Env::new().await;
+    env.create_account_db(&ada());
+    env.activate(&ada());
+    let p = env.open();
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    let status = p.account_status().await;
+    assert_eq!(
+        serde_json::to_value(&status).unwrap(),
+        json!({ "signedIn": true, "user": { "id": ADA, "email": "ada@example.com", "name": "" },
+                "serverUrl": env.url, "profile": "account", "rememberSignIn": false })
+    );
+    let sync = p.sync_status();
+    assert_eq!(sync.state, SyncState::SignedOut);
+    assert_eq!(sync.last_error_code.as_deref(), Some("signed_out"));
+    assert_eq!(
+        env.mock.requests(""),
+        0,
+        "startup never waits for the server"
+    );
+
+    // Signing in again with the same account just resumes: no question, no database switch.
+    env.add_local_task("Local work");
+    env.mock.google_signs_in(ada());
+    let status = signed_in(p.sign_in_google(&env.url).await);
+    assert_eq!(status.user.unwrap().name, "Ada");
+    assert_eq!(env.profile_changes(), 0);
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unanswered_import_question_is_forgotten_at_startup() {
+    let env = Env::new().await;
+    env.creds.set(&env.url, &env.mock.session(&ada())).unwrap();
+    let p = env.open();
+    assert_eq!(env.stored_token(), None);
+    assert_eq!(p.account_status().await.profile, ProfileKind::Local);
+    assert_eq!(p.sync_status().state, SyncState::Disabled);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_sign_in_of_another_account_never_syncs_this_one() {
+    let env = Env::new().await;
+    env.create_account_db(&ada());
+    env.activate(&ada());
+    // Ben's session, left in the keychain by a sign-in whose question was never answered.
+    env.creds.set(&env.url, &env.mock.session(&ben())).unwrap();
+    let p = env.open();
+    assert!(
+        eventually(|| p.sync_status().state == SyncState::SignedOut).await,
+        "{:?}",
+        p.sync_status()
+    );
+    assert_eq!(env.stored_token(), None);
+    assert_eq!(env.mock.requests("POST /v1/sync/push"), 0);
+    assert_eq!(env.mock.requests("GET /v1/sync/pull"), 0);
+    assert!(env.mock.lock().records.is_empty());
+    p.shutdown().await;
+}
+
+// --------------------------------------------------------------------------------------------- sign-in
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_sign_in_without_local_data_switches_at_once() {
+    let env = Env::new().await;
+    let p = env.open();
+    let device_id = p
+        .db()
+        .with(|s| workdesk_core::sync::state::device_id(s))
+        .unwrap();
+    env.mock.google_signs_in(ada());
+    let result = p.sign_in_google(&format!("{}/", env.url)).await;
+    let status = signed_in(result);
+    assert_eq!(
+        status.user,
+        Some(AccountUser {
+            id: ADA.into(),
+            email: "ada@example.com".into(),
+            name: "Ada".into()
+        })
+    );
+    assert_eq!(status.profile, ProfileKind::Account);
+
+    // The database exists, is Ada's, and profile.json names it.
+    let db = env.account_db(ADA);
+    assert_eq!(
+        Store::open(&db).unwrap().account_workspace_id().unwrap(),
+        Some(ADA_WS.into())
+    );
+    assert_eq!(
+        env.data.load_profile(),
+        Profile {
+            active_user_id: Some(ADA.into()),
+            server_url: env.url.clone(),
+            email: Some("ada@example.com".into()),
+        }
+    );
+    assert_eq!(p.db().path().unwrap(), db);
+    assert_eq!(env.profile_changes(), 1);
+    assert!(env.stored_token().is_some());
+    let exchange = env.mock.lock().exchanges[0].clone();
+    assert_eq!(exchange["device_id"], device_id.as_str());
+    assert_eq!(exchange["device_name"], "Test laptop");
+
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    assert_eq!(
+        env.mock.requests("GET /v1/auth/me"),
+        0,
+        "a fresh session is Ada's"
+    );
+    assert!(titles(&p).is_empty());
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_sign_in_with_local_data_asks_then_copies_it() {
+    let env = Env::new().await;
+    env.add_local_task("Local work");
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    let asked = p.sign_in_google(&env.url).await.unwrap();
+    let SignInResult::AskImport {
+        user,
+        local_summary,
+    } = asked.clone()
+    else {
+        panic!("expected askImport, got {asked:?}")
+    };
+    assert_eq!(user.email, "ada@example.com");
+    assert_eq!(local_summary.tasks, 1);
+    let wire = serde_json::to_value(&asked).unwrap();
+    assert_eq!(wire["kind"], "askImport");
+    assert_eq!(wire["localSummary"]["tasks"], 1);
+    assert_eq!(wire["localSummary"]["columns"], 5);
+    // Nothing switched yet.
+    assert!(!env.account_db(ADA).exists());
+    assert_eq!(env.data.load_profile().active_user_id, None);
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    assert_eq!(env.profile_changes(), 0);
+
+    let status = p.finish_sign_in(true).await.unwrap();
+    assert!(status.signed_in);
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    assert_eq!(env.data.load_profile().active_user_id.as_deref(), Some(ADA));
+    assert_eq!(env.profile_changes(), 1);
+    // The copy runs after the first pull and is pushed.
+    assert!(
+        eventually(|| titles(&p) == ["Local work"] && synced(&p)).await,
+        "{:?} {:?}",
+        titles(&p),
+        p.sync_status()
+    );
+    assert!(env
+        .mock
+        .records(ADA_WS)
+        .iter()
+        .any(|r| r.entity == "board_tasks"));
+    // The local profile keeps its data.
+    let local = Store::open(env.data.local_db_path()).unwrap();
+    assert_eq!(
+        board::list_tasks(&local, &board::TaskFilter::default())
+            .unwrap()
+            .len(),
+        1
+    );
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starting_with_the_accounts_data_copies_nothing() {
+    let env = Env::new().await;
+    env.add_local_task("Local work");
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    assert!(matches!(
+        p.sign_in_google(&env.url).await,
+        Ok(SignInResult::AskImport { .. })
+    ));
+    p.finish_sign_in(false).await.unwrap();
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    assert!(titles(&p).is_empty());
+    assert!(!env
+        .mock
+        .records(ADA_WS)
+        .iter()
+        .any(|r| r.entity == "board_tasks"));
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_out_goes_back_to_local_and_signing_in_again_does_not_ask() {
+    let env = Env::new().await;
+    env.add_local_task("Local work");
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    p.sign_in_google(&env.url).await.unwrap();
+    p.finish_sign_in(false).await.unwrap();
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    let pushes = env.mock.requests("POST /v1/sync/push");
+
+    let status = p.sign_out().await.unwrap();
+    assert_eq!(status.profile, ProfileKind::Local);
+    assert!(!status.signed_in);
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    assert_eq!(titles(&p), ["Local work"]);
+    assert_eq!(env.data.load_profile().active_user_id, None);
+    assert_eq!(env.data.load_profile().server_url, env.url);
+    assert!(env.account_db(ADA).exists(), "the account's data stays");
+    assert_eq!(env.stored_token(), None);
+    assert_eq!(env.mock.lock().logouts, 1);
+    assert_eq!(p.sync_status(), SyncStatus::disabled());
+    assert_eq!(env.last_sync_event(), Some(SyncStatus::disabled()));
+    assert_eq!(env.profile_changes(), 2);
+    // The scheduler is gone: local edits are not pushed anywhere.
+    env.add_local_task("Offline only");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.mock.requests("POST /v1/sync/push"), pushes);
+
+    // Same account again: its database exists, so no question.
+    let status = signed_in(p.sign_in_google(&env.url).await);
+    assert_eq!(status.profile, ProfileKind::Account);
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    assert_eq!(env.profile_changes(), 3);
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_account_gets_its_own_database() {
+    let env = Env::new().await;
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    signed_in(p.sign_in_google(&env.url).await);
+    // A new account's board (its columns) arrives with the first sync.
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    p.db()
+        .with(|s| {
+            board::create_task(
+                s,
+                NewTask {
+                    title: "Ada's task".into(),
+                    ..NewTask::default()
+                },
+            )
+        })
+        .unwrap();
+    assert!(
+        eventually(|| synced(&p)
+            && env
+                .mock
+                .records(ADA_WS)
+                .iter()
+                .any(|r| r.entity == "board_tasks"))
+        .await
+    );
+    p.sign_out().await.unwrap();
+
+    env.mock.google_signs_in(ben());
+    signed_in(p.sign_in_google(&env.url).await);
+    assert_eq!(p.db().path().unwrap(), env.account_db(BEN));
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    assert!(titles(&p).is_empty(), "Ben never sees Ada's rows");
+    assert!(env
+        .mock
+        .records(BEN_WS)
+        .iter()
+        .all(|r| r.entity != "board_tasks"));
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_json_names_an_account_only_once_its_database_exists() {
+    let env = Env::new().await;
+    // The account folder can't be created (a file is in the way), so the database can't be.
+    std::fs::write(env.data.path().join("accounts"), b"not a folder").unwrap();
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    let err = p.sign_in_google(&env.url).await.unwrap_err();
+    assert_eq!(err.code, "storage");
+    assert_eq!(env.data.load_profile().active_user_id, None);
+    assert_eq!(p.db().path().unwrap(), env.data.local_db_path());
+    assert_eq!(env.profile_changes(), 0);
+    // The unused session was ended.
+    assert_eq!(env.stored_token(), None);
+    assert_eq!(env.mock.lock().logouts, 1);
+    assert_eq!(p.sync_status().state, SyncState::Disabled);
+
+    std::fs::remove_file(env.data.path().join("accounts")).unwrap();
+    signed_in(p.sign_in_google(&env.url).await);
+    assert!(env.account_db(ADA).exists());
+    assert_eq!(env.data.load_profile().active_user_id.as_deref(), Some(ADA));
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_stops_a_sign_in_waiting_for_the_browser() {
+    let env = Env::new().await;
+    let opened = Arc::new(Mutex::new(0));
+    let p = Arc::new(env.open_with(idle_browser(opened.clone())));
+    let waiting = tokio::spawn({
+        let p = p.clone();
+        let url = env.url.clone();
+        async move { p.sign_in_google(&url).await }
+    });
+    assert!(eventually(|| *opened.lock().unwrap() == 1).await);
+    let again = p.sign_in_google(&env.url).await.unwrap_err();
+    assert_eq!(again.code, "invalid", "one sign-in at a time");
+    p.cancel_sign_in().await;
+    let err = waiting.await.unwrap().unwrap_err();
+    assert_eq!(err.code, "cancelled");
+    assert_eq!(p.account_status().await.profile, ProfileKind::Local);
+    assert_eq!(env.stored_token(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_drops_a_sign_in_waiting_for_the_import_answer() {
+    let env = Env::new().await;
+    env.add_local_task("Local work");
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    assert!(matches!(
+        p.sign_in_google(&env.url).await,
+        Ok(SignInResult::AskImport { .. })
+    ));
+    assert!(env.stored_token().is_some());
+    p.cancel_sign_in().await;
+    assert_eq!(env.stored_token(), None);
+    assert_eq!(env.mock.lock().logouts, 1);
+    assert_eq!(p.finish_sign_in(true).await.unwrap_err().code, "invalid");
+    assert!(!env.account_db(ADA).exists());
+    assert_eq!(env.data.load_profile().active_user_id, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_sign_in_while_syncing_is_refused() {
+    let env = Env::new().await;
+    let p = env.open();
+    env.mock.google_signs_in(ada());
+    signed_in(p.sign_in_google(&env.url).await);
+    env.mock.google_signs_in(ben());
+    let err = p.sign_in_google(&env.url).await.unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert_eq!(p.db().path().unwrap(), env.account_db(ADA));
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn providers_and_bad_addresses() {
+    let env = Env::new().await;
+    let p = env.open();
+    assert_eq!(p.providers(&env.url).await.unwrap(), ["google"]);
+    assert_eq!(p.providers("not a url").await.unwrap_err().code, "invalid");
+    assert_eq!(
+        p.sign_in_google("ftp://example.com")
+            .await
+            .unwrap_err()
+            .code,
+        "invalid"
+    );
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    assert_eq!(p.providers(&dead).await.unwrap_err().code, "offline");
+}
