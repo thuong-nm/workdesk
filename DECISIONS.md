@@ -124,6 +124,61 @@ Keyboard drag: Space picks up/drops, Enter opens a card. One primary button per 
 banner's "Restart now" is secondary. The Board module contributes the Types section to Settings through the
 module registry.
 
+## Sign-in and sync
+
+The wire protocol and the client rules are in `docs/sync-protocol.md`; these are the choices behind them.
+
+**D21 — Rocketly's protocol, trimmed.** Same server shape (Axum + sqlx/Postgres + JWT, LWW by `(hlc, device_id)`,
+tombstones, `server_seq` cursor, rotating refresh tokens with reuse detection, server-run Google OAuth with a
+loopback redirect and PKCE). Left out: email/password, email, vault, shares, transfers, admin, `/sync/status`.
+Entities are the table names. A `Workdesk-Protocol` header carries the protocol version (server accepts `N` and
+`N − 1`), because Rocketly's protocol had no version and the app updates itself one machine at a time.
+
+**D22 — Assignees travel inside their task.** `board_task_assignees` has no id or tombstone and is cascaded, so it
+is not an entity: a task's `data.assignees` is the ordered list of person ids and wins or loses with the task.
+Triggers on `board_task_assignees` stamp the task, so a change made by any writer marks the task dirty.
+
+**D23 — Stamping in SQLite, with a clock that never goes back for a row.** Triggers call `wd_sync_hlc(OLD.hlc)`:
+the process-wide clock first observes the row's previous HLC. Without that, an edit made by the MCP server (another
+process, another clock) right after a pull could get an HLC lower than the version it replaces and lose to it.
+The device id lives in the database (`sync_state.device_id`, created by the migration), so the app and the MCP
+server stamp the same id with no shared state.
+
+**D24 — Pulls are staged, then applied in dependency order.** The server orders records by `server_seq`, so a task
+can arrive pages before the column it is in (a later rename gives the column a newer seq). All pages go to
+`sync_inbox` first (cursor saved with each page), then one transaction applies them sorted by entity order. A
+record whose column or type is still missing stays in the inbox for the next cycle instead of failing the sync.
+
+**D25 — One workspace per account, seeded once, with deterministic ids.** The server issues `workspace_id` when the
+account is created. An account database starts with a placeholder workspace row (HLC zero, not dirty) so it can
+never overwrite the server's, and is seeded only when its first successful pull returns nothing. The seeded
+columns and types get UUID v5 ids derived from the workspace id, so two devices that sign in to a new account at
+the same moment write the same five columns, which merge instead of becoming ten.
+
+**D26 — The sync engine has its own SQLite connection.** Its writes then move `PRAGMA data_version` for the app's
+connection, so the existing `workdesk://data-changed` path refreshes the UI after a pull, exactly as for MCP writes;
+and its own `data_version` notices writes from the app and from the MCP server alike, which is how the scheduler
+learns about local changes (debounced 3 s).
+
+**D27 — Profiles.** The data folder is the parent of `$WORKDESK_DB` when set (tests and development keep working),
+else the OS data folder. `profile.json` there names the active account; the MCP server re-reads it on every tool
+call and reopens its connection when it changed. Each account has `accounts/<user id>/workdesk.db`.
+
+**D28 — Copying local data into an account merges by name.** Columns and types (as the spec asks) and people too,
+by the same trimmed case-insensitive comparison used everywhere, against live rows only. Tasks keep their ids, so
+copying twice never duplicates. The copy runs after the first successful pull, when the account's names are known.
+
+**D29 — Tasks are never hidden by a deleted column.** If one device deletes a column while another adds a task to
+it offline, the task would end up in a deleted column, which the board does not show. After applying a pull, live
+tasks in a deleted or missing column move to the end of the default column (a normal, synced write).
+
+**D30 — Concurrent duplicates are kept.** Two devices that each create a column (or type) named "Review" offline
+end up with two "Review" columns; only the copy from the local profile merges by name. Merging them automatically
+would have to move tasks between columns the user did not touch.
+
+**D31 — Tokens only in the OS keychain.** Unlike Rocketly there is no file fallback: without a keychain (e.g. WSL
+without a Secret Service) the refresh token stays in memory and the app says sign-in will not be remembered.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

@@ -6,6 +6,7 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
 
+use crate::sync::Suppression;
 use crate::{Error, Result};
 
 /// The app identifier: names the data folder (the same one Tauri's `app_data_dir` uses).
@@ -30,6 +31,7 @@ pub fn latest_schema_version() -> usize {
 pub const MIGRATION_SOURCES: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_app_settings.sql"),
+    include_str!("../migrations/0003_sync.sql"),
 ];
 
 /// The database path: `$WORKDESK_DB` if set, else `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db`
@@ -60,6 +62,8 @@ pub fn now_ms() -> i64 {
 pub struct Store {
     conn: Connection,
     workspace_id: String,
+    /// Read by `wd_sync_suppressed()` on this connection (see [`crate::sync::stamp`]).
+    suppression: Suppression,
 }
 
 impl Store {
@@ -92,10 +96,23 @@ impl Store {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        register_functions(&conn)?;
+        // The sync triggers call these, so they must exist before migrations run.
+        let suppression = Suppression::default();
+        register_functions(&conn, &suppression)?;
         MIGRATIONS.to_latest(&mut conn)?;
+        crate::sync::stamp::observe_database(&conn)?;
         let workspace_id = ensure_workspace(&mut conn)?;
-        Ok(Store { conn, workspace_id })
+        Ok(Store {
+            conn,
+            workspace_id,
+            suppression,
+        })
+    }
+
+    /// This connection's switch for the sync stamping triggers. Only the sync engine, applying remote records on
+    /// its own connection, turns it on.
+    pub fn sync_suppression(&self) -> &Suppression {
+        &self.suppression
     }
 
     /// The current (only) workspace. The column exists so several workspaces or sync can come later.
@@ -134,7 +151,8 @@ impl Store {
     }
 }
 
-fn register_functions(conn: &Connection) -> Result<()> {
+fn register_functions(conn: &Connection, suppression: &Suppression) -> Result<()> {
+    crate::sync::stamp::register_functions(conn, suppression)?;
     // wd_fold(text): accent- and case-insensitive search key (see `text::fold`).
     conn.create_scalar_function(
         "wd_fold",
@@ -197,7 +215,7 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations().validate().unwrap();
-        assert_eq!(MIGRATION_SOURCES.len(), 2);
+        assert_eq!(MIGRATION_SOURCES.len(), 3);
     }
 
     #[test]

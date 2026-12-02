@@ -85,3 +85,51 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
 - `Column.taskCount` excludes trashed tasks. `board_get_task` on a trashed task returns it with `deleted: true`.
 - `board_delete_type` returns the number of tasks (trashed ones included) that lost the type.
 - Updater commands reject with code `update`. `settings_get` returns `null` for a missing key.
+
+## Account & sync
+
+Sign-in, profiles and sync (wire protocol and client rules: `docs/sync-protocol.md`). The UI never sees a token.
+
+```ts
+interface AccountUser { id: string; email: string; name: string }
+interface AccountStatus {
+  signedIn: boolean;
+  user: AccountUser | null;          // null when signed out
+  serverUrl: string;                 // last used / default "https://workdesk.thuongnm.info.vn"
+  profile: 'local' | 'account';      // which database the app shows
+  rememberSignIn: boolean;           // false when no OS keychain is available (sign-in lasts until the app quits)
+}
+type SyncState = 'disabled' | 'idle' | 'syncing' | 'offline' | 'error' | 'signedOut';
+interface SyncStatus {
+  state: SyncState;                  // 'disabled' when signed out
+  lastSyncAt: number | null;         // ms epoch of the last successful sync
+  pending: number;                   // local changes not pushed yet
+  lastError: string | null;          // readable sentence, never a token
+  lastErrorCode: string | null;      // 'offline' | 'server' | 'signed_out' | 'unsupported_protocol' | 'wrong_account' | …
+}
+type SignInResult =
+  | { kind: 'signedIn'; status: AccountStatus }
+  // First sign-in of this account on this device and the local profile has data: ask, then call account_finish_sign_in.
+  | { kind: 'askImport'; user: AccountUser; localSummary: { tasks: number; columns: number; types: number; people: number } };
+```
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `account_status` | — | `AccountStatus` |
+| `account_providers` | `{ serverUrl }` | `string[]` sign-in providers of that server (`['google']` or `[]`); rejects with `offline` / `server` / `invalid` (bad URL) |
+| `account_sign_in_google` | `{ serverUrl }` | `SignInResult`. Opens the system browser and waits (up to 5 minutes) for Google; rejects with `cancelled`, `offline`, `server`, `auth` |
+| `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled` |
+| `account_finish_sign_in` | `{ importLocal: boolean }` | `AccountStatus` (after `askImport`; `importLocal: true` copies the local data into the account) |
+| `account_sign_out` | — | `AccountStatus` (signed out, local profile). Works offline. |
+| `sync_status` | — | `SyncStatus` |
+| `sync_now` | — | `null` (progress arrives as `workdesk://sync-status`) |
+
+New error codes: `offline` (server unreachable), `server` (the server answered with an error), `auth` (sign-in
+refused or expired), `cancelled`, `keychain`.
+
+Events:
+
+- `workdesk://profile-changed` (no payload): the app switched database (sign-in, sign-out). The UI reloads
+  everything it shows and re-reads `account_status`.
+- `workdesk://sync-status` (payload `SyncStatus`): whenever the sync status changes.
+- `workdesk://data-changed` (existing): also fires after a sync wrote pulled changes.

@@ -19,6 +19,7 @@ fn fnv(s: &str) -> u64 {
 const RELEASED: &[(&str, u64)] = &[
     ("0001_init.sql", 15626065559181951825),
     ("0002_app_settings.sql", 7043143306649602201),
+    ("0003_sync.sql", 4896998269562635297),
 ];
 
 #[test]
@@ -101,12 +102,108 @@ fn an_old_database_upgrades_to_the_latest_schema_and_keeps_its_data() {
     );
 }
 
+/// Builds a database exactly as the last build before sync (schema v2: `0001` + `0002`) left it, with data.
+fn v2_database(path: &std::path::Path) {
+    v1_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    Migrations::new(vec![
+        M::up(MIGRATION_SOURCES[0]),
+        M::up(MIGRATION_SOURCES[1]),
+    ])
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        "INSERT INTO app_settings (key, value) VALUES ('autoUpdate', 'false');
+         INSERT INTO people (id, workspace_id, created_at, updated_at, name) VALUES ('p2', 'ws', 2, 2, 'Bình');
+         INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, deleted, column_id, title, source,
+                                  description, sort_key)
+           VALUES ('t2', 'ws', 2, 2, 1, 'c2', 'Trashed task', '', '', 'G');
+         INSERT INTO board_task_assignees (task_id, person_id, position) VALUES ('t1', 'p2', 1);",
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 2);
+}
+
+#[test]
+fn a_database_from_before_sync_upgrades_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v2_database(&path);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    assert_eq!(store.workspace_id(), "ws");
+    assert_eq!(
+        settings::get(&store, "autoUpdate").unwrap().as_deref(),
+        Some("false")
+    );
+    let tasks = board::list_tasks(&store, &TaskFilter::default()).unwrap();
+    assert_eq!(tasks.len(), 1);
+    let names: Vec<_> = tasks[0].assignees.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["An", "Bình"], "assignees keep their order");
+    let trash = board::list_trash(&store).unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].title, "Trashed task");
+
+    // Old rows are marked "never stamped, not pushed yet" and keep their timestamps.
+    let conn = Connection::open(&path).unwrap();
+    let (hlc, dirty, version, device, updated): (String, i64, i64, String, i64) = conn
+        .query_row(
+            "SELECT hlc, dirty, version, device_id, updated_at FROM board_tasks WHERE id = 't2'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (hlc.as_str(), dirty, version, device.as_str(), updated),
+        ("", 1, 1, "", 2)
+    );
+    let device_id: String = conn
+        .query_row(
+            "SELECT value FROM sync_state WHERE key = 'device_id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        device_id.len(),
+        36,
+        "the migration gives the database a device id"
+    );
+
+    // Changing old data stamps it.
+    board::update_task(
+        &mut store,
+        "t1",
+        board::TaskPatch {
+            title: Some("Old task, edited".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (hlc, dirty, device): (String, i64, String) = conn
+        .query_row(
+            "SELECT hlc, dirty, device_id FROM board_tasks WHERE id = 't1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!(workdesk_core::sync::Hlc::is_valid(&hlc), "{hlc}");
+    assert_eq!((dirty, device), (1, device_id));
+}
+
 #[test]
 fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old.db");
     v1_database(&old);
     drop(Store::open(&old).unwrap());
+    let old2 = dir.path().join("old2.db");
+    v2_database(&old2);
+    drop(Store::open(&old2).unwrap());
     let fresh = dir.path().join("fresh.db");
     drop(Store::open(&fresh).unwrap());
     let schema = |p: &std::path::Path| -> Vec<String> {
@@ -120,6 +217,7 @@ fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
             .unwrap()
     };
     assert_eq!(schema(&old), schema(&fresh));
+    assert_eq!(schema(&old2), schema(&fresh));
 }
 
 #[test]

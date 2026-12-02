@@ -10,6 +10,7 @@ pub mod search;
 pub mod settings;
 pub mod sortkey;
 mod store;
+pub mod sync;
 pub mod text;
 
 pub use error::{Error, Result};
