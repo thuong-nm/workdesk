@@ -1,0 +1,16 @@
+/*
+ * Themes = sets of --wd-color-* values (DESIGN.md → Iteration Guide).
+ * The paper theme is the default and comes from tokens.generated.css (:root). A future "chalkboard" theme is one
+ * more block here, e.g.
+ *
+ *   :root[data-theme='chalkboard'] {
+ *     --wd-color-canvas: …; --wd-color-surface: …; --wd-color-ink: …; --wd-color-on-highlight: …; …
+ *     color-scheme: dark;
+ *   }
+ *
+ * Components never assume a light background; they only use role tokens.
+ */
+:root,
+:root[data-theme='paper'] {
+  color-scheme: light;
+}

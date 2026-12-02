@@ -76,3 +76,12 @@ Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
 
 URLs (task Source, links in descriptions) open in the system browser with `openUrl` from
 `@tauri-apps/plugin-opener`.
+
+## Semantics (answers to common questions)
+
+- `assignees` (NewTask/TaskPatch) take names or ids, matched case-insensitively; an unknown name creates a person.
+- `board_delete_column` with `moveTasksTo` puts the moved tasks at the bottom of the target column, in their order.
+- `TaskFilter.text`: every word must appear (substring) in the title or description, ignoring case and accents.
+- `Column.taskCount` excludes trashed tasks. `board_get_task` on a trashed task returns it with `deleted: true`.
+- `board_delete_type` returns the number of tasks (trashed ones included) that lost the type.
+- Updater commands reject with code `update`. `settings_get` returns `null` for a missing key.

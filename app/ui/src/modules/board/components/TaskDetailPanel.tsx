@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { api, errorMessage, type Task, type TaskPatch } from '@/lib/api';
+import { asUrl } from '@/lib/sketch';
+import { S } from '@/lib/strings';
+import { toast } from '@/stores/toasts';
+import { Button } from '@/components/ui/Button';
+import { FieldRow, Select, TextInput } from '@/components/ui/Field';
+import { Icon } from '@/components/sketch/Icon';
+import { MarkdownEditor } from '@/components/editor';
+import { StateMessage } from '@/components/states/States';
+import { useBoard } from '../store';
+import { AssigneesInput } from './AssigneesInput';
+
+/**
+ * Local draft of one text field. While the field is focused, fresh data (data-changed reloads, other saves) does
+ * not overwrite what the user is typing; once it loses focus it follows the stored value again.
+ */
+function useDraft(value: string) {
+  const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const [base, setBase] = useState(value);
+  if (!focused && base !== value) {
+    setBase(value);
+    setDraft(value);
+  }
+  return { draft, setDraft, focused, setFocused };
+}
+
+const fmt = (ms: number) => new Date(ms).toLocaleString();
+
+/** Right-side panel: edit every field, autosave on blur, delete to trash. Escape closes. */
+export function TaskDetailPanel() {
+  const selectedId = useBoard((s) => s.selectedId);
+  const selected = useBoard((s) => s.selected);
+  const gone = useBoard((s) => s.selectedGone);
+  const select = useBoard((s) => s.select);
+  const ref = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  const close = useCallback(() => {
+    // Blur first so the focused field saves (unmounting doesn't fire blur).
+    const el = document.activeElement as HTMLElement | null;
+    if (el && ref.current?.contains(el)) el.blur();
+    select(null);
+  }, [select]);
+
+  // Focus moves into the panel when it opens and back to the card when it closes.
+  useEffect(() => {
+    if (!selectedId) return;
+    opener.current = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => {
+      const card = document.querySelector<HTMLElement>(`[data-task-id="${selectedId.replace(/["\\]/g, '\\$&')}"]`);
+      (card ?? opener.current)?.focus?.();
+    };
+  }, [selectedId]);
+
+  // Escape anywhere on the page closes the panel (dialogs and the editor stop it first).
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]')) close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [selectedId, close]);
+
+  if (!selectedId) return null;
+  return (
+    <aside
+      ref={ref}
+      tabIndex={-1}
+      aria-label={S.task.details}
+      className="slide-in-right sketchy absolute bottom-0 right-0 top-0 z-30 flex w-panel max-w-full flex-col rounded-sheet bg-surface text-ink"
+    >
+      <div className="flex items-center justify-between gap-2 px-5 pb-2 pt-4">
+        <h2 className="wd-text-section-title">{S.task.details}</h2>
+        <button type="button" className="btn-quiet" aria-label={S.common.close} onClick={close}>
+          <Icon name="close" />
+        </button>
+      </div>
+      {selected ? (
+        <TaskForm key={selected.id} task={selected} onClose={close} />
+      ) : gone ? (
+        <StateMessage picture="search" title={S.task.gone} detail={S.task.goneDetail} action={<Button onClick={close}>{S.common.close}</Button>} />
+      ) : (
+        <StateMessage picture="spiral" title={S.common.loading} role="status" />
+      )}
+    </aside>
+  );
+}
+
+function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
+  const columns = useBoard((s) => s.columns);
+  const types = useBoard((s) => s.types);
+  const sources = useBoard((s) => s.sources);
+  const updateTask = useBoard((s) => s.updateTask);
+  const moveTaskToColumn = useBoard((s) => s.moveTaskToColumn);
+  const deleteTask = useBoard((s) => s.deleteTask);
+  const title = useDraft(task.title);
+  const source = useDraft(task.source);
+  const save = (patch: TaskPatch) => void updateTask(task.id, patch);
+  const url = asUrl(source.draft);
+
+  const blurOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') e.currentTarget.blur();
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-6 pt-2">
+      <FieldRow label={S.task.title} htmlFor="task-title">
+        <TextInput
+          id="task-title"
+          strong
+          value={title.draft}
+          onFocus={() => title.setFocused(true)}
+          onChange={(e) => title.setDraft(e.target.value)}
+          onKeyDown={blurOnEnter}
+          onBlur={() => {
+            title.setFocused(false);
+            const v = title.draft.trim();
+            if (!v) title.setDraft(task.title);
+            else if (v !== task.title) save({ title: v });
+          }}
+        />
+      </FieldRow>
+
+      <div className="grid grid-cols-2 gap-4">
+        <FieldRow label={S.task.type} htmlFor="task-type">
+          <Select
+            id="task-type"
+            value={task.typeId ?? ''}
+            onChange={(e) => {
+              if (e.target.value !== (task.typeId ?? '')) save({ taskType: e.target.value });
+            }}
+          >
+            <option value="">{S.task.noType}</option>
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
+        </FieldRow>
+        <FieldRow label={S.task.column} htmlFor="task-column">
+          <Select id="task-column" value={task.columnId} onChange={(e) => void moveTaskToColumn(task.id, e.target.value)}>
+            {columns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </FieldRow>
+      </div>
+
+      <FieldRow label={S.task.source} htmlFor="task-source">
+        <div className="flex items-center gap-2">
+          <TextInput
+            id="task-source"
+            list="task-source-suggestions"
+            value={source.draft}
+            placeholder={S.task.sourcePlaceholder}
+            onFocus={() => source.setFocused(true)}
+            onChange={(e) => source.setDraft(e.target.value)}
+            onKeyDown={blurOnEnter}
+            onBlur={() => {
+              source.setFocused(false);
+              const v = source.draft.trim();
+              if (v !== task.source) save({ source: v });
+            }}
+          />
+          {url && (
+            <Button
+              variant="quiet"
+              aria-label={S.task.openSource}
+              title={url.href}
+              onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
+            >
+              <Icon name="external" />
+            </Button>
+          )}
+        </div>
+        <datalist id="task-source-suggestions">
+          {sources.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      </FieldRow>
+
+      <AssigneesInput value={task.assignees} onChange={(names) => save({ assignees: names })} />
+
+      <div>
+        <p className="field-label" id="task-description-label">
+          {S.task.description}
+        </p>
+        <MarkdownEditor
+          label={S.task.description}
+          value={task.description}
+          placeholder={S.task.descriptionEmpty}
+          onSave={(description) => save({ description })}
+        />
+      </div>
+
+      <div className="mt-auto flex items-end justify-between gap-3 pt-4">
+        <p className="wd-text-caption text-ink-muted">
+          {S.task.created} {fmt(task.createdAt)}
+          <br />
+          {S.task.updated} {fmt(task.updatedAt)}
+        </p>
+        <Button
+          variant="danger"
+          onClick={() => {
+            void deleteTask(task.id);
+            onClose();
+          }}
+        >
+          <Icon name="trash" className="size-4" />
+          {S.task.delete}
+        </Button>
+      </div>
+    </div>
+  );
+}

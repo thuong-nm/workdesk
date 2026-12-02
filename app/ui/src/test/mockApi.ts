@@ -1,0 +1,70 @@
+// A vi.fn() for every `api` method, with defaults that serve the fixtures. Use with:
+//   vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
+import { vi, type Mock } from 'vitest';
+import type { Api, TaskFilter, TaskPatch } from '@/lib/api';
+import * as fx from './fixtures';
+
+type MockApi = { [K in keyof Api]: Mock<Api[K]> };
+
+export const mockApi = {} as MockApi;
+
+/** The handler the App registered for `workdesk://data-changed`. */
+export let dataChangedHandler: (() => void) | null = null;
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+export function resetMockApi() {
+  dataChangedHandler = null;
+  const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
+    boardListColumns: async () => clone(fx.columns),
+    boardListTasks: async (filter: TaskFilter) =>
+      clone(fx.tasks).filter(
+        (t) =>
+          (!filter.taskType || t.typeId === filter.taskType) &&
+          (!filter.assignee || t.assignees.some((p) => p.id === filter.assignee)) &&
+          (!filter.text || t.title.toLowerCase().includes(filter.text.toLowerCase())),
+      ),
+    boardListTypes: async () => clone(fx.types),
+    boardListPeople: async () => clone(fx.people),
+    boardListSources: async () => ['Họp tuần'],
+    boardListTrash: async () => [],
+    boardGetTask: async (id: string) => clone(fx.tasks.find((t) => t.id === id)!),
+    boardCreateTask: async () => ({ ...clone(fx.tasks[1]), id: 'new' }),
+    boardUpdateTask: async (id: string, patch: TaskPatch) => {
+      const { assignees, taskType: _t, ...rest } = patch;
+      const task = { ...clone(fx.tasks.find((t) => t.id === id)!), ...rest };
+      if (assignees) task.assignees = assignees.map((name, i) => fx.people.find((p) => p.name === name) ?? { id: `new${i}`, name });
+      return task;
+    },
+    boardMoveTask: async (id: string) => clone(fx.tasks.find((t) => t.id === id)!),
+    boardDeleteTask: async (id: string) => ({ ...clone(fx.tasks.find((t) => t.id === id)!), deleted: true }),
+    boardDeleteColumn: async () => null,
+    boardMoveColumn: async (id: string) => clone(fx.columns.find((c) => c.id === id)!),
+    settingsGet: async () => null,
+    settingsSet: async () => null,
+    appInfo: async () => clone(fx.appInfo),
+    updateSupport: async () => ({ supported: false, currentVersion: '0.1.0', reason: "Development builds don't update themselves." }),
+    updateCheck: async () => null,
+    updateDownload: async () => '0.2.0',
+    updateInstall: async () => undefined,
+    openUrl: async () => undefined,
+    onDataChanged: async (handler: () => void) => {
+      dataChangedHandler = handler;
+      return () => {
+        dataChangedHandler = null;
+      };
+    },
+  };
+  const names: (keyof Api)[] = [
+    'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
+    'boardListTasks', 'boardGetTask', 'boardCreateTask', 'boardUpdateTask', 'boardMoveTask', 'boardDeleteTask', 'boardRestoreTask',
+    'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
+    'boardListPeople', 'boardListSources', 'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
+    'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
+  ];
+  for (const n of names) {
+    (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));
+  }
+}
+
+resetMockApi();
