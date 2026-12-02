@@ -1,0 +1,466 @@
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::{
+    columns, key_for_position, people, types, NewTask, Person, Position, Task, TaskFilter,
+    TaskPatch,
+};
+use crate::search::{self, ObjectKind};
+use crate::text::{collapse_spaces, name_key};
+use crate::{now_ms, sortkey, Error, Result, Store};
+
+const MAX_TITLE: usize = 300;
+
+const SELECT: &str =
+    "SELECT t.id, t.title, t.column_id, c.name, t.type_id, ty.name, ty.color, t.source,
+        t.description, t.sort_key, t.created_at, t.updated_at, t.deleted
+     FROM board_tasks t
+     JOIN board_columns c ON c.id = t.column_id
+     LEFT JOIN board_task_types ty ON ty.id = t.type_id AND ty.deleted = 0";
+
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    let type_id: Option<String> = r.get(4)?;
+    let type_name: Option<String> = r.get(5)?;
+    Ok(Task {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        column_id: r.get(2)?,
+        column_name: r.get(3)?,
+        // A deleted type reads as no type.
+        type_id: type_name.as_ref().and(type_id),
+        type_name,
+        type_color: r.get(6)?,
+        source: r.get(7)?,
+        description: r.get(8)?,
+        sort_key: r.get(9)?,
+        created_at: r.get(10)?,
+        updated_at: r.get(11)?,
+        deleted: r.get::<_, i64>(12)? != 0,
+        assignees: Vec::new(),
+    })
+}
+
+/// Assignees of every task in the workspace, in their saved order.
+fn assignees_by_task(conn: &Connection, ws: &str) -> Result<HashMap<String, Vec<Person>>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT a.task_id, p.id, p.name FROM board_task_assignees a
+         JOIN people p ON p.id = a.person_id
+         JOIN board_tasks t ON t.id = a.task_id
+         WHERE t.workspace_id = ?1
+         ORDER BY a.task_id, a.position",
+    )?;
+    let mut map: HashMap<String, Vec<Person>> = HashMap::new();
+    let rows = stmt.query_map([ws], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            Person {
+                id: r.get(1)?,
+                name: r.get(2)?,
+            },
+        ))
+    })?;
+    for item in rows {
+        let (task, person) = item?;
+        map.entry(task).or_default().push(person);
+    }
+    Ok(map)
+}
+
+fn assignees_of(conn: &Connection, task_id: &str) -> Result<Vec<Person>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.id, p.name FROM board_task_assignees a JOIN people p ON p.id = a.person_id
+         WHERE a.task_id = ?1 ORDER BY a.position",
+    )?;
+    let rows = stmt.query_map([task_id], |r| {
+        Ok(Person {
+            id: r.get(0)?,
+            name: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn load(conn: &Connection, id: &str) -> Result<Option<Task>> {
+    let mut task = conn
+        .query_row(&format!("{SELECT} WHERE t.id = ?1"), [id], row)
+        .optional()?;
+    if let Some(t) = task.as_mut() {
+        t.assignees = assignees_of(conn, &t.id)?;
+    }
+    Ok(task)
+}
+
+/// Finds a task by id (trashed ones included) or by exact, case-insensitive title (live tasks only).
+pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
+    let key = key.trim();
+    if let Some(t) = load(conn, key)? {
+        return Ok(t);
+    }
+    let mut stmt = conn.prepare_cached(&format!(
+        "{SELECT} WHERE t.workspace_id = ?1 AND t.deleted = 0"
+    ))?;
+    let k = name_key(key);
+    let matches: Vec<Task> = stmt
+        .query_map([ws], row)?
+        .filter_map(|r| r.ok())
+        .filter(|t| name_key(&t.title) == k)
+        .collect();
+    match matches.len() {
+        0 => Err(Error::not_found("task", key, Vec::new())),
+        1 => {
+            let mut t = matches.into_iter().next().expect("one match");
+            t.assignees = assignees_of(conn, &t.id)?;
+            Ok(t)
+        }
+        _ => Err(Error::Ambiguous {
+            kind: "task",
+            query: key.to_string(),
+            candidates: matches
+                .iter()
+                .map(|t| format!("\"{}\" in {} ({})", t.title, t.column_name, t.id))
+                .collect(),
+        }),
+    }
+}
+
+/// A task by id or exact title.
+pub fn resolve_task(store: &Store, key: &str) -> Result<Task> {
+    resolve(store.conn(), store.workspace_id(), key)
+}
+
+pub fn get_task(store: &Store, key: &str) -> Result<Task> {
+    resolve_task(store, key)
+}
+
+/// Live tasks in board order (column order, then position), filtered.
+pub fn list_tasks(store: &Store, filter: &TaskFilter) -> Result<Vec<Task>> {
+    let conn = store.conn();
+    let ws = store.workspace_id();
+    let column = filter
+        .column
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|c| columns::resolve(conn, ws, c))
+        .transpose()?;
+    let task_type = filter
+        .task_type
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|t| types::resolve(conn, ws, t))
+        .transpose()?;
+    let assignee = filter
+        .assignee
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|p| people::resolve_existing(conn, ws, p))
+        .transpose()?;
+    let matching: Option<HashSet<String>> = match filter.text.as_deref().map(str::trim) {
+        Some(text) if !text.is_empty() => Some(
+            search::matching_ids(conn, ws, ObjectKind::Task, text)?
+                .into_iter()
+                .collect(),
+        ),
+        _ => None,
+    };
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "{SELECT} WHERE t.workspace_id = ?1 AND t.deleted = 0 AND c.deleted = 0
+         ORDER BY c.sort_key, c.id, t.sort_key, t.id"
+    ))?;
+    let mut by_task = assignees_by_task(conn, ws)?;
+    let mut out = Vec::new();
+    for item in stmt.query_map([ws], row)? {
+        let mut t = item?;
+        if column.as_ref().is_some_and(|c| c.id != t.column_id)
+            || task_type
+                .as_ref()
+                .is_some_and(|ty| t.type_id.as_deref() != Some(ty.id.as_str()))
+            || matching.as_ref().is_some_and(|m| !m.contains(&t.id))
+        {
+            continue;
+        }
+        t.assignees = by_task.remove(&t.id).unwrap_or_default();
+        if assignee
+            .as_ref()
+            .is_some_and(|p| !t.assignees.iter().any(|a| a.id == p.id))
+        {
+            continue;
+        }
+        out.push(t);
+        if filter.limit.is_some_and(|l| out.len() >= l) {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Tasks in the trash, most recently deleted first.
+pub fn list_trash(store: &Store) -> Result<Vec<Task>> {
+    let conn = store.conn();
+    let mut stmt = conn.prepare_cached(&format!(
+        "{SELECT} WHERE t.workspace_id = ?1 AND t.deleted = 1 ORDER BY t.updated_at DESC, t.id"
+    ))?;
+    let mut by_task = assignees_by_task(conn, store.workspace_id())?;
+    let rows = stmt.query_map([store.workspace_id()], row)?;
+    rows.map(|r| {
+        let mut t = r?;
+        t.assignees = by_task.remove(&t.id).unwrap_or_default();
+        Ok(t)
+    })
+    .collect()
+}
+
+/// Source values already used, most recent first (suggestions for the Source field).
+pub fn list_sources(store: &Store, limit: usize) -> Result<Vec<String>> {
+    let mut stmt = store.conn().prepare_cached(
+        "SELECT source FROM board_tasks WHERE workspace_id = ?1 AND source <> ''
+         GROUP BY source ORDER BY MAX(updated_at) DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![store.workspace_id(), limit as i64], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Sort keys of the live tasks in `column_id` except `skip`, in order.
+fn ordered_keys(
+    conn: &Connection,
+    column_id: &str,
+    skip: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, sort_key FROM board_tasks WHERE column_id = ?1 AND deleted = 0 ORDER BY sort_key, id",
+    )?;
+    let rows = stmt.query_map([column_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(id, _)| Some(id.as_str()) != skip)
+        .collect())
+}
+
+/// A sort key for `position` in a column, re-spreading the column first if its keys got too long.
+pub(crate) fn key_at(
+    conn: &Connection,
+    _ws: &str,
+    column_id: &str,
+    skip: Option<&str>,
+    position: &Position,
+) -> Result<String> {
+    let ordered = ordered_keys(conn, column_id, skip)?;
+    if let Some(k) = key_for_position(&ordered, position, "task")? {
+        return Ok(k);
+    }
+    for ((id, _), key) in ordered.iter().zip(sortkey::spread(ordered.len())) {
+        conn.execute(
+            "UPDATE board_tasks SET sort_key = ?2 WHERE id = ?1",
+            params![id, key],
+        )?;
+    }
+    let ordered = ordered_keys(conn, column_id, skip)?;
+    key_for_position(&ordered, position, "task")?
+        .ok_or_else(|| Error::Invalid("could not compute a task position".into()))
+}
+
+fn valid_title(title: &str) -> Result<String> {
+    let title = collapse_spaces(title);
+    if title.is_empty() {
+        return Err(Error::Invalid("A task needs a title.".into()));
+    }
+    if title.chars().count() > MAX_TITLE {
+        return Err(Error::Invalid(format!(
+            "Titles can be at most {MAX_TITLE} characters; put the details in the description."
+        )));
+    }
+    Ok(title)
+}
+
+/// `Some(type id)`, or `None` for "no type" (empty string).
+fn type_id(conn: &Connection, ws: &str, key: &str) -> Result<Option<String>> {
+    if key.trim().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(types::resolve(conn, ws, key)?.id))
+    }
+}
+
+fn set_assignees(conn: &Connection, ws: &str, task_id: &str, names: &[String]) -> Result<()> {
+    let people = people::resolve_or_create(conn, ws, names)?;
+    conn.execute(
+        "DELETE FROM board_task_assignees WHERE task_id = ?1",
+        [task_id],
+    )?;
+    for (i, p) in people.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO board_task_assignees (task_id, person_id, position) VALUES (?1, ?2, ?3)",
+            params![task_id, p.id, i as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// Creates a task (default column: "Pending"; default position: top of the column).
+pub fn create_task(store: &mut Store, input: NewTask) -> Result<Task> {
+    let ws = store.workspace_id().to_string();
+    let id = store.write(|tx| {
+        let title = valid_title(&input.title)?;
+        let column = match input.column.as_deref().filter(|c| !c.trim().is_empty()) {
+            Some(c) => columns::resolve(tx, &ws, c)?,
+            None => columns::default_column(tx, &ws)?,
+        };
+        let type_id = match input.task_type.as_deref() {
+            Some(t) => type_id(tx, &ws, t)?,
+            None => None,
+        };
+        let key = key_at(tx, &ws, &column.id, None, &input.position)?;
+        let id = crate::new_id();
+        tx.execute(
+            "INSERT INTO board_tasks
+               (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id,
+                ws,
+                now_ms(),
+                column.id,
+                title,
+                type_id,
+                input.source.trim(),
+                input.description,
+                key
+            ],
+        )?;
+        set_assignees(tx, &ws, &id, &input.assignees)?;
+        Ok(id)
+    })?;
+    resolve_task(store, &id)
+}
+
+/// Changes the given fields of a task.
+pub fn update_task(store: &mut Store, task: &str, patch: TaskPatch) -> Result<Task> {
+    let ws = store.workspace_id().to_string();
+    let id = store.write(|tx| {
+        let t = resolve(tx, &ws, task)?;
+        let title = match &patch.title {
+            Some(title) => valid_title(title)?,
+            None => t.title.clone(),
+        };
+        let type_id = match &patch.task_type {
+            Some(key) => type_id(tx, &ws, key)?,
+            None => t.type_id.clone(),
+        };
+        let source = patch
+            .source
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(&t.source)
+            .to_string();
+        let description = patch.description.clone().unwrap_or(t.description.clone());
+        tx.execute(
+            "UPDATE board_tasks SET title = ?2, type_id = ?3, source = ?4, description = ?5, updated_at = ?6
+             WHERE id = ?1",
+            params![t.id, title, type_id, source, description, now_ms()],
+        )?;
+        if let Some(names) = &patch.assignees {
+            set_assignees(tx, &ws, &t.id, names)?;
+        }
+        Ok(t.id)
+    })?;
+    resolve_task(store, &id)
+}
+
+/// Moves a task to `column` (id or name; `None` = its own column) at `position`. Only this task's row changes.
+pub fn move_task(
+    store: &mut Store,
+    task: &str,
+    column: Option<&str>,
+    position: Position,
+) -> Result<Task> {
+    let ws = store.workspace_id().to_string();
+    let id = store.write(|tx| {
+        let t = resolve(tx, &ws, task)?;
+        if t.deleted {
+            return Err(Error::Invalid(format!(
+                "\"{}\" is in the trash. Restore it first.",
+                t.title
+            )));
+        }
+        let column_id = match column.filter(|c| !c.trim().is_empty()) {
+            Some(c) => columns::resolve(tx, &ws, c)?.id,
+            None => t.column_id.clone(),
+        };
+        let key = key_at(tx, &ws, &column_id, Some(&t.id), &position)?;
+        tx.execute(
+            "UPDATE board_tasks SET column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
+            params![t.id, column_id, key, now_ms()],
+        )?;
+        Ok(t.id)
+    })?;
+    resolve_task(store, &id)
+}
+
+/// Moves a task to the trash.
+pub fn delete_task(store: &mut Store, task: &str) -> Result<Task> {
+    let ws = store.workspace_id().to_string();
+    let id = store.write(|tx| {
+        let t = resolve(tx, &ws, task)?;
+        tx.execute(
+            "UPDATE board_tasks SET deleted = 1, updated_at = ?2 WHERE id = ?1",
+            params![t.id, now_ms()],
+        )?;
+        Ok(t.id)
+    })?;
+    resolve_task(store, &id)
+}
+
+/// Takes a task out of the trash, back to the top of its column (or of the default column if its column
+/// was deleted meanwhile).
+pub fn restore_task(store: &mut Store, task: &str) -> Result<Task> {
+    let ws = store.workspace_id().to_string();
+    let id = store.write(|tx| {
+        let t = resolve(tx, &ws, task)?;
+        if !t.deleted {
+            return Ok(t.id);
+        }
+        let column_id = if columns::is_live(tx, &t.column_id)? {
+            t.column_id.clone()
+        } else {
+            columns::default_column(tx, &ws)?.id
+        };
+        let key = key_at(tx, &ws, &column_id, Some(&t.id), &Position::Top)?;
+        tx.execute(
+            "UPDATE board_tasks SET deleted = 0, column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
+            params![t.id, column_id, key, now_ms()],
+        )?;
+        Ok(t.id)
+    })?;
+    resolve_task(store, &id)
+}
+
+/// Permanently deletes a task that is in the trash.
+pub fn purge_task(store: &mut Store, task: &str) -> Result<()> {
+    let ws = store.workspace_id().to_string();
+    store.write(|tx| {
+        let t = resolve(tx, &ws, task)?;
+        if !t.deleted {
+            return Err(Error::Invalid(format!(
+                "\"{}\" is not in the trash. Delete it first; only tasks in the trash can be deleted for good.",
+                t.title
+            )));
+        }
+        tx.execute("DELETE FROM board_tasks WHERE id = ?1", [&t.id])?;
+        Ok(())
+    })
+}
+
+/// Permanently deletes everything in the trash; returns how many tasks were removed.
+pub fn empty_trash(store: &mut Store) -> Result<usize> {
+    let ws = store.workspace_id().to_string();
+    store.write(|tx| {
+        Ok(tx.execute(
+            "DELETE FROM board_tasks WHERE workspace_id = ?1 AND deleted = 1",
+            [&ws],
+        )?)
+    })
+}

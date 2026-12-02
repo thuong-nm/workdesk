@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/core"]
+
+# The single source of the app version (Tauri reads it from app/src-tauri/Cargo.toml, which inherits it).
+# Change it with: node scripts/bump-version.mjs <version>
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Workdesk contributors"]
+repository = "https://github.com/thuong-nm/workdesk"
+rust-version = "1.89"
+
+[workspace.dependencies]
+workdesk-core = { path = "crates/core" }
+workdesk-mcp = { path = "crates/mcp" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
+dirs = "6"
+tempfile = "3"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
