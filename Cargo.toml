@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core"]
+members = ["crates/core", "crates/mcp", "app/src-tauri"]
 
 # The single source of the app version (Tauri reads it from app/src-tauri/Cargo.toml, which inherits it).
 # Change it with: node scripts/bump-version.mjs <version>

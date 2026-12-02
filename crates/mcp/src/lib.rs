@@ -1,0 +1,215 @@
+//! Workdesk MCP server: lets Claude read and change the user's Workdesk (today: the Board) over stdio.
+//!
+//! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
+//! rules. Each app module has its own file of tools (`board.rs`; `notes.rs` later) with its own
+//! `ToolRouter`, and [`WorkdeskServer::new`] adds the routers together.
+//!
+//! The desktop app runs this server when started as `workdesk --mcp` (that is the command Claude is
+//! configured with); the `workdesk-mcp` binary is the same server for development. Both call [`run_stdio`].
+//! stdout carries the MCP protocol only; logs go to stderr.
+
+mod board;
+mod output;
+mod position;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{tool_handler, ServerHandler, ServiceExt};
+use serde::Serialize;
+use workdesk_core::{Error, Store};
+
+/// What Claude reads first: what Workdesk is and how the tools fit together.
+pub const INSTRUCTIONS: &str = "Workdesk is the user's offline personal workspace; these tools read and \
+change its Board, a kanban board of columns (default: Pending, Inprocess, Waiting confirm, Done, Blocking) \
+holding tasks. Each task has a title, a markdown description, an optional type (Bug, Feature, …), a free-text \
+source (where it came from) and assignees (people). New tasks go to the \"Pending\" column unless a column \
+is given. Wherever a tool asks for a column, type or person you can pass its id or its name \
+(case-insensitive); a task can be named by its id or its exact title, so prefer ids from board_list_tasks \
+when titles may repeat. Deleting a task moves it to the trash (board_list_trash, board_restore_task); only \
+board_purge_task and board_empty_trash delete for good. The Workdesk app shows changes made here within a \
+few seconds.";
+
+/// The Workdesk MCP server. Cheap to clone (the store is shared).
+#[derive(Clone)]
+pub struct WorkdeskServer {
+    db: Arc<Db>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl WorkdeskServer {
+    /// A server for the database at `db_path` (`None` = [`workdesk_core::default_db_path`], which honours
+    /// `WORKDESK_DB`). The database is opened now; if that fails the server still works and every tool call
+    /// retries and reports the error.
+    pub fn new(db_path: Option<PathBuf>) -> Self {
+        let path = match db_path {
+            Some(p) => Ok(p),
+            None => workdesk_core::default_db_path().map_err(|e| e.to_string()),
+        };
+        let db = Db {
+            path,
+            store: Mutex::new(None),
+        };
+        match db.with(|_| Ok(())) {
+            Ok(()) => tracing::info!(path = %db.path_display(), "opened the Workdesk database"),
+            Err(e) => tracing::error!("{}", e.0),
+        }
+        Self {
+            db: Arc::new(db),
+            tool_router: Self::board_router(),
+        }
+    }
+
+    /// Runs `f` with the store on a blocking thread and turns its result into a tool result: pretty JSON
+    /// on success, the readable message (with `is_error`) on failure.
+    pub(crate) async fn run<T, F>(&self, f: F) -> CallToolResult
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T, ToolError> + Send + 'static,
+    {
+        let db = self.db.clone();
+        let outcome = tokio::task::spawn_blocking(move || db.with(f)).await;
+        match outcome {
+            Ok(Ok(value)) => match serde_json::to_string_pretty(&value) {
+                Ok(json) => CallToolResult::success(vec![ContentBlock::text(json)]),
+                Err(e) => error_result(format!("Couldn't format the result: {e}")),
+            },
+            Ok(Err(e)) => error_result(e.0),
+            Err(e) => error_result(format!("The tool failed unexpectedly: {e}")),
+        }
+    }
+}
+
+fn error_result(message: String) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for WorkdeskServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(
+                Implementation::new("workdesk", env!("CARGO_PKG_VERSION"))
+                    .with_title("Workdesk")
+                    .with_description("The user's offline personal workspace (kanban board)"),
+            )
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// The database path and the connection, opened on first use (and re-tried while it fails).
+struct Db {
+    path: Result<PathBuf, String>,
+    /// rusqlite's `Connection` is `Send` but not `Sync`.
+    store: Mutex<Option<Store>>,
+}
+
+impl Db {
+    fn path_display(&self) -> String {
+        match &self.path {
+            Ok(p) => p.display().to_string(),
+            Err(_) => "(unknown)".into(),
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, ToolError>) -> Result<T, ToolError> {
+        // A panic in an earlier call can't leave the store half-written (writes are transactions).
+        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
+            *guard = Some(self.open()?);
+        }
+        f(guard.as_mut().expect("store was just opened"))
+    }
+
+    fn open(&self) -> Result<Store, ToolError> {
+        let path = self.path.as_ref().map_err(|e| {
+            ToolError(format!(
+                "Can't find the Workdesk database: {e}. Set the WORKDESK_DB environment variable to the \
+                 database file's path."
+            ))
+        })?;
+        Store::open(path).map_err(|e| {
+            let reason = match &e {
+                Error::Io(io) => io.to_string(),
+                other => other.to_string(),
+            };
+            ToolError(format!(
+                "Can't open the database at {}: {reason}. Check that the folder exists and is writable \
+                 (or point WORKDESK_DB at another file), then try again.",
+                path.display()
+            ))
+        })
+    }
+}
+
+/// A tool failure, phrased for Claude: what went wrong and how to fix it.
+#[derive(Debug)]
+pub(crate) struct ToolError(pub(crate) String);
+
+impl ToolError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl From<Error> for ToolError {
+    fn from(e: Error) -> Self {
+        let mut message = e.to_string();
+        match &e {
+            Error::NotFound { kind: "task", .. } => message.push_str(
+                " To find it, call board_list_tasks with a `query` of a few words from its title, then use \
+                 the id; deleted tasks are listed by board_list_trash.",
+            ),
+            Error::NotFound { kind: "person", .. } => message.push_str(
+                " People exist once they have been assigned to a task; board_list_people lists them.",
+            ),
+            Error::ColumnNotEmpty { .. } => {
+                message.push_str(" Pass that column as `move_tasks_to`.")
+            }
+            Error::Sqlite(_) if message.contains("locked") || message.contains("busy") => message
+                .push_str(" The Workdesk app may be writing at the same moment; try again shortly."),
+            _ => {}
+        }
+        ToolError(message)
+    }
+}
+
+/// Serves MCP over stdin/stdout until stdin closes. Builds its own tokio runtime, so it can be called from
+/// a plain `main` (the `workdesk --mcp` path of the desktop app). Initialises logging to stderr unless the
+/// caller already set up a `tracing` subscriber. `db_path`: `None` = the default database (`WORKDESK_DB`
+/// or the app's data folder).
+pub fn run_stdio(db_path: Option<PathBuf>) -> anyhow::Result<()> {
+    init_logging();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(async move {
+        let server = WorkdeskServer::new(db_path);
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            "Workdesk MCP server ready on stdio"
+        );
+        let running = server.serve(rmcp::transport::stdio()).await?;
+        let reason = running.waiting().await?;
+        tracing::info!(?reason, "Workdesk MCP server stopped");
+        anyhow::Ok(())
+    });
+    // A blocking stdin read can't be cancelled; don't wait for it on shutdown.
+    runtime.shutdown_timeout(Duration::from_millis(200));
+    result
+}
+
+/// Logs to stderr (stdout is the protocol). `RUST_LOG` overrides the default `info` level. Does nothing if a
+/// global subscriber is already installed.
+fn init_logging() {
+    use tracing_subscriber::EnvFilter;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
+}
