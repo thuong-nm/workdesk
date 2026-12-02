@@ -1,0 +1,246 @@
+name: Release
+
+# Builds signed installers and publishes them as a GitHub release of this repository, which also serves the
+# update feed read by installed copies of Workdesk:
+#   https://github.com/thuong-nm/workdesk/releases/latest/download/latest.json
+#
+# 1. prepare  — reads the version from [workspace.package] in Cargo.toml (a tag must be v<version>) and creates
+#               (or reuses) a draft release whose text is docs/release-notes/v<version>.md.
+# 2. build    — Windows (NSIS), macOS (universal .app + .dmg), Linux (AppImage), each with an updater signature,
+#               uploaded to the draft by tauri-action.
+# 3. publish  — renames the assets to fixed names, writes latest.json once from the uploaded signatures, adds a
+#               Download table and publishes the release; installed apps find it on their next check.
+#
+# Secrets: TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Everything else uses GITHUB_TOKEN.
+# One-time setup and the release checklist: RELEASING.md.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_id: ${{ steps.release.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: Read the version
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -1)
+          [ -n "$version" ] || { echo "::error::No [workspace.package] version in Cargo.toml"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the Cargo.toml version $version (expected v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: release
+        name: Create (or reuse) the draft release
+        uses: actions/github-script@v9
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        with:
+          result-encoding: string
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const version = process.env.VERSION;
+            const tag = `v${version}`;
+            const notesFile = `docs/release-notes/${tag}.md`;
+            // Release notes (also the "notes" of latest.json); the publish job adds the Download table.
+            const body = fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8').trim() : '';
+            if (!body) core.warning(`${notesFile} not found: the release will only have the Download table.`);
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
+            const existing = releases.find((r) => r.tag_name === tag);
+            if (existing && !existing.draft) {
+              throw new Error(`${tag} is already published. Bump the version (node scripts/bump-version.mjs) instead.`);
+            }
+            if (existing) {
+              await github.rest.repos.updateRelease({ owner, repo, release_id: existing.id, body });
+              core.info(`Reusing draft release ${existing.id} for ${tag}`);
+              return String(existing.id);
+            }
+            const { data } = await github.rest.repos.createRelease({
+              owner, repo, tag_name: tag, target_commitish: process.env.TARGET_SHA,
+              name: `Workdesk ${version}`, body, draft: true,
+            });
+            core.info(`Created draft release ${data.id} for ${tag}`);
+            return String(data.id);
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles app,dmg
+          - name: Linux AppImage
+            # The oldest supported Ubuntu runner: the AppImage bundles its glibc-linked libraries from here.
+            os: ubuntu-22.04
+            rust-targets: ''
+            args: --bundles appimage
+          - name: Windows NSIS
+            os: windows-latest
+            rust-targets: ''
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      # pnpm version: "packageManager" in package.json (the action refuses a different `version` input).
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
+      - run: pnpm install --frozen-lockfile
+      - name: Build, sign and upload
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          projectPath: app
+          tauriScript: pnpm tauri
+          # tauri.updater.conf.json turns on the signed updater artifacts (local builds don't need the key).
+          args: ${{ matrix.args }} --config src-tauri/tauri.updater.conf.json
+          # latest.json is written once by the publish job (parallel jobs would race on it).
+          uploadUpdaterJson: false
+          retryAttempts: 2
+
+  publish:
+    name: Write latest.json and publish
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          TARGET_SHA: ${{ github.sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const version = process.env.VERSION;
+            const tag = `v${version}`;
+            const release_id = Number(process.env.RELEASE_ID);
+            const listAssets = () => github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id, per_page: 100 });
+            let assets = await listAssets();
+            // Fixed names (no version), so these links always serve the newest build:
+            //   https://github.com/<owner>/<repo>/releases/latest/download/<name>
+            // Renaming (not copying) keeps one file per platform; each .sig follows its bundle. The label is renamed
+            // too: tauri-action sets it to the versioned file name and GitHub shows the label on the release page.
+            const stable = [
+              { suffix: '-setup.exe', name: 'Workdesk-windows-x64-setup.exe' },
+              { suffix: '.dmg', name: 'Workdesk-macos-universal.dmg' },
+              { suffix: '.app.tar.gz', name: 'Workdesk-macos-universal.app.tar.gz' },
+              { suffix: '.AppImage', name: 'Workdesk-linux-x86_64.AppImage' },
+            ];
+            const rename = (asset, name) => github.rest.repos.updateReleaseAsset({ owner, repo, asset_id: asset.id, name, label: name });
+            for (const s of stable) {
+              const fresh = assets.find((a) => a.name.endsWith(s.suffix) && a.name !== s.name);
+              if (!fresh) continue; // already renamed (re-run of this job)
+              // A re-run of the build uploads new versioned files: drop the ones renamed by an earlier run.
+              for (const old of assets.filter((a) => a.name === s.name || a.name === `${s.name}.sig`)) {
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: old.id });
+              }
+              await rename(fresh, s.name);
+              const sig = assets.find((a) => a.name === `${fresh.name}.sig`);
+              if (sig) await rename(sig, `${s.name}.sig`);
+            }
+            assets = await listAssets();
+            const byName = new Map(assets.map((a) => [a.name, a]));
+            const download = async (asset) => {
+              const res = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                owner, repo, asset_id: asset.id, headers: { accept: 'application/octet-stream' },
+              });
+              const text = typeof res.data === 'string' ? res.data : Buffer.from(res.data).toString('utf8');
+              return text.trim();
+            };
+            // Draft asset URLs are "untagged-…"; point at the tag the release gets once published.
+            const urlOf = (name) => `https://github.com/${owner}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`;
+            // Updater bundle (fixed name) → latest.json platform keys.
+            const kinds = [
+              { name: 'Workdesk-macos-universal.app.tar.gz', platforms: ['darwin-aarch64', 'darwin-x86_64'] },
+              { name: 'Workdesk-linux-x86_64.AppImage', platforms: ['linux-x86_64'] },
+              { name: 'Workdesk-windows-x64-setup.exe', platforms: ['windows-x86_64'] },
+            ];
+            const platforms = {};
+            for (const kind of kinds) {
+              const bundle = byName.get(kind.name);
+              const sig = byName.get(`${kind.name}.sig`);
+              if (!bundle || !sig) throw new Error(`The release has no ${kind.name} with a .sig signature (did a build job fail?).`);
+              const signature = await download(sig);
+              if (!signature) throw new Error(`${kind.name}.sig is empty.`);
+              for (const p of kind.platforms) platforms[p] = { signature, url: urlOf(kind.name) };
+            }
+            if (!byName.has('Workdesk-macos-universal.dmg')) throw new Error('The release has no macOS .dmg.');
+            const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id });
+            // latest.json carries the release notes only (not the Download table below).
+            const notes = (release.body ?? '').replace(/(^|\n)## Download[\s\S]*$/, '').trim(); // a re-run must not nest the table
+            const manifest = { version, notes, pub_date: new Date().toISOString(), platforms };
+            const previous = byName.get('latest.json');
+            if (previous) await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: previous.id });
+            await github.rest.repos.uploadReleaseAsset({
+              owner, repo, release_id, name: 'latest.json',
+              data: JSON.stringify(manifest, null, 2),
+              headers: { 'content-type': 'application/json' },
+            });
+            const link = (name) => `[${name}](${urlOf(name)})`;
+            const downloads = [
+              '## Download',
+              '',
+              '| Platform | Installer |',
+              '|---|---|',
+              `| **Windows** 10/11 (64-bit) | ${link('Workdesk-windows-x64-setup.exe')} |`,
+              `| **macOS** (Apple Silicon and Intel) | ${link('Workdesk-macos-universal.dmg')} |`,
+              `| **Linux** (x86_64 AppImage) | ${link('Workdesk-linux-x86_64.AppImage')} |`,
+              '',
+              'Installed copies update themselves (Settings → About → Check for updates). The `.sig` files, `Workdesk-macos-universal.app.tar.gz` and `latest.json` are for the in-app updater.',
+            ].join('\n');
+            const body = notes ? `${notes}\n\n${downloads}` : downloads;
+            // Name the tag explicitly: a draft can lose it (it then publishes as "untagged-…"), and latest.json points
+            // at releases/download/v<version>/. target_commitish only matters when the tag doesn't exist yet
+            // (workflow_dispatch without a tag push).
+            await github.rest.repos.updateRelease({
+              owner, repo, release_id, body, tag_name: tag, target_commitish: process.env.TARGET_SHA,
+              draft: false, make_latest: 'true',
+            });
+            core.notice(`Published Workdesk ${version} (${Object.keys(platforms).join(', ')})`);
