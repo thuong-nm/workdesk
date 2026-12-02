@@ -12,7 +12,7 @@ mod board;
 mod output;
 mod position;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{tool_handler, ServerHandler, ServiceExt};
 use serde::Serialize;
+use workdesk_core::profile::DataDir;
 use workdesk_core::{Error, Store};
 
 /// What Claude reads first: what Workdesk is and how the tools fit together.
@@ -41,16 +42,14 @@ pub struct WorkdeskServer {
 }
 
 impl WorkdeskServer {
-    /// A server for the database at `db_path` (`None` = [`workdesk_core::default_db_path`], which honours
-    /// `WORKDESK_DB`). The database is opened now; if that fails the server still works and every tool call
-    /// retries and reports the error.
+    /// A server for the database at `db_path`, which stays pinned; `None` follows the **active** database
+    /// ([`workdesk_core::default_db_path`]: the signed-in account's database named by `profile.json`, else the local
+    /// one, honouring `WORKDESK_DB`). That path is resolved again on every tool call and the connection is reopened
+    /// when it changed, so a sign-in or sign-out in the app is followed without restarting the server. The database
+    /// is opened now; if that fails the server still works and every tool call retries and reports the error.
     pub fn new(db_path: Option<PathBuf>) -> Self {
-        let path = match db_path {
-            Some(p) => Ok(p),
-            None => workdesk_core::default_db_path().map_err(|e| e.to_string()),
-        };
         let db = Db {
-            path,
+            pinned: db_path,
             store: Mutex::new(None),
         };
         match db.with(|_| Ok(())) {
@@ -100,37 +99,69 @@ impl ServerHandler for WorkdeskServer {
     }
 }
 
-/// The database path and the connection, opened on first use (and re-tried while it fails).
+/// Which database to use and its connection, opened on first use (and re-tried while it fails).
 struct Db {
-    path: Result<PathBuf, String>,
-    /// rusqlite's `Connection` is `Send` but not `Sync`.
-    store: Mutex<Option<Store>>,
+    /// `Some` = the caller's path, always used; `None` = the active database, resolved on every call.
+    pinned: Option<PathBuf>,
+    /// The open connection and the path it was opened at. rusqlite's `Connection` is `Send` but not `Sync`.
+    store: Mutex<Option<(PathBuf, Store)>>,
 }
 
 impl Db {
     fn path_display(&self) -> String {
-        match &self.path {
-            Ok(p) => p.display().to_string(),
-            Err(_) => "(unknown)".into(),
+        let guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        match (&*guard, &self.pinned) {
+            (Some((p, _)), _) | (None, Some(p)) => p.display().to_string(),
+            (None, None) => "(unknown)".into(),
         }
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, ToolError>) -> Result<T, ToolError> {
-        // A panic in an earlier call can't leave the store half-written (writes are transactions).
-        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.is_none() {
-            *guard = Some(self.open()?);
+    /// The database this call must use (cheap: one small `profile.json` read). Same rule as
+    /// [`workdesk_core::default_db_path`]; an account database that doesn't exist yet is never created here (the app
+    /// creates it at sign-in with the account's workspace id).
+    fn path(&self) -> Result<PathBuf, ToolError> {
+        if let Some(p) = &self.pinned {
+            return Ok(p.clone());
         }
-        f(guard.as_mut().expect("store was just opened"))
-    }
-
-    fn open(&self) -> Result<Store, ToolError> {
-        let path = self.path.as_ref().map_err(|e| {
+        let data = DataDir::resolve().map_err(|e| {
             ToolError(format!(
                 "Can't find the Workdesk database: {e}. Set the WORKDESK_DB environment variable to the \
                  database file's path."
             ))
         })?;
+        let profile = data.load_profile();
+        let path = data.db_path_for(&profile);
+        if profile.active_account().is_some() && !path.exists() {
+            return Err(ToolError(format!(
+                "The signed-in account's Workdesk database ({}) doesn't exist yet. Open the Workdesk app (it \
+                 creates it when you sign in), then try again.",
+                path.display()
+            )));
+        }
+        Ok(path)
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, ToolError>) -> Result<T, ToolError> {
+        let path = self.path()?;
+        // A panic in an earlier call can't leave the store half-written (writes are transactions).
+        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.as_ref().is_none_or(|(open, _)| *open != path) {
+            // The app switched profile (sign-in / sign-out): never keep writing to the previous database.
+            if let Some((previous, _)) = guard.take() {
+                tracing::info!(
+                    from = %previous.display(),
+                    to = %path.display(),
+                    "the active Workdesk database changed; reopening"
+                );
+            }
+            let store = Self::open(&path)?;
+            *guard = Some((path, store));
+        }
+        let (_, store) = guard.as_mut().expect("store was just opened");
+        f(store)
+    }
+
+    fn open(path: &Path) -> Result<Store, ToolError> {
         Store::open(path).map_err(|e| {
             let reason = match &e {
                 Error::Io(io) => io.to_string(),
@@ -179,8 +210,8 @@ impl From<Error> for ToolError {
 
 /// Serves MCP over stdin/stdout until stdin closes. Builds its own tokio runtime, so it can be called from
 /// a plain `main` (the `workdesk --mcp` path of the desktop app). Initialises logging to stderr unless the
-/// caller already set up a `tracing` subscriber. `db_path`: `None` = the default database (`WORKDESK_DB`
-/// or the app's data folder).
+/// caller already set up a `tracing` subscriber. `db_path`: `None` = follow the active database (the signed-in
+/// account's, else the local one: `WORKDESK_DB` or the app's data folder); `Some` = always that file.
 pub fn run_stdio(db_path: Option<PathBuf>) -> anyhow::Result<()> {
     init_logging();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -212,4 +243,35 @@ fn init_logging() {
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use workdesk_core::profile::Profile;
+
+    const UID: &str = "0190a2b4-5c6d-7e8f-9a0b-1c2d3e4f5a6b";
+
+    #[test]
+    fn an_explicit_path_stays_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let pinned = dir.path().join("workdesk.db");
+        let data = DataDir::new(dir.path());
+        let account = data.account_db_path(UID).unwrap();
+        std::fs::create_dir_all(account.parent().unwrap()).unwrap();
+        Store::open(&account).unwrap();
+        data.save_profile(&Profile {
+            active_user_id: Some(UID.into()),
+            ..Profile::default()
+        })
+        .unwrap();
+        let db = Db {
+            pinned: Some(pinned.clone()),
+            store: Mutex::new(None),
+        };
+        for _ in 0..2 {
+            db.with(|_| Ok(())).unwrap();
+            assert_eq!(db.path_display(), pinned.display().to_string());
+        }
+    }
 }

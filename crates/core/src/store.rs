@@ -34,19 +34,24 @@ pub const MIGRATION_SOURCES: &[&str] = &[
     include_str!("../migrations/0003_sync.sql"),
 ];
 
-/// The database path: `$WORKDESK_DB` if set, else `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db`
-/// (Linux `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`).
+/// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
+/// That is `accounts/<user id>/workdesk.db` in the data folder when `profile.json` names a signed-in account, else
+/// the local database: `$WORKDESK_DB` if set, else `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db`
+/// (Linux `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`). The data folder is
+/// the parent of `$WORKDESK_DB` when that is set.
 pub fn default_db_path() -> Result<PathBuf> {
-    if let Some(p) = std::env::var_os(DB_ENV).filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(p));
-    }
+    crate::profile::active_db_path()
+}
+
+/// `<OS data dir>/io.github.thuongnm.workdesk`: the data folder when `$WORKDESK_DB` is not set.
+pub(crate) fn os_data_dir() -> Result<PathBuf> {
     let base = dirs::data_dir().ok_or_else(|| {
         Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "this system has no user data folder",
         ))
     })?;
-    Ok(base.join(APP_ID).join(DB_FILE_NAME))
+    Ok(base.join(APP_ID))
 }
 
 /// Milliseconds since the Unix epoch.

@@ -242,7 +242,9 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 - The **active database** is `accounts/<active_user_id>/workdesk.db` when `profile.json` names a valid user id,
   else the local one. The app and the MCP server compute it with the same core function.
 - The MCP server resolves the active database on every tool call and reopens its connection when it changed, so a
-  sign-in or sign-out in the app is followed without restarting Claude.
+  sign-in or sign-out in the app is followed without restarting Claude. It never creates an account database: the
+  app creates it (with its placeholder workspace) **before** writing `active_user_id`, and the MCP server reports
+  an error for an account whose database is missing.
 - Tokens are never stored in `profile.json`, SQLite or any other plain file: the refresh token goes to the OS
   keychain (service `io.github.thuongnm.workdesk`, one entry per server URL); the access token stays in memory.
   Where no keychain is available, the refresh token is kept in memory only (the user signs in again after a
@@ -343,8 +345,9 @@ When a cycle wrote anything, the app's own connection sees `PRAGMA data_version`
 - Network / server errors (`5xx`, timeouts, connection refused): back off exponentially (2 s → 5 min, with jitter),
   state `offline` or `error`; local work is never blocked. `401` after a failed refresh → state `signed_out`, stop.
   `426` → state `error` with code `unsupported_protocol`, stop until the app is updated.
-- Published status: `{state: idle | syncing | offline | error | signed_out | disabled, last_sync_at, pending,
-  last_error, last_error_code}`.
+- Published status: state (idle, syncing, offline, error, signed out, disabled), last sync time, pending changes,
+  last error and its code. The app passes it to the UI as `SyncStatus` (camelCase, `state: 'signedOut'` etc.; see
+  `docs/ipc.md` → Account & sync).
 
 ## Sign out
 

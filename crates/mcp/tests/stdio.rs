@@ -2,6 +2,7 @@
 //! JSON-RPC to it over stdin/stdout, the way Claude does.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -20,10 +21,11 @@ struct Server {
     lines: Receiver<String>,
     stderr: thread::JoinHandle<String>,
     next_id: u64,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Server {
+    /// Starts the server on a temporary data folder (`WORKDESK_DB=<dir>/workdesk.db`).
     fn start() -> Server {
         let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_workdesk-mcp"))
@@ -56,8 +58,26 @@ impl Server {
             lines,
             stderr,
             next_id: 1,
-            _dir: dir,
+            dir,
         }
+    }
+
+    /// The data folder.
+    fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// `initialize` + `notifications/initialized`.
+    fn handshake(&mut self) {
+        self.request(
+            "initialize",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": { "name": "stdio-test", "version": "0" }
+            }),
+        );
+        self.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
     }
 
     fn send(&mut self, message: Value) {
@@ -334,4 +354,90 @@ fn reports_an_unopenable_database_from_each_tool() {
     assert!(text.starts_with("Can't open the database at "), "{text}");
     drop(stdin);
     let _ = child.wait();
+}
+
+/// Writes `profile.json` the way the app does (temporary file + rename).
+fn write_profile(dir: &Path, json: &str) {
+    let tmp = dir.join(".profile.json.tmp");
+    std::fs::write(&tmp, json).unwrap();
+    std::fs::rename(tmp, dir.join("profile.json")).unwrap();
+}
+
+/// The titles `board_list_tasks` returns.
+fn titles(server: &mut Server) -> Vec<String> {
+    let listed = server.call_ok("board_list_tasks", json!({}));
+    listed["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn follows_the_active_profile() {
+    const UID: &str = "0190a2b4-5c6d-7e8f-9a0b-1c2d3e4f5a6b";
+    const MISSING: &str = "0190a2b4-5c6d-7e8f-9a0b-ffffffffffff";
+    let mut server = Server::start();
+    server.handshake();
+    let dir = server.dir().to_path_buf();
+
+    // Local profile (no profile.json).
+    server.call_ok("board_create_task", json!({ "title": "Local task" }));
+    assert_eq!(titles(&mut server), ["Local task"]);
+
+    // The app signs in: it creates the account's database, then names it in profile.json.
+    let account_db = dir.join("accounts").join(UID).join("workdesk.db");
+    let mut account = workdesk_core::Store::open(&account_db).unwrap();
+    workdesk_core::board::create_task(
+        &mut account,
+        workdesk_core::board::NewTask {
+            title: "Account task".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    drop(account);
+    write_profile(
+        &dir,
+        &format!(
+            r#"{{"active_user_id": "{UID}", "server_url": "https://workdesk.thuongnm.info.vn", "email": "a@gmail.com"}}"#
+        ),
+    );
+    // The next tool call reads the account's database, without a restart.
+    assert_eq!(titles(&mut server), ["Account task"]);
+    server.call_ok(
+        "board_create_task",
+        json!({ "title": "Written while signed in" }),
+    );
+
+    // Sign out: back to the local database.
+    write_profile(
+        &dir,
+        r#"{"active_user_id": null, "server_url": "https://workdesk.thuongnm.info.vn", "email": null}"#,
+    );
+    assert_eq!(titles(&mut server), ["Local task"]);
+
+    // Sign in again: the account's data is still there.
+    write_profile(&dir, &format!(r#"{{"active_user_id": "{UID}"}}"#));
+    let mut account_titles = titles(&mut server);
+    account_titles.sort();
+    assert_eq!(account_titles, ["Account task", "Written while signed in"]);
+
+    // An account whose database the app hasn't created: a readable tool error, and nothing is created.
+    write_profile(&dir, &format!(r#"{{"active_user_id": "{MISSING}"}}"#));
+    let (is_error, text) = server.call("board_list_tasks", json!({}));
+    assert!(is_error, "{text}");
+    assert!(text.contains("doesn't exist yet"), "{text}");
+    assert!(!dir.join("accounts").join(MISSING).exists());
+
+    // A garbled profile never blocks: the local database.
+    write_profile(&dir, "{\"active_user_id\": ");
+    assert_eq!(titles(&mut server), ["Local task"]);
+
+    let stderr = server.finish();
+    assert!(
+        stderr.contains("the active Workdesk database changed"),
+        "{stderr}"
+    );
 }
