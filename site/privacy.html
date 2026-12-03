@@ -39,7 +39,9 @@
     <div class="summary">
       <p><b>In short:</b> Workdesk works without an account, and then nothing you write leaves your computer. If you
         sign in to sync, the sync server keeps your account details and a copy of your board and notes so your other
-        computers can get them, and nothing else. There are no ads, no analytics, no tracking and nothing is sold or shared.</p>
+        computers can get them, and nothing else. If you share a project, its members see that project's board and each
+        other's name and email address. There are no ads, no analytics and no tracking, and nothing is sold or shared
+        beyond the projects you share yourself.</p>
     </div>
 
     <p>This policy covers the Workdesk desktop app, the public sync server at
@@ -75,13 +77,27 @@
         <tr><td>Account: Google account identifier, email address, name</td>
           <td>To know it is you when you sign in again, and to show who is signed in</td>
           <td>Until the account is deleted</td></tr>
-        <tr><td>Your board and notes: columns, task types, people, tasks (title, type, source, description,
-            assignees, column, order, trash state), notes (title, Markdown text, whether it is pinned, trash state)
-            and, for each item, when and on which device it last changed</td>
+        <tr><td>Your board and notes: columns, task types, custom fields (name, kind, choices), people, tasks (title,
+            type, source, description, assignees, column, order, start and due dates, the values of custom fields,
+            trash state), task updates (date, text, the author's name), notes (title, Markdown text, whether it is
+            pinned, trash state) and, for each item and each of its fields, when and on which device it last
+            changed</td>
           <td>Sync: this is what your other computers download</td>
           <td>Until the account is deleted. Tasks and notes in the trash are kept like any other; when something is deleted for
             good (emptying the trash, for example) only a marker with its id remains, so your other computers learn
             about it</td></tr>
+        <tr><td>Projects (shared boards): the project's name and its board — columns, task types, people, tasks, as above
+            — stored once for the project</td>
+          <td>So that every member of the project can see and change it</td>
+          <td>Until the project's owner deletes the project, or the owner's account is deleted. What a member wrote in a
+            project stays in it when that member leaves or deletes their account</td></tr>
+        <tr><td>Project membership: which accounts belong to a project and whether they own it</td>
+          <td>To let members in and show them who else is in the project (members see each other's name and email
+            address)</td>
+          <td>Until the member leaves or is removed, or the project is deleted</td></tr>
+        <tr><td>Invitations: the email address a project's owner invited, who invited it and when</td>
+          <td>So that the person with that address sees the invitation when they sign in. The server sends no email</td>
+          <td>Until the invitation is accepted, declined or cancelled, or the project is deleted</td></tr>
         <tr><td>Sessions: one per signed-in computer, with a random device id, the computer's name and when it was
             last seen</td>
           <td>To keep you signed in and to end a session when you sign out</td>
@@ -95,9 +111,9 @@
       </tbody>
     </table>
     <p>Your data travels encrypted (HTTPS) and is stored in a PostgreSQL database on a rented server. Every request is
-      answered only with the data of the account that made it. Your board and notes are <b>not end-to-end
-      encrypted</b>: they are stored as you wrote them, so the server's operator could technically read them. Do not
-      put secrets such as passwords in your tasks or notes.</p>
+      answered only with the data of the account that made it and of the projects it is a member of at that moment.
+      Your board and notes are <b>not end-to-end encrypted</b>: they are stored as you wrote them, so the server's
+      operator could technically read them. Do not put secrets such as passwords in your tasks or notes.</p>
     <p>On your computer, the sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS
       Keychain, Secret Service on Linux), never in a plain file.</p>
 
@@ -115,7 +131,8 @@
 
     <h3>What we do not do</h3>
     <p>We do not sell, rent or share your data, show ads, profile you or use your data for anything but signing you in
-      and syncing your board and notes. Nobody else gets access to it. Workdesk's use and transfer of information received from
+      and syncing your board and notes. Nobody else gets access to it, except the members of a project you share, who see
+      that project. Your notes and your personal board are never shared. Workdesk's use and transfer of information received from
       Google APIs adheres to the
       <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
       including the Limited Use requirements.</p>
@@ -127,9 +144,12 @@
         left off.</li>
       <li><b>Revoke access</b> at any time in your Google account under
         <a href="https://myaccount.google.com/connections">Third-party apps &amp; services</a>.</li>
+      <li><b>Projects:</b> a project's owner can remove members, cancel invitations and delete the project for
+        everyone; a member can leave a project at any time, and an invited person can decline. If someone invited your
+        address and you would rather they had not, decline the invitation, or ask us to remove it.</li>
       <li><b>Delete your account and its data</b> from the server: ask us (see Contact). We delete the account, its
-        board, its notes and its sessions; copies in backups disappear within 14 days. You can also ask what we hold about you, or
-        to correct it.</li>
+        board, its notes, the projects it owns (for all their members), its memberships and its sessions; copies in
+        backups disappear within 14 days. You can also ask what we hold about you, or to correct it.</li>
       <li><b>Use your own server:</b> the sync server is open source, and the app can point at any server you run.
         Data on a server you run is yours to manage; this policy does not cover it.</li>
     </ul>
