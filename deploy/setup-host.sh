@@ -10,7 +10,8 @@
 #   - PostgreSQL role + database `workdesk` (random password generated here, never printed)
 #   - systemd unit workdesk-server (enabled; the first scripts/deploy-server.sh run starts it)
 #   - nginx site /etc/nginx/sites-available/workdesk (+ symlink), certificate via certbot --webroot, `nginx -t` then
-#     `systemctl reload nginx` (never restart); if `nginx -t` fails, our files are taken out again
+#     `systemctl reload nginx` (never restart); if `nginx -t` fails, our change is taken out again
+#   - /var/www/workdesk-site for the website (scripts/deploy-site.sh publishes site/ there)
 #   - nightly pg_dump of the workdesk database (/etc/cron.d/workdesk-backup, /var/backups/workdesk, 14 days)
 # Safe to run again: existing pieces are kept (an existing file that differs is backed up with a timestamp suffix
 # before it is replaced).
@@ -135,7 +136,7 @@ systemctl enable workdesk-server
 echo "enabled workdesk-server (scripts/deploy-server.sh uploads the binary and starts it)"
 
 say "nginx site and certificate"
-install -d -m 755 -o root -g root /var/www/workdesk-acme
+install -d -m 755 -o root -g root /var/www/workdesk-acme /var/www/workdesk-site /var/www/workdesk-site/releases
 if [ ! -e "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
   if [ ! -e "$SITE" ]; then
     place "$HERE/nginx/workdesk-http.conf" "$SITE" 644
@@ -148,13 +149,23 @@ if [ ! -e "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
     --non-interactive --agree-tos --keep-until-expiring \
     --deploy-hook "systemctl reload nginx"
 fi
-had_site=0; [ -e "$SITE" ] && had_site=1
-place "$HERE/nginx/workdesk.conf" "$SITE" 644
-ln -sfn "$SITE" "$SITE_LINK"
-if [ "$had_site" = 1 ] && [ -e "$SITE.bak.$STAMP" ]; then
-  reload_nginx_or_undo mv -f "$SITE.bak.$STAMP" "$SITE"
+if [ -e "$SITE" ] && cmp -s "$HERE/nginx/workdesk-http.conf" "$SITE"; then
+  # Our own bootstrap site from just above: replaced without keeping a copy; an undo puts it back.
+  install -m 644 -o root -g root "$HERE/nginx/workdesk.conf" "$SITE"
+  echo "installed: $SITE"
+  ln -sfn "$SITE" "$SITE_LINK"
+  reload_nginx_or_undo install -m 644 -o root -g root "$HERE/nginx/workdesk-http.conf" "$SITE"
 else
-  reload_nginx_or_undo rm -f "$SITE_LINK" "$SITE"
+  had_site=0; [ -e "$SITE" ] && had_site=1
+  place "$HERE/nginx/workdesk.conf" "$SITE" 644
+  ln -sfn "$SITE" "$SITE_LINK"
+  if [ "$had_site" = 1 ] && [ -e "$SITE.bak.$STAMP" ]; then
+    reload_nginx_or_undo mv -f "$SITE.bak.$STAMP" "$SITE"
+  elif [ "$had_site" = 0 ]; then
+    reload_nginx_or_undo rm -f "$SITE_LINK" "$SITE"
+  else
+    echo "nginx site unchanged"
+  fi
 fi
 
 say "nightly backup"
@@ -162,4 +173,5 @@ install -d -m 700 -o postgres -g postgres /var/backups/workdesk
 place "$HERE/cron/workdesk-backup" /etc/cron.d/workdesk-backup 644
 
 say "done"
-echo "Next: scripts/deploy-server.sh <ssh-host> from the repository (builds, uploads and starts the server)."
+echo "Next, from the repository: scripts/deploy-server.sh <ssh-host> (builds, uploads and starts the server) and"
+echo "scripts/deploy-site.sh <ssh-host> (publishes the website)."
