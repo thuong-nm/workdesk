@@ -81,12 +81,13 @@ describe('My Board', () => {
     // No "Review" on My Board: the first column. "Shipped" is a done column: My Board's done one.
     expect(within(column('Pending')).getByText('Duyệt nội dung')).toBeInTheDocument();
     expect(within(column('Done')).getByText('Đã phát hành')).toBeInTheDocument();
-    // The project's icon at the top right of its cards, named for screen readers; none on My Board's own.
+    // The project's icon first on its cards, named for screen readers; none on My Board's own.
     expect(within(cardOf('Trang chủ mới')).getByText(ROCKET)).toBeInTheDocument();
     expect(within(cardOf('Trang chủ mới')).getByText('On Website relaunch')).toBeInTheDocument();
     expect(within(cardOf('Sửa lỗi tiếng Việt')).queryByText(/^On /)).toBeNull();
-    // Its priority.
-    expect(within(cardOf('Trang chủ mới')).getByText('Urgent')).toBeInTheDocument();
+    // Its priority: a pennant alone (no word), named for screen readers.
+    expect(within(cardOf('Trang chủ mới')).getByRole('img', { name: 'Priority: Urgent' })).toBeInTheDocument();
+    expect(within(cardOf('Trang chủ mới')).queryByText('Urgent')).toBeNull();
   });
 
   it('filters by board', async () => {

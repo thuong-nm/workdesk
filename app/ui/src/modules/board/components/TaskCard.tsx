@@ -9,7 +9,7 @@ import { Icon } from '@/components/sketch/Icon';
 import { boardName, useProjects } from '@/stores/projects';
 import { fieldsOf, useBoard } from '../store';
 import { cardChips, type CardChip } from '../fields';
-import { PriorityBadge } from './PriorityBadge';
+import { PriorityFlag } from './PriorityFlag';
 import { ProjectBadge } from './ProjectBadge';
 
 export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
@@ -58,9 +58,9 @@ function sourceLabel(source: string) {
 }
 
 /**
- * Task card: title (on My Board, a project's task has its project's icon at the top right), the custom fields shown
- * on cards, then priority, type badge, due date, source, assignee initials. Borders are CSS (one of 4 shapes by id
- * hash).
+ * Task card (DECISIONS D95), top to bottom: a row of marks (on My Board, the project's icon; the priority's pennant;
+ * the type), the title (3 lines at most), the source (2 lines at most), the custom fields shown on cards, then the
+ * assignees' initials and the due date. Borders are CSS (one of 4 shapes by id hash).
  */
 export const TaskCard = memo(function TaskCard({ task, color, overlay, placeholder, selected, cardRef, className, ...rest }: TaskCardProps) {
   const source = task.source.trim() ? sourceLabel(task.source.trim()) : null;
@@ -83,43 +83,43 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
       )}
       {...rest}
     >
-      <div className={cn(placeholder && 'invisible')}>
-        <div className="flex items-start gap-2">
-          <p className="wd-text-card-title line-clamp-3 min-w-0 flex-1 break-words">{task.title}</p>
-          {project && (
-            <>
-              <ProjectBadge project={project} />
-              <span className="sr-only">{S.task.onBoard(boardName(project))}</span>
-            </>
-          )}
-        </div>
+      <div className={cn('flex flex-col gap-1h', placeholder && 'invisible')}>
+        {(project || task.priority || (task.typeName && task.typeColor)) && (
+          <div className="flex min-w-0 items-center gap-2">
+            {project && (
+              <>
+                <ProjectBadge project={project} />
+                <span className="sr-only">{S.task.onBoard(boardName(project))}</span>
+              </>
+            )}
+            {task.priority && <PriorityFlag priority={task.priority} />}
+            {task.typeName && task.typeColor && <TypeBadge name={task.typeName} color={task.typeColor} className="min-w-0" />}
+          </div>
+        )}
+        <p className="wd-text-card-title line-clamp-3 break-words">{task.title}</p>
+        {source && (
+          <p className="wd-text-caption flex min-w-0 items-start gap-1 text-ink-muted" title={task.source}>
+            {source.isUrl && <Icon name="external" className="mt-half size-3 shrink-0" />}
+            <span className={cn('line-clamp-2 min-w-0', source.isUrl ? 'break-all' : 'break-words')}>{source.text}</span>
+          </p>
+        )}
         {chips.length > 0 && (
-          <div className="mt-1h flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1">
             {chips.map((c) => (
               <FieldChip key={c.key} chip={c} />
             ))}
           </div>
         )}
-        {(task.priority || task.typeName || task.dueDate || source || task.assignees.length > 0) && (
-          <div className="mt-2 flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {task.priority && <PriorityBadge priority={task.priority} />}
-              {task.typeName && task.typeColor && <TypeBadge name={task.typeName} color={task.typeColor} className="shrink-0" />}
-              {task.dueDate && (
-                <span className="wd-text-caption flex shrink-0 items-center gap-1 text-ink-muted" title={S.task.dueOn(formatDayLong(task.dueDate))}>
-                  <Icon name="calendar" className="size-3 shrink-0" />
-                  <span className="sr-only">{S.task.due} </span>
-                  <time dateTime={task.dueDate}>{formatDay(task.dueDate)}</time>
-                </span>
-              )}
-              {source && (
-                <span className="wd-text-caption flex min-w-0 items-center gap-1 text-ink-muted" title={task.source}>
-                  {source.isUrl && <Icon name="external" className="size-3 shrink-0" />}
-                  <span className="truncate">{source.text}</span>
-                </span>
-              )}
-            </div>
+        {(task.assignees.length > 0 || task.dueDate) && (
+          <div className="mt-half flex min-w-0 items-center gap-2">
             <AvatarStack people={task.assignees} />
+            {task.dueDate && (
+              <span className="wd-text-caption flex shrink-0 items-center gap-1 text-ink-muted" title={S.task.dueOn(formatDayLong(task.dueDate))}>
+                <Icon name="calendar" className="size-3 shrink-0" />
+                <span className="sr-only">{S.task.due} </span>
+                <time dateTime={task.dueDate}>{formatDay(task.dueDate)}</time>
+              </span>
+            )}
           </div>
         )}
       </div>

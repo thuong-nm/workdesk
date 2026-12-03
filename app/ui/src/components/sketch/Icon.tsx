@@ -149,6 +149,14 @@ const ICONS = {
     g.line(6, 3, 6, 21, o(95)),
     g.polygon([[6.5, 4], [19, 7.5], [6.5, 12.5]], o(96)),
   ],
+  /** The same pennant, inked and filled with the current colour (a task's priority on its card: the colour is it). */
+  pennant: (g) => [
+    g.line(5, 2.5, 5, 21.5, o(95, { stroke: 'var(--wd-color-ink)' })),
+    g.polygon(
+      [[5.5, 3], [21, 8.5], [5.5, 14.5]],
+      o(96, { stroke: 'var(--wd-color-ink)', roughness: 0.4, fill: 'currentColor', fillStyle: 'solid' }),
+    ),
+  ],
   /** Upload an image: an arrow out of a tray. */
   upload: (g) => [
     g.linearPath([[4, 15], [4, 20], [20, 20], [20, 15]], o(97)),

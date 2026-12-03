@@ -612,6 +612,20 @@ also on Shift+F10 and the Menu key, with arrow keys inside and → / ← for the
 as one "label | value" row; the column is changed from the menu or by dragging, fields are added in Settings → Board
 → Fields, and Move to project / Move to trash stay at the panel's foot whatever it is scrolled to.
 
+## After 1.1.0: cards, column history and fields in the trash
+
+**D93 — A card shows priority as a coloured pennant, without its word.** Asked by the user, with the colours: Urgent
+dark red (`status-red`), High light red (`highlight-red`), Medium yellow, Low sky blue (`highlight-blue`), replacing
+D91's word on an orange-to-blue swash. The flag is inked and filled with the colour, so it reads on every card wash in
+both themes (in night, where the highlighters darken, Urgent is the brighter red); the word stays in its tooltip and
+for screen readers. The task panel and the right-click menu keep the words.
+
+**D95 — The card's new order.** Asked by the user: a row of marks (project icon, priority pennant, type), the title
+(3 lines), the source (2 lines instead of one line beside the due date), then assignees and due date. Two choices
+were left: the project icon stays on My Board only (D90 — on a project's own board every card would carry the same
+icon), and the custom fields marked "Show on card", which the user's sketch did not place, go between the source and
+the last row, so the setting keeps working.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

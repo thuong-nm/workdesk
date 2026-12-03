@@ -366,19 +366,22 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 
 - **Task card** — the wash of its column's role (`tint-<role>`; plain `surface` in a `pencil` column such as
   Pending), so a card's colour says where it stands at a glance; while dragged it takes the wash of the column it
-  is over. 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content: title
-  (`card-title`, up to 3 lines), then the **field chips** (custom fields marked "Show on card" that have a value, in
-  field order, wrapping: `caption` text, 1.5px `ink-muted` outline, `swash` radius, no fill, so they read on every
-  wash in both themes; a select / multi-select option is its status dot + name — a dot, not a swash, so the type
-  badge stays the card's only highlighter; a ticked checkbox is a rough ✓ + the field name; a date reads like the due
-  date; number / text / link are "Name: value" with the name in `ink-muted`, truncated; the full value in the
-  tooltip), then a row: type badge (one swash, the card's only highlighter), due date when set
-  (a 12px rough calendar icon + the short localised day, "12 Dec" — with the year when it isn't this year — in
-  `caption`, `ink-muted`; never coloured, no overdue state yet; the start date stays in the panel), source
-  (`caption`, `ink-muted`, hostname + link icon when it is a URL), assignee avatars on the right (max 3, then
-  "+n"). Hover lifts 1px with `shadow-sketch-lift`; active presses to `shadow-sketch-press`. While dragging, the
-  overlay copy tilts 2° and the original slot becomes a dashed `ink-faint` outline. At rest a card is never rotated.
-  No description on the card.
+  is over. 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content, top to bottom (DECISIONS
+  D95): a row of marks — on My Board the project's icon, then the **priority pennant** (a 20px rough flag, inked,
+  filled with its priority's colour and no word: Urgent `status-red`, High `highlight-red`, Medium
+  `highlight-yellow`, Low `highlight-blue`; its name in the tooltip and for screen readers), then the type badge (one
+  swash, the card's only highlighter) — left out when the card has none of them; the title (`card-title`, up to 3
+  lines, then "…"); the source (`caption`, `ink-muted`, hostname + path and a link icon when it is a URL, up to 2
+  lines, then "…"); the **field chips** (custom fields marked "Show on card" that have a value, in field order,
+  wrapping: `caption` text, 1.5px `ink-muted` outline, `swash` radius, no fill, so they read on every wash in both
+  themes; a select / multi-select option is its status dot + name — a dot, not a swash, so the type badge stays the
+  card's only highlighter; a ticked checkbox is a rough ✓ + the field name; a date reads like the due date; number /
+  text / link are "Name: value" with the name in `ink-muted`, truncated; the full value in the tooltip); then a row:
+  assignee avatars (max 3, then "+n") and the due date when set (a 12px rough calendar icon + the short localised
+  day, "12 Dec" — with the year when it isn't this year — in `caption`, `ink-muted`; never coloured, no overdue state
+  yet; the start date stays in the panel). Hover lifts 1px with `shadow-sketch-lift`; active presses to
+  `shadow-sketch-press`. While dragging, the overlay copy tilts 2° and the original slot becomes a dashed `ink-faint`
+  outline. At rest a card is never rotated. No description on the card.
 - **Column** — `surface-sunken`, no full border, `sketch-2` corners. Header: status dot (role fill + ink outline),
   name in `column-title`, a rough.js underline under the name, the count beside it as a `pencil-note` in
   `ink-muted` ("3", or "2 / 5" when a filter hides cards), "+" and "⋯" icon buttons. Empty column: a small rough
