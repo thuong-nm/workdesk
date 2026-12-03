@@ -566,8 +566,10 @@ through the alias into the GUI-subsystem executable, as they do with the NSIS co
 **D87 — The first Store version is 1.0.0.** An MSIX version has four parts: the first may not be 0 and the fourth is
 reserved for the Store and must be 0. So 0.1.1 could not be submitted. The user chose to move to 1.0.0 rather than
 map 0.x.y to another number, so the app and its package show the same version: Cargo `x.y.z` is package `x.y.z.0`.
-Pre-releases never go to the Store. The release commit for 1.0.0 made the bump; the `v1.0.0` tag comes after the
-Store changes (D84–D86), so the GitHub release 1.0.0 and the Store package 1.0.0.0 are the same code.
+Pre-releases never go to the Store. The release commit for 1.0.0 made the bump and carries the `v1.0.0` tag, which
+was pushed before the Store changes (D84–D86). The Store package 1.0.0.0 is built from the commits after it, which
+change only what a packaged copy does (and the docs and CI), so outside the package it behaves like the GitHub
+release 1.0.0. From the next version on, the MSIX workflow builds every `v*` tag, so both come from one commit.
 
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
