@@ -47,11 +47,29 @@ pub(crate) struct ApplyStats {
     pub skipped: usize,
     /// Assignee ids skipped because the person is unknown here.
     pub unknown_assignees: usize,
-    /// Ids of the tasks whose purge record (`data: null`) was applied or ignored. A purge of a task that has no row
-    /// here leaves no trace in the database, so this is what keeps the copy of the local profile, which runs right
-    /// after the first complete pull, from bringing such a task back (`docs/sync-protocol.md` → Copying local data
-    /// into an account).
-    pub purged_tasks: HashSet<String>,
+    /// The tasks and notes whose purge record was applied or ignored.
+    pub purged_ids: PurgedIds,
+}
+
+/// Ids of the tasks and notes whose purge record (`data: null`) the apply step applied or ignored. A purge of a row
+/// that doesn't exist here leaves no trace in the database, so this is what keeps the copy of the local profile, which
+/// runs right after the first complete pull, from bringing such a task or note back (`docs/sync-protocol.md` →
+/// Copying local data into an account).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PurgedIds {
+    pub tasks: HashSet<String>,
+    pub notes: HashSet<String>,
+}
+
+impl PurgedIds {
+    /// The set of `entity` (`None` for entities the copy doesn't need).
+    fn set_mut(&mut self, entity: &str) -> Option<&mut HashSet<String>> {
+        match entity {
+            "board_tasks" => Some(&mut self.tasks),
+            "notes" => Some(&mut self.notes),
+            _ => None,
+        }
+    }
 }
 
 /// What applying a push response did.
@@ -323,6 +341,7 @@ fn is_referenced(conn: &Connection, table: &str, id: &str) -> Result<bool> {
         "people" => "SELECT 1 FROM board_task_assignees WHERE person_id = ?1 LIMIT 1",
         "board_columns" => "SELECT 1 FROM board_tasks WHERE column_id = ?1 LIMIT 1",
         "board_task_types" => "SELECT 1 FROM board_tasks WHERE type_id = ?1 LIMIT 1",
+        // Nothing points at a task (its assignee rows go with it) or at a note.
         _ => return Ok(false),
     };
     Ok(conn
@@ -371,7 +390,7 @@ fn write_winner(
             if !had_row {
                 return Ok(Outcome::Purged);
             }
-            if spec.table != "board_tasks" && is_referenced(conn, spec.table, &rec.id)? {
+            if is_referenced(conn, spec.table, &rec.id)? {
                 // Deleting it would break a reference (rows here still point at it): keep it as a deleted row
                 // carrying the purge's version. Tasks left in a deleted column are repaired afterwards.
                 conn.execute(
@@ -523,11 +542,10 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
         let mut parked: Vec<(i64, SyncRecord)> = Vec::new();
         for (_, seq, rec) in todo {
             let outcome = merge_one(tx, &workspace_id, &own_device, &rec, &mut stats)?;
-            if rec.entity == "board_tasks"
-                && rec.is_purge()
-                && !matches!(outcome, Outcome::Skipped | Outcome::Parked)
-            {
-                stats.purged_tasks.insert(rec.id.clone());
+            if rec.is_purge() && !matches!(outcome, Outcome::Skipped | Outcome::Parked) {
+                if let Some(ids) = stats.purged_ids.set_mut(&rec.entity) {
+                    ids.insert(rec.id.clone());
+                }
             }
             match outcome {
                 Outcome::Applied => stats.applied += 1,

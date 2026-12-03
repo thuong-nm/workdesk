@@ -3,9 +3,13 @@
 
 use serde::Serialize;
 use workdesk_core::board::{Column, Person, Task, TaskType};
+use workdesk_core::notes::Note;
 
 /// Characters of description shown in task lists.
 pub(crate) const PREVIEW_CHARS: usize = 200;
+
+/// Characters of body shown in note lists.
+pub(crate) const NOTE_SNIPPET_CHARS: usize = 120;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Ref {
@@ -157,6 +161,61 @@ impl From<&Task> for TaskFull {
             in_trash: t.deleted,
             created_at: iso_utc(t.created_at),
             updated_at: iso_utc(t.updated_at),
+        }
+    }
+}
+
+/// A note in a list: everything but the full body.
+#[derive(Debug, Serialize)]
+pub(crate) struct NoteSummary {
+    pub id: String,
+    pub title: String,
+    pub pinned: bool,
+    /// The start of the markdown body, whitespace collapsed.
+    pub snippet: String,
+    /// The body is longer than the snippet (notes_get returns all of it).
+    pub snippet_truncated: bool,
+    pub updated_at: String,
+}
+
+impl From<&Note> for NoteSummary {
+    fn from(n: &Note) -> Self {
+        let (snippet, snippet_truncated) = preview(&n.body, NOTE_SNIPPET_CHARS);
+        NoteSummary {
+            id: n.id.clone(),
+            title: n.title.clone(),
+            pinned: n.pinned,
+            snippet,
+            snippet_truncated,
+            updated_at: iso_utc(n.updated_at),
+        }
+    }
+}
+
+/// One note with its whole body.
+#[derive(Debug, Serialize)]
+pub(crate) struct NoteFull {
+    pub id: String,
+    pub title: String,
+    /// Markdown.
+    pub body: String,
+    pub pinned: bool,
+    pub in_trash: bool,
+    pub created_at: String,
+    /// When the title or body last changed (or the note was trashed / restored).
+    pub updated_at: String,
+}
+
+impl From<&Note> for NoteFull {
+    fn from(n: &Note) -> Self {
+        NoteFull {
+            id: n.id.clone(),
+            title: n.title.clone(),
+            body: n.body.clone(),
+            pinned: n.pinned,
+            in_trash: n.deleted,
+            created_at: iso_utc(n.created_at),
+            updated_at: iso_utc(n.updated_at),
         }
     }
 }

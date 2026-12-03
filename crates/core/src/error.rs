@@ -94,8 +94,8 @@ fn capitalized(kind: &str) -> String {
 fn not_found_message(kind: &str, query: &str, available: &[String]) -> String {
     let mut s = format!("{} \"{query}\" not found.", capitalized(kind));
     if available.is_empty() {
-        if kind == "task" {
-            s.push_str(" Use the task's id from a list or search result.");
+        if kind == "task" || kind == "note" {
+            let _ = write!(s, " Use the {kind}'s id from a list or search result.");
         }
     } else {
         let _ = write!(s, " Valid {kind}s: {}.", available.join(", "));

@@ -20,6 +20,7 @@ const RELEASED: &[(&str, u64)] = &[
     ("0001_init.sql", 15626065559181951825),
     ("0002_app_settings.sql", 7043143306649602201),
     ("0003_sync.sql", 4896998269562635297),
+    ("0004_notes.sql", 16911470740242985625),
 ];
 
 #[test]
@@ -204,6 +205,9 @@ fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
     let old2 = dir.path().join("old2.db");
     v2_database(&old2);
     drop(Store::open(&old2).unwrap());
+    let old3 = dir.path().join("old3.db");
+    v3_database(&old3);
+    drop(Store::open(&old3).unwrap());
     let fresh = dir.path().join("fresh.db");
     drop(Store::open(&fresh).unwrap());
     let schema = |p: &std::path::Path| -> Vec<String> {
@@ -218,6 +222,89 @@ fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
     };
     assert_eq!(schema(&old), schema(&fresh));
     assert_eq!(schema(&old2), schema(&fresh));
+    assert_eq!(schema(&old3), schema(&fresh));
+}
+
+/// Builds a database exactly as the last build before notes (schema v3: `0001`–`0003`) left it: synced once with
+/// protocol 1.
+fn v3_database(path: &std::path::Path) {
+    v2_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    // The stamping triggers call these; written as the sync engine writes pulled data (not stamped).
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    Migrations::new(
+        MIGRATION_SOURCES[..3]
+            .iter()
+            .map(|sql| M::up(sql))
+            .collect(),
+    )
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        "INSERT INTO sync_state (key, value) VALUES ('last_pulled_seq', '42'), ('first_pull_done', '1');
+         UPDATE board_tasks SET hlc = '001731340800000-00000', dirty = 0;",
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 3);
+}
+
+#[test]
+fn a_database_from_before_notes_upgrades_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v3_database(&path);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    assert_eq!(store.workspace_id(), "ws");
+    assert_eq!(
+        board::list_tasks(&store, &TaskFilter::default())
+            .unwrap()
+            .len(),
+        1
+    );
+    // The sync bookkeeping is kept, and the cursor is known to come from protocol 1.
+    assert_eq!(
+        workdesk_core::sync::state::last_pulled_seq(&store).unwrap(),
+        42
+    );
+    assert_eq!(
+        workdesk_core::sync::state::pull_protocol(&store).unwrap(),
+        1
+    );
+    let conn = Connection::open(&path).unwrap();
+    let clean: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM board_tasks WHERE dirty = 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(clean, 2, "upgrading doesn't make old rows dirty");
+
+    // Notes work and are stamped.
+    let n = workdesk_core::notes::create_note(
+        &mut store,
+        workdesk_core::notes::NewNote {
+            title: Some("First note".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (hlc, dirty): (String, i64) = conn
+        .query_row("SELECT hlc, dirty FROM notes WHERE id = ?1", [&n.id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert!(workdesk_core::sync::Hlc::is_valid(&hlc), "{hlc}");
+    assert_eq!(dirty, 1);
 }
 
 #[test]

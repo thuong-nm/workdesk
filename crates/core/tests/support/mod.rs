@@ -10,8 +10,8 @@ use std::time::Duration;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::Connection;
 use workdesk_core::sync::{
-    BoxFuture, Hlc, PullResponse, PushAccepted, PushRejected, PushResponse, SyncEngine, SyncRecord,
-    SyncTransport, TransportError, SYNCED_TABLES,
+    BoxFuture, Hlc, PullResponse, PushAccepted, PushRejected, PushRequest, PushResponse,
+    SyncEngine, SyncRecord, SyncTransport, TransportError, SYNCED_TABLES,
 };
 use workdesk_core::Store;
 
@@ -43,7 +43,12 @@ pub struct ServerState {
     pub pull_log: Vec<i64>,
     /// Sizes of the accepted push batches.
     pub push_batches: Vec<usize>,
+    /// Bytes of the JSON body of every push request that reached validation.
+    pub push_bytes: Vec<usize>,
 }
+
+/// The server refuses request bodies over 5 MiB (`413 payload_too_large`).
+pub const MAX_REQUEST_BYTES: usize = 5 * 1024 * 1024;
 
 /// The sync server of one account (one workspace), in memory.
 #[derive(Debug)]
@@ -119,6 +124,20 @@ impl FakeServer {
     }
 
     fn validate(&self, records: &[SyncRecord]) -> Result<(), TransportError> {
+        // The body exactly as the client sends it.
+        let bytes = serde_json::to_vec(&PushRequest {
+            records: records.to_vec(),
+        })
+        .unwrap()
+        .len();
+        self.state().push_bytes.push(bytes);
+        if bytes > MAX_REQUEST_BYTES {
+            return Err(TransportError::Server {
+                status: 413,
+                code: "payload_too_large".into(),
+                message: "The request is too large.".into(),
+            });
+        }
         if records.len() > 500 {
             return Err(validation("A push holds at most 500 records.".into()));
         }

@@ -8,6 +8,10 @@ use crate::{Result, Store};
 pub const DEVICE_ID: &str = "device_id";
 /// `server_seq` cursor of the last staged pull page.
 pub const LAST_PULLED_SEQ: &str = "last_pulled_seq";
+/// The protocol version the pull cursor was built with (missing = 1). A server only sends a client the entities its
+/// protocol version knows, so a cursor built with an older version may have moved past records of newer entities:
+/// when this is below [`super::PROTOCOL_VERSION`], the next pull starts again from seq 0.
+pub const PULL_PROTOCOL: &str = "pull_protocol";
 /// When (ms epoch) the last successful sync cycle finished.
 pub const LAST_SYNC_AT: &str = "last_sync_at";
 /// Set once the first pull of an account database succeeded (seeding / import decided).
@@ -54,6 +58,13 @@ pub fn device_id(store: &Store) -> Result<String> {
 /// The pull cursor (0 = never pulled).
 pub fn last_pulled_seq(store: &Store) -> Result<i64> {
     Ok(get_i64(store.conn(), LAST_PULLED_SEQ)?.unwrap_or(0))
+}
+
+/// The protocol version the pull cursor was built with ([`PULL_PROTOCOL`]; 1 when not recorded).
+pub fn pull_protocol(store: &Store) -> Result<u32> {
+    Ok(get_i64(store.conn(), PULL_PROTOCOL)?
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(1))
 }
 
 /// When (ms epoch) the last successful sync finished.

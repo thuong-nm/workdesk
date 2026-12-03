@@ -1,18 +1,20 @@
 //! One sync cycle for one account database (`docs/sync-protocol.md` → Sync cycle):
 //!
-//! 1. **push** dirty rows and pending purges in HLC order (batches of ≤ 500 records, ≤ 4 MiB); accepted rows are
-//!    marked clean only if unchanged since, rejected ones stage the server's version in the inbox;
-//! 2. **pull** page by page, each page staged in `sync_inbox` together with the new cursor (crash-safe resume);
+//! 1. **push** dirty rows and pending purges in HLC order (batches of ≤ 500 records whose request body is ≤ 4 MiB of
+//!    JSON); accepted rows are marked clean only if unchanged since, rejected ones stage the server's version in the
+//!    inbox;
+//! 2. **pull** page by page, each page staged in `sync_inbox` together with the new cursor (crash-safe resume). A
+//!    cursor built with an older protocol version (`pull_protocol`) is first reset to 0, so records of entities that
+//!    version didn't know (the server never sent them) arrive too;
 //! 3. **apply** the whole inbox in one transaction, in dependency order;
 //! 4. **repair** live tasks left in a deleted column;
 //! 5. on the first successful pull: **seed** a new account (with the lowest HLC, so any real edit outranks a
-//!    default), then run a pending **import** of the local profile (leaving out the tasks whose purge step 3
-//!    saw); anything written by steps 4–5 is pushed before the cycle ends.
+//!    default), then run a pending **import** of the local profile (leaving out the tasks and notes whose purge
+//!    step 3 saw); anything written by steps 4–5 is pushed before the cycle ends.
 //!
 //! The engine owns its own connection ([`Store`]) to the account database, so its writes reach the app (and the
 //! app's and the MCP server's writes reach it) through `PRAGMA data_version`. Cycles are serialized.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,15 +22,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 
 use super::import::{self, ImportReport};
-use super::merge::{self, ApplyStats};
+use super::merge::{self, ApplyStats, PurgedIds};
 use super::state;
 use super::transport::SyncTransport;
 use super::wire::SyncRecord;
-use super::BATCH_SIZE;
+use super::{BATCH_SIZE, PROTOCOL_VERSION};
 use crate::{Error, Result, Store};
 
-/// Push batches are also limited in size (the server refuses bodies over 5 MiB).
+/// Push requests are also limited in size: their JSON body (`{"records":[…]}`) is at most this many bytes (the
+/// server refuses bodies over 5 MiB).
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+
+/// The bytes of a push body around its records: `{"records":[` and `]}`.
+const PUSH_ENVELOPE_BYTES: usize = r#"{"records":[]}"#.len();
 
 /// What one [`SyncEngine::sync_once`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -106,24 +112,27 @@ impl std::fmt::Debug for SyncEngine {
     }
 }
 
-/// Splits records into push batches (≤ [`BATCH_SIZE`] records, ≤ [`MAX_BATCH_BYTES`]). A record that alone is
-/// over the size limit is left out (it stays dirty) and counted in `skipped`.
+/// Splits records into push batches: ≤ [`BATCH_SIZE`] records each, and a request body (`{"records":[r1,r2,…]}`,
+/// exactly as the client serializes it) of ≤ [`MAX_BATCH_BYTES`]. A record that alone doesn't fit is left out (it
+/// stays dirty) and counted in `skipped`; the limits on notes (`crate::notes::MAX_BODY_BYTES`) keep every note
+/// within it.
 fn split_batches(records: Vec<SyncRecord>, skipped: &mut usize) -> Vec<Vec<SyncRecord>> {
     let mut out = Vec::new();
     let mut cur: Vec<SyncRecord> = Vec::new();
-    let mut cur_bytes = 0usize;
+    let mut cur_bytes = PUSH_ENVELOPE_BYTES;
     for r in records {
         let size = serde_json::to_vec(&r).map_or(usize::MAX, |v| v.len());
-        if size > MAX_BATCH_BYTES {
+        if size.saturating_add(PUSH_ENVELOPE_BYTES) > MAX_BATCH_BYTES {
             tracing::warn!(entity = %r.entity, id = %r.id, size, "record too large to sync, skipped");
             *skipped += 1;
             continue;
         }
-        if !cur.is_empty() && (cur.len() >= BATCH_SIZE || cur_bytes + size > MAX_BATCH_BYTES) {
+        // Every record after the first adds a comma.
+        if !cur.is_empty() && (cur.len() >= BATCH_SIZE || cur_bytes + 1 + size > MAX_BATCH_BYTES) {
             out.push(std::mem::take(&mut cur));
-            cur_bytes = 0;
+            cur_bytes = PUSH_ENVELOPE_BYTES;
         }
-        cur_bytes += size + 1;
+        cur_bytes += size + usize::from(!cur.is_empty());
         cur.push(r);
     }
     if !cur.is_empty() {
@@ -232,8 +241,8 @@ impl SyncEngine {
         self.blocking(move |s| check_account(s, &ws)).await?;
         self.push(&mut report).await?;
         self.pull(&mut report).await?;
-        // Tasks purged in the account, as this apply saw them: a pending import must not copy them back.
-        let purged_tasks = self.apply(&mut report).await?;
+        // Tasks and notes purged in the account, as this apply saw them: a pending import must not copy them back.
+        let purged = self.apply(&mut report).await?;
         let local_db = self.local_db.clone();
         let (seeded, imported) = self
             .blocking(move |s| {
@@ -243,7 +252,7 @@ impl SyncEngine {
                         Some(p) => p,
                         None => crate::default_db_path()?,
                     };
-                    import::run_pending_import(s, &path, &purged_tasks)?
+                    import::run_pending_import(s, &path, &purged)?
                 } else {
                     None
                 };
@@ -305,7 +314,14 @@ impl SyncEngine {
     }
 
     async fn pull(&self, report: &mut SyncReport) -> Result<()> {
-        let mut since = self.blocking(|s| state::last_pulled_seq(s)).await?;
+        let mut since = self
+            .blocking(|s| {
+                if state::pull_protocol(s)? < PROTOCOL_VERSION {
+                    restart_pull(s)?;
+                }
+                state::last_pulled_seq(s)
+            })
+            .await?;
         loop {
             let page = self.transport.pull(since, self.page_size).await?;
             let (count, next, has_more) = (page.records.len(), page.next_seq, page.has_more);
@@ -331,9 +347,9 @@ impl SyncEngine {
         Ok(())
     }
 
-    /// Applies the inbox and repairs the board. Returns the ids of the tasks whose purge record it applied or
-    /// ignored ([`ApplyStats::purged_tasks`]).
-    async fn apply(&self, report: &mut SyncReport) -> Result<HashSet<String>> {
+    /// Applies the inbox and repairs the board. Returns the ids of the tasks and notes whose purge record it applied
+    /// or ignored ([`ApplyStats::purged_ids`]).
+    async fn apply(&self, report: &mut SyncReport) -> Result<PurgedIds> {
         let (mut stats, repaired) = self
             .blocking(|s| {
                 let waiting: i64 =
@@ -353,11 +369,32 @@ impl SyncEngine {
                 "skipped assignees whose person is unknown here"
             );
         }
-        let purged_tasks = std::mem::take(&mut stats.purged_tasks);
+        let purged = std::mem::take(&mut stats.purged_ids);
         report.add(stats);
         report.repaired += repaired;
-        Ok(purged_tasks)
+        Ok(purged)
     }
+}
+
+/// Starts the pull cursor again from seq 0 and records that it is now built with [`PROTOCOL_VERSION`], in one
+/// transaction (`docs/sync-protocol.md` → Versioning). A server only sends a client the entities its version knows,
+/// so a cursor built with an older version may have moved past records of newer entities (notes, for version 1).
+/// Pulling everything again is safe: a record whose version is already here only marks the row clean (it is ours or
+/// was applied before) and an older one is ignored, so nothing becomes dirty or conflicts. From here on the cursor
+/// moves with the pages staged by this version, so an interrupted re-pull resumes like any other pull.
+fn restart_pull(store: &mut Store) -> Result<()> {
+    store.write(|tx| {
+        let cursor = state::get_i64(tx, state::LAST_PULLED_SEQ)?.unwrap_or(0);
+        if cursor != 0 {
+            tracing::info!(
+                cursor,
+                protocol = PROTOCOL_VERSION,
+                "the pull cursor was built with an older protocol version; pulling everything again"
+            );
+            state::set(tx, state::LAST_PULLED_SEQ, "0")?;
+        }
+        state::set(tx, state::PULL_PROTOCOL, &PROTOCOL_VERSION.to_string())
+    })
 }
 
 #[cfg(test)]
@@ -379,6 +416,19 @@ mod tests {
         }
     }
 
+    /// The push body exactly as the client sends it.
+    fn body_len(batch: &[SyncRecord]) -> usize {
+        serde_json::to_vec(&crate::sync::PushRequest {
+            records: batch.to_vec(),
+        })
+        .unwrap()
+        .len()
+    }
+
+    fn json_len(r: &SyncRecord) -> usize {
+        serde_json::to_vec(r).unwrap().len()
+    }
+
     #[test]
     fn batches_respect_count_and_size() {
         let mut skipped = 0;
@@ -393,5 +443,51 @@ mod tests {
         let b = split_batches(vec![rec(0, MAX_BATCH_BYTES + 1)], &mut skipped);
         assert!(b.is_empty());
         assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn every_push_body_stays_within_four_mib() {
+        // Notes of up to 1 MiB, some of them all quotes and newlines (each byte becomes two in JSON).
+        let mut records = Vec::new();
+        for i in 0..12 {
+            let mut r = rec(i, 0);
+            r.entity = "notes".into();
+            let body = match i % 3 {
+                0 => "x".repeat(1024 * 1024),
+                1 => "\"\n".repeat(512 * 1024),
+                _ => "y".repeat(300 * 1024),
+            };
+            r.data = Some(serde_json::json!({ "title": format!("Note {i}"), "body": body }));
+            records.push(r);
+        }
+        let mut skipped = 0;
+        let batches = split_batches(records.clone(), &mut skipped);
+        assert_eq!(skipped, 0);
+        assert!(batches.len() > 3, "{}", batches.len());
+        let flat: Vec<SyncRecord> = batches.iter().flatten().cloned().collect();
+        assert_eq!(flat, records, "nothing lost, order kept");
+        for b in &batches {
+            assert!(body_len(b) <= MAX_BATCH_BYTES, "{} bytes", body_len(b));
+        }
+        // A batch is only cut when the next record would not fit.
+        for pair in batches.windows(2) {
+            let mut joined = pair[0].clone();
+            joined.push(pair[1][0].clone());
+            assert!(body_len(&joined) > MAX_BATCH_BYTES);
+        }
+    }
+
+    #[test]
+    fn a_record_that_fills_a_request_exactly_is_sent_alone() {
+        let base = json_len(&rec(0, 0));
+        let fits = MAX_BATCH_BYTES - PUSH_ENVELOPE_BYTES - base;
+        let mut skipped = 0;
+        let b = split_batches(vec![rec(0, fits), rec(1, 0)], &mut skipped);
+        assert_eq!(skipped, 0);
+        assert_eq!(b.iter().map(Vec::len).collect::<Vec<_>>(), vec![1, 1]);
+        assert_eq!(body_len(&b[0]), MAX_BATCH_BYTES);
+        let b = split_batches(vec![rec(0, fits + 1)], &mut skipped);
+        assert!(b.is_empty());
+        assert_eq!(skipped, 1, "one byte too many for a request of its own");
     }
 }

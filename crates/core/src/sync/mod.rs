@@ -35,20 +35,23 @@ pub use state::{last_sync_at, pending_changes};
 pub use transport::{BoxFuture, SyncTransport, TransportError};
 pub use wire::{PullResponse, PushAccepted, PushRejected, PushRequest, PushResponse, SyncRecord};
 
-/// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning).
-pub const PROTOCOL_VERSION: u32 = 1;
+/// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning). Version 2
+/// added the `notes` entity. A pull cursor built with an older version is pulled again from the start once (see
+/// [`state::PULL_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Maximum records per push request and per pull page.
 pub const BATCH_SIZE: usize = 500;
 
 /// Tables synced with the server, in dependency order (a record only references entities listed before it). The
 /// wire `entity` name is the table name.
-pub const SYNCED_TABLES: [&str; 5] = [
+pub const SYNCED_TABLES: [&str; 6] = [
     "workspaces",
     "people",
     "board_columns",
     "board_task_types",
     "board_tasks",
+    "notes",
 ];
 
 /// Tables whose rows travel inside a synced entity: `board_task_assignees` is the `assignees` list of its task.

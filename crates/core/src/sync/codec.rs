@@ -47,7 +47,7 @@ const fn f(name: &'static str, kind: Kind) -> Field {
 /// A missing sort key becomes a valid one (an empty key would break later moves in that list).
 const DEFAULT_SORT_KEY: &str = "V";
 
-static SPECS: [EntitySpec; 5] = [
+static SPECS: [EntitySpec; 6] = [
     EntitySpec {
         table: "workspaces",
         has_workspace_column: false,
@@ -106,6 +106,19 @@ static SPECS: [EntitySpec; 5] = [
             f("updated_at", Kind::Int),
         ],
         assignees: true,
+    },
+    EntitySpec {
+        table: "notes",
+        has_workspace_column: true,
+        fields: &[
+            f("title", Kind::Text("")),
+            f("body", Kind::Text("")),
+            // 0 / 1.
+            f("pinned", Kind::Int),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
     },
 ];
 
@@ -449,6 +462,74 @@ mod tests {
         assert_eq!(
             text_field(ty, &Map::new(), "color").as_deref(),
             Some("yellow")
+        );
+    }
+
+    #[test]
+    fn note_round_trip() {
+        use crate::notes::{self, NewNote};
+        let mut a = Store::open_in_memory().unwrap();
+        let n = notes::create_note(
+            &mut a,
+            NewNote {
+                title: Some("Trip to Huế".into()),
+                body: Some("# Day 1\n- \"quotes\" and \\ backslashes\n".into()),
+                pinned: Some(true),
+            },
+        )
+        .unwrap();
+        let spec = spec("notes").unwrap();
+        let (rec, dirty) = encode(a.conn(), spec, &n.id).unwrap().unwrap();
+        assert!(dirty);
+        assert_eq!(rec.entity, "notes");
+        assert_eq!(rec.workspace_id, a.workspace_id());
+        assert!(!rec.deleted);
+        let data = rec.data.as_ref().unwrap().as_object().unwrap();
+        assert_eq!(
+            Value::Object(data.clone()),
+            serde_json::json!({
+                "title": "Trip to Huế",
+                "body": "# Day 1\n- \"quotes\" and \\ backslashes\n",
+                "pinned": 1,
+                "created_at": n.created_at,
+                "updated_at": n.updated_at,
+            })
+        );
+
+        // Written as a remote version on another device (same workspace), then read back the same.
+        let mut b = Store::open_in_memory().unwrap();
+        b.set_workspace_id(a.workspace_id());
+        {
+            let _quiet = b.sync_suppression().suppress();
+            b.write(|tx| {
+                tx.execute(
+                    "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?1, 'W', 1, 1)",
+                    [a.workspace_id()],
+                )?;
+                write_remote(tx, spec, &rec, data)
+            })
+            .unwrap();
+        }
+        assert_eq!(notes::get_note(&b, &n.id).unwrap(), n);
+        let (back, dirty) = encode(b.conn(), spec, &n.id).unwrap().unwrap();
+        assert!(!dirty, "a remote version is clean");
+        assert_eq!(back, rec);
+
+        // A note from a newer client: unknown fields ignored, missing ones defaulted, `true` read as pinned.
+        let data: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "title": "Later", "pinned": true, "color": "pink"
+        }))
+        .unwrap();
+        let values: Vec<SqlValue> = spec.fields.iter().map(|f| field_value(f, &data)).collect();
+        assert_eq!(
+            values,
+            vec![
+                SqlValue::Text("Later".into()),
+                SqlValue::Text(String::new()),
+                SqlValue::Integer(1),
+                SqlValue::Integer(0),
+                SqlValue::Integer(0),
+            ]
         );
     }
 }

@@ -1,14 +1,15 @@
-//! Workdesk MCP server: lets Claude read and change the user's Workdesk (today: the Board) over stdio.
+//! Workdesk MCP server: lets Claude read and change the user's Workdesk (the Board and Notes) over stdio.
 //!
 //! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
-//! rules. Each app module has its own file of tools (`board.rs`; `notes.rs` later) with its own
-//! `ToolRouter`, and [`WorkdeskServer::new`] adds the routers together.
+//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`) with its own `ToolRouter`, and
+//! [`WorkdeskServer::new`] adds the routers together.
 //!
 //! The desktop app runs this server when started as `workdesk --mcp` (that is the command Claude is
 //! configured with); the `workdesk-mcp` binary is the same server for development. Both call [`run_stdio`].
 //! stdout carries the MCP protocol only; logs go to stderr.
 
 mod board;
+mod notes;
 mod output;
 mod position;
 
@@ -25,14 +26,18 @@ use workdesk_core::{Error, Store};
 
 /// What Claude reads first: what Workdesk is and how the tools fit together.
 pub const INSTRUCTIONS: &str = "Workdesk is the user's offline personal workspace; these tools read and \
-change its Board, a kanban board of columns (default: Pending, Inprocess, Waiting confirm, Done, Blocking) \
-holding tasks. Each task has a title, a markdown description, an optional type (Bug, Feature, …), a free-text \
-source (where it came from) and assignees (people). New tasks go to the \"Pending\" column unless a column \
-is given. Wherever a tool asks for a column, type or person you can pass its id or its name \
-(case-insensitive); a task can be named by its id or its exact title, so prefer ids from board_list_tasks \
-when titles may repeat. Deleting a task moves it to the trash (board_list_trash, board_restore_task); only \
-board_purge_task and board_empty_trash delete for good. The Workdesk app shows changes made here within a \
-few seconds.";
+change its Board and its Notes. The Board (board_* tools) is a kanban board of columns (default: Pending, \
+Inprocess, Waiting confirm, Done, Blocking) holding tasks. Each task has a title, a markdown description, an \
+optional type (Bug, Feature, …), a free-text source (where it came from) and assignees (people). New tasks go \
+to the \"Pending\" column unless a column is given. Wherever a tool asks for a column, type or person you can \
+pass its id or its name (case-insensitive); a task can be named by its id or its exact title, so prefer ids \
+from board_list_tasks when titles may repeat. Deleting a task moves it to the trash (board_list_trash, \
+board_restore_task); only board_purge_task and board_empty_trash delete for good. Notes (notes_* tools) are \
+Markdown documents, each with a one-line title (like a file name) and a Markdown body; pinned notes are \
+listed first. notes_list searches them (every word must appear in the title or body, ignoring case and \
+accents); a note can be named by its id or its exact title, so prefer ids from notes_list. To add to a note \
+use notes_update with `append`; `body` replaces the whole note. Deleting a note moves it to the trash \
+(notes_list_trash, notes_restore). The Workdesk app shows changes made here within a few seconds.";
 
 /// The Workdesk MCP server. Cheap to clone (the store is shared).
 #[derive(Clone)]
@@ -58,7 +63,7 @@ impl WorkdeskServer {
         }
         Self {
             db: Arc::new(db),
-            tool_router: Self::board_router(),
+            tool_router: Self::board_router() + Self::notes_router(),
         }
     }
 
@@ -93,7 +98,9 @@ impl ServerHandler for WorkdeskServer {
             .with_server_info(
                 Implementation::new("workdesk", env!("CARGO_PKG_VERSION"))
                     .with_title("Workdesk")
-                    .with_description("The user's offline personal workspace (kanban board)"),
+                    .with_description(
+                        "The user's offline personal workspace (kanban board and notes)",
+                    ),
             )
             .with_instructions(INSTRUCTIONS)
     }
@@ -193,6 +200,10 @@ impl From<Error> for ToolError {
             Error::NotFound { kind: "task", .. } => message.push_str(
                 " To find it, call board_list_tasks with a `query` of a few words from its title, then use \
                  the id; deleted tasks are listed by board_list_trash.",
+            ),
+            Error::NotFound { kind: "note", .. } => message.push_str(
+                " To find it, call notes_list with a `query` of a few words from its title or body, then use \
+                 the id; deleted notes are listed by notes_list_trash.",
             ),
             Error::NotFound { kind: "person", .. } => message.push_str(
                 " People exist once they have been assigned to a task; board_list_people lists them.",

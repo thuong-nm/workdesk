@@ -449,7 +449,11 @@ async fn every_request_carries_the_protocol_version() {
     let v1: Vec<_> = requests.iter().filter(|r| r.0.contains(" /v1/")).collect();
     assert!(v1.len() >= 6, "{requests:?}");
     for (what, protocol, agent) in &requests {
-        assert_eq!(protocol.as_deref(), Some("1"), "{what}");
+        assert_eq!(
+            protocol.as_deref(),
+            Some(PROTOCOL_VERSION.to_string().as_str()),
+            "{what}"
+        );
         assert!(
             agent
                 .as_deref()

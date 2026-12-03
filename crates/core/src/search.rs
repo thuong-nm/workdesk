@@ -15,10 +15,12 @@ use crate::{Result, Store};
 pub enum ObjectKind {
     /// A board task (title + markdown description).
     Task,
+    /// A note (title + markdown body).
+    Note,
 }
 
 impl ObjectKind {
-    pub const ALL: &'static [ObjectKind] = &[ObjectKind::Task];
+    pub const ALL: &'static [ObjectKind] = &[ObjectKind::Task, ObjectKind::Note];
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -38,7 +40,7 @@ pub struct SearchHit {
     pub kind: ObjectKind,
     pub id: String,
     pub title: String,
-    /// Where the object lives (a task's column name).
+    /// Where the object lives (a task's column name; `None` for a note).
     pub container: Option<String>,
     /// A short excerpt of the body around the first match, if the body matched.
     pub snippet: Option<String>,
@@ -54,13 +56,12 @@ pub fn search(store: &Store, query: &SearchQuery) -> Result<Vec<SearchHit>> {
     let limit = query.limit.unwrap_or(50);
     let mut hits = Vec::new();
     for kind in kinds {
-        match kind {
-            ObjectKind::Task => hits.extend(search_tasks(
-                store.conn(),
-                store.workspace_id(),
-                &query.text,
-            )?),
-        }
+        hits.extend(search_kind(
+            store.conn(),
+            store.workspace_id(),
+            *kind,
+            &query.text,
+        )?);
     }
     hits.sort_by_key(|(rank, _)| *rank);
     Ok(hits.into_iter().take(limit).map(|(_, h)| h).collect())
@@ -73,12 +74,22 @@ pub(crate) fn matching_ids(
     kind: ObjectKind,
     text: &str,
 ) -> Result<Vec<String>> {
-    Ok(match kind {
-        ObjectKind::Task => search_tasks(conn, ws, text)?,
+    Ok(search_kind(conn, ws, kind, text)?
+        .into_iter()
+        .map(|(_, h)| h.id)
+        .collect())
+}
+
+fn search_kind(
+    conn: &Connection,
+    ws: &str,
+    kind: ObjectKind,
+    text: &str,
+) -> Result<Vec<(u8, SearchHit)>> {
+    match kind {
+        ObjectKind::Task => search_tasks(conn, ws, text),
+        ObjectKind::Note => search_notes(conn, ws, text),
     }
-    .into_iter()
-    .map(|(_, h)| h.id)
-    .collect())
 }
 
 fn terms(text: &str) -> Vec<String> {
@@ -110,30 +121,80 @@ fn search_tasks(conn: &Connection, ws: &str, text: &str) -> Result<Vec<(u8, Sear
     let mut out = Vec::new();
     for row in rows {
         let (id, title, description, column, ftitle, fdesc) = row?;
-        let all = terms
-            .iter()
-            .all(|w| ftitle.contains(w.as_str()) || fdesc.contains(w.as_str()));
-        if !all {
-            continue;
+        if let Some((rank, snippet)) = matches(&terms, &ftitle, &description, &fdesc) {
+            out.push((
+                rank,
+                SearchHit {
+                    kind: ObjectKind::Task,
+                    id,
+                    title,
+                    container: Some(column),
+                    snippet,
+                },
+            ));
         }
-        let in_title = terms.iter().all(|w| ftitle.contains(w.as_str()));
-        let snippet = terms.iter().find_map(|w| {
-            fdesc
-                .find(w.as_str())
-                .map(|at| snippet(&description, &fdesc, at))
-        });
-        out.push((
-            if in_title { 0 } else { 1 },
-            SearchHit {
-                kind: ObjectKind::Task,
-                id,
-                title,
-                container: Some(column),
-                snippet,
-            },
-        ));
     }
     Ok(out)
+}
+
+/// (rank, hit) of live notes, pinned first, then most recently changed.
+fn search_notes(conn: &Connection, ws: &str, text: &str) -> Result<Vec<(u8, SearchHit)>> {
+    let terms = terms(text);
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, title, body, wd_fold(title), wd_fold(body) FROM notes
+         WHERE workspace_id = ?1 AND deleted = 0
+         ORDER BY pinned DESC, updated_at DESC, id",
+    )?;
+    let rows = stmt.query_map([ws], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, title, body, ftitle, fbody) = row?;
+        if let Some((rank, snippet)) = matches(&terms, &ftitle, &body, &fbody) {
+            out.push((
+                rank,
+                SearchHit {
+                    kind: ObjectKind::Note,
+                    id,
+                    title,
+                    container: None,
+                    snippet,
+                },
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The matching rule of every kind: each (folded) term must appear in the folded title or body. Returns the rank
+/// (0 = every term in the title, 1 = otherwise) and a snippet of the body around the first term found in it.
+fn matches(
+    terms: &[String],
+    ftitle: &str,
+    body: &str,
+    fbody: &str,
+) -> Option<(u8, Option<String>)> {
+    let all = terms
+        .iter()
+        .all(|w| ftitle.contains(w.as_str()) || fbody.contains(w.as_str()));
+    if !all {
+        return None;
+    }
+    let in_title = terms.iter().all(|w| ftitle.contains(w.as_str()));
+    let snippet = terms
+        .iter()
+        .find_map(|w| fbody.find(w.as_str()).map(|at| snippet(body, fbody, at)));
+    Some((u8::from(!in_title), snippet))
 }
 
 /// ~100 characters of `original` around byte offset `at` of its folded form.

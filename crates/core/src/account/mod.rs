@@ -1,6 +1,6 @@
 //! Account client: Sign in with Google, tokens and the sync calls (`docs/sync-protocol.md`).
 //!
-//! - Every request carries `Workdesk-Protocol: 1` ([`crate::sync::PROTOCOL_VERSION`]); error answers become typed
+//! - Every request carries `Workdesk-Protocol: <n>` ([`crate::sync::PROTOCOL_VERSION`]); error answers become typed
 //!   [`ApiError`]s (`426` → [`ApiError::UnsupportedProtocol`]).
 //! - The access token lives in memory only. The refresh token goes through a [`CredentialStore`] (the OS keychain in
 //!   the app) under the normalized server URL ([`ApiClient::credential_key`]). A client created while the store

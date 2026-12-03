@@ -4,6 +4,7 @@ mod support;
 
 use support::{assert_same_data, device, local_db, FakeServer};
 use workdesk_core::board::{self, NewTask, TaskPatch};
+use workdesk_core::notes::{self, NewNote};
 use workdesk_core::sync::{
     self, copy_local_into_account, local_summary, pending_import, seed_id, set_pending_import,
 };
@@ -18,14 +19,17 @@ fn the_local_summary_says_whether_there_is_anything_to_copy() {
     let dir = tempfile::tempdir().unwrap();
     let mut local = Store::open(&local_db(dir.path())).unwrap();
     let s = local_summary(&local).unwrap();
-    assert_eq!((s.tasks, s.columns, s.types, s.people), (0, 5, 4, 0));
+    assert_eq!(
+        (s.tasks, s.columns, s.types, s.people, s.notes),
+        (0, 5, 4, 0, 0)
+    );
     assert!(
         !s.has_data(),
         "a fresh local profile has nothing worth copying"
     );
     assert_eq!(
         serde_json::to_value(s).unwrap(),
-        serde_json::json!({"tasks": 0, "columns": 5, "types": 4, "people": 0})
+        serde_json::json!({"tasks": 0, "columns": 5, "types": 4, "people": 0, "notes": 0})
     );
 
     // Colours alone don't count; names do.
@@ -56,6 +60,105 @@ fn the_local_summary_says_whether_there_is_anything_to_copy() {
     let s = local_summary(&local).unwrap();
     assert_eq!(s.tasks, 1);
     assert!(s.has_data());
+}
+
+#[test]
+fn a_local_profile_with_only_notes_has_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut local = Store::open(&local_db(dir.path())).unwrap();
+    let n = notes::create_note(&mut local, note("Ideas", "")).unwrap();
+    let s = local_summary(&local).unwrap();
+    assert_eq!((s.tasks, s.people, s.notes), (0, 0, 1));
+    assert!(s.has_data());
+    assert_eq!(serde_json::to_value(s).unwrap()["notes"], 1);
+    // Only live notes count.
+    notes::delete_note(&mut local, &n.id).unwrap();
+    let s = local_summary(&local).unwrap();
+    assert_eq!(s.notes, 0);
+    assert!(!s.has_data());
+}
+
+fn note(title: &str, body: &str) -> NewNote {
+    NewNote {
+        title: Some(title.into()),
+        body: Some(body.into()),
+        pinned: None,
+    }
+}
+
+#[tokio::test]
+async fn local_notes_are_copied_and_a_purged_one_never_comes_back() {
+    let server = FakeServer::new();
+    let mut a = device(&server);
+    let mut local = Store::open(&local_db(a.dir.path())).unwrap();
+    let plain = notes::create_note(&mut local, note("Shopping", "- eggs\n- milk")).unwrap();
+    let pinned = notes::create_note(
+        &mut local,
+        NewNote {
+            pinned: Some(true),
+            ..note("Inbox", "")
+        },
+    )
+    .unwrap();
+    let trashed = notes::create_note(&mut local, note("Old idea", "")).unwrap();
+    let trashed = notes::delete_note(&mut local, &trashed.id).unwrap();
+    assert!(local_summary(&local).unwrap().has_data());
+
+    set_pending_import(&mut a.app, true).unwrap();
+    let rep = a.sync().await;
+    let imported = rep.imported.expect("the import ran after the first pull");
+    assert_eq!(
+        (
+            imported.notes_copied,
+            imported.notes_skipped,
+            imported.notes_purged
+        ),
+        (3, 0, 0)
+    );
+    assert_eq!(imported.tasks_copied, 0);
+    assert_eq!(sync::pending_changes(&a.app).unwrap(), 0, "pushed");
+    // Same ids, same fields, dates kept, trash kept.
+    for n in [&plain, &pinned, &trashed] {
+        assert_eq!(&notes::get_note(&a.app, &n.id).unwrap(), n);
+    }
+    assert_eq!(notes::list_note_trash(&a.app).unwrap().len(), 1);
+
+    // Copying again duplicates nothing.
+    let again = copy_local_into_account(&local, &mut a.app).unwrap();
+    assert_eq!((again.notes_copied, again.notes_skipped), (0, 3));
+
+    // The account deletes a note for good; not pushed yet, a copy leaves it out too.
+    notes::purge_note(&mut a.app, &trashed.id).unwrap();
+    let again = copy_local_into_account(&local, &mut a.app).unwrap();
+    assert_eq!(
+        (again.notes_copied, again.notes_skipped, again.notes_purged),
+        (0, 2, 1)
+    );
+    a.sync().await;
+    assert!(server.record("notes", &trashed.id).unwrap().is_purge());
+
+    // C copies the same local data at its first sign-in: the purge pulled in that cycle keeps the note out.
+    let mut c = device(&server);
+    copy_database(&local_db(a.dir.path()), &local_db(c.dir.path()));
+    set_pending_import(&mut c.app, true).unwrap();
+    let rep = c.sync().await;
+    let imported = rep.imported.expect("the import ran");
+    assert_eq!(
+        (
+            imported.notes_copied,
+            imported.notes_skipped,
+            imported.notes_purged
+        ),
+        (0, 2, 1),
+        "{imported:?}"
+    );
+    assert_eq!(rep.pushed, 0, "{rep:?}");
+    a.sync().await;
+    for d in [&a, &c] {
+        assert!(notes::get_note(&d.app, &trashed.id).is_err());
+        assert_eq!(notes::get_note(&d.app, &plain.id).unwrap(), plain);
+    }
+    assert_same_data(&a, &c);
 }
 
 /// A local profile with a bit of everything.

@@ -3,17 +3,18 @@
 //!
 //! Columns, types and people are matched **by name** (trimmed, case-insensitive: [`crate::text::name_key`])
 //! against the account's live rows; a match reuses the account's row, anything else is copied with its own id.
-//! Tasks keep their ids (trash included), so a repeated copy never duplicates anything — and a task the account
-//! deleted for good (a purge pulled by the same sync cycle, or one waiting in `sync_purged`) is never copied back:
-//! the copy would carry a newer HLC than the purge and resurrect the task everywhere. The copy is made of ordinary
-//! writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
+//! Tasks and notes keep their ids (trash included), so a repeated copy never duplicates anything — and a task or note
+//! the account deleted for good (a purge pulled by the same sync cycle, or one waiting in `sync_purged`) is never
+//! copied back: the copy would carry a newer HLC than the purge and resurrect it everywhere. The copy is made of
+//! ordinary writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use super::merge::PurgedIds;
 use super::state;
 use crate::board::{DEFAULT_COLUMNS, DEFAULT_TYPES};
 use crate::text::name_key;
@@ -31,16 +32,18 @@ pub struct LocalSummary {
     pub types: u64,
     /// People.
     pub people: u64,
+    /// Live notes (not counting the trash).
+    pub notes: u64,
     /// The live columns or types are not the default set (by name).
     #[serde(skip)]
     pub custom_board: bool,
 }
 
 impl LocalSummary {
-    /// The contract's "has data" rule: at least one task (trash included) or person, or columns / types other
-    /// than the default set.
+    /// The contract's "has data" rule: at least one task (trash included), person or live note, or columns / types
+    /// other than the default set.
     pub fn has_data(&self) -> bool {
-        self.tasks > 0 || self.people > 0 || self.custom_board
+        self.tasks > 0 || self.people > 0 || self.notes > 0 || self.custom_board
     }
 }
 
@@ -60,6 +63,11 @@ pub struct ImportReport {
     pub tasks_skipped: usize,
     /// Tasks the account deleted for good (left out, so they don't come back).
     pub tasks_purged: usize,
+    pub notes_copied: usize,
+    /// Notes whose id the account already has (left alone).
+    pub notes_skipped: usize,
+    /// Notes the account deleted for good (left out, so they don't come back).
+    pub notes_purged: usize,
 }
 
 fn count(conn: &Connection, sql: &str, ws: &str) -> Result<u64> {
@@ -113,6 +121,11 @@ pub fn local_summary(local: &Store) -> Result<LocalSummary> {
             "SELECT count(*) FROM people WHERE workspace_id = ?1 AND deleted = 0",
             ws,
         )?,
+        notes: count(
+            conn,
+            "SELECT count(*) FROM notes WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )?,
         custom_board,
     })
 }
@@ -156,11 +169,22 @@ struct LocalTask {
     assignees: Vec<String>,
 }
 
+struct LocalNote {
+    id: String,
+    title: String,
+    body: String,
+    pinned: i64,
+    created_at: i64,
+    updated_at: i64,
+    deleted: i64,
+}
+
 struct LocalData {
     columns: Vec<NamedRow>,
     types: Vec<NamedRow>,
     people: Vec<NamedRow>,
     tasks: Vec<LocalTask>,
+    notes: Vec<LocalNote>,
 }
 
 fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Result<Vec<NamedRow>> {
@@ -225,11 +249,30 @@ fn read_local(local: &Store) -> Result<LocalData> {
         }
         tasks
     };
+    let notes = {
+        let mut stmt = conn.prepare(
+            "SELECT id, title, body, pinned, created_at, updated_at, deleted
+             FROM notes WHERE workspace_id = ?1 ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map([ws], |r| {
+            Ok(LocalNote {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                body: r.get(2)?,
+                pinned: r.get(3)?,
+                created_at: r.get(4)?,
+                updated_at: r.get(5)?,
+                deleted: r.get(6)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     Ok(LocalData {
         columns: read_named(conn, "board_columns", ws, true)?,
         types: read_named(conn, "board_task_types", ws, true)?,
         people: read_named(conn, "people", ws, false)?,
         tasks,
+        notes,
     })
 }
 
@@ -336,24 +379,24 @@ fn merge_named(
     Ok(map)
 }
 
-/// Whether a purge of this task waits in `sync_purged` (deleted for good here, not pushed yet).
-fn purged_here(conn: &Connection, task_id: &str) -> Result<bool> {
+/// Whether a purge of this row of `entity` waits in `sync_purged` (deleted for good here, not pushed yet).
+fn purged_here(conn: &Connection, entity: &str, id: &str) -> Result<bool> {
     Ok(conn
         .query_row(
-            "SELECT 1 FROM sync_purged WHERE entity = 'board_tasks' AND id = ?1",
-            [task_id],
+            "SELECT 1 FROM sync_purged WHERE entity = ?1 AND id = ?2",
+            [entity, id],
             |_| Ok(()),
         )
         .optional()?
         .is_some())
 }
 
-/// `purged`: ids of tasks the account deleted for good, as the apply step of this cycle saw them.
+/// `purged`: ids of the tasks and notes the account deleted for good, as the apply step of this cycle saw them.
 fn copy_into(
     conn: &Connection,
     ws: &str,
     src: &LocalData,
-    purged: &HashSet<String>,
+    purged: &PurgedIds,
 ) -> Result<ImportReport> {
     let mut r = ImportReport::default();
     let columns = merge_named(
@@ -389,7 +432,7 @@ fn copy_into(
             r.tasks_skipped += 1;
             continue;
         }
-        if purged.contains(&t.id) || purged_here(conn, &t.id)? {
+        if purged.tasks.contains(&t.id) || purged_here(conn, "board_tasks", &t.id)? {
             r.tasks_purged += 1;
             continue;
         }
@@ -443,21 +486,43 @@ fn copy_into(
         }
         r.tasks_copied += 1;
     }
+    for n in &src.notes {
+        if exists(conn, "notes", &n.id)? {
+            r.notes_skipped += 1;
+            continue;
+        }
+        if purged.notes.contains(&n.id) || purged_here(conn, "notes", &n.id)? {
+            r.notes_purged += 1;
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO notes (id, workspace_id, created_at, updated_at, deleted, title, body, pinned)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                n.id,
+                ws,
+                n.created_at,
+                n.updated_at,
+                n.deleted,
+                n.title,
+                n.body,
+                n.pinned
+            ],
+        )?;
+        r.notes_copied += 1;
+    }
     Ok(r)
 }
 
 /// Copies the local profile into an account database (see the module docs) and clears `pending_import`, in one
 /// transaction of ordinary (stamped) writes. Copying again only adds what is new.
 pub fn copy_local_into_account(local: &Store, account: &mut Store) -> Result<ImportReport> {
-    copy_local(local, account, &HashSet::new())
+    copy_local(local, account, &PurgedIds::default())
 }
 
-/// [`copy_local_into_account`], also leaving out the tasks in `purged` (see [`ImportReport::tasks_purged`]).
-fn copy_local(
-    local: &Store,
-    account: &mut Store,
-    purged: &HashSet<String>,
-) -> Result<ImportReport> {
+/// [`copy_local_into_account`], also leaving out the tasks and notes in `purged` (see
+/// [`ImportReport::tasks_purged`], [`ImportReport::notes_purged`]).
+fn copy_local(local: &Store, account: &mut Store, purged: &PurgedIds) -> Result<ImportReport> {
     if account.account_workspace_id()?.is_none() {
         return Err(Error::Invalid(
             "Local data can only be copied into an account's database.".into(),
@@ -480,13 +545,13 @@ fn copy_local(
 }
 
 /// Runs a pending copy of the local profile at `local_db` (the sync engine, after the first successful pull).
-/// `purged`: the tasks whose purge the apply step of this cycle saw — the first complete pull starts from 0 and is
-/// applied in one go right before, so it holds every task the account deleted for good. A missing local database
-/// means there is nothing to copy.
+/// `purged`: the tasks and notes whose purge the apply step of this cycle saw — the first complete pull starts from 0
+/// and is applied in one go right before, so it holds every task and note the account deleted for good. A missing
+/// local database means there is nothing to copy.
 pub(crate) fn run_pending_import(
     account: &mut Store,
     local_db: &Path,
-    purged: &HashSet<String>,
+    purged: &PurgedIds,
 ) -> Result<Option<ImportReport>> {
     if !pending_import(account)? || !state::first_pull_done(account)? {
         return Ok(None);

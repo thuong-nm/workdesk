@@ -181,6 +181,13 @@ const EXPECTED_TOOLS: &[&str] = &[
     "board_update_type",
     "board_delete_type",
     "board_list_people",
+    "notes_list",
+    "notes_get",
+    "notes_create",
+    "notes_update",
+    "notes_delete",
+    "notes_restore",
+    "notes_list_trash",
 ];
 
 #[test]
@@ -212,9 +219,13 @@ fn speaks_mcp_over_stdio() {
             "{expected} missing from {names:?}"
         );
     }
+    assert_eq!(names.len(), EXPECTED_TOOLS.len(), "{names:?}");
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
-        assert!(name.starts_with("board_"), "{name} lacks the board_ prefix");
+        assert!(
+            name.starts_with("board_") || name.starts_with("notes_"),
+            "{name} lacks a module prefix (board_, notes_)"
+        );
         let description = tool["description"].as_str().unwrap_or_default();
         assert!(description.len() > 40, "{name} has no real description");
         assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
@@ -309,6 +320,135 @@ fn speaks_mcp_over_stdio() {
         stderr.contains("Workdesk MCP server"),
         "logs go to stderr:\n{stderr}"
     );
+}
+
+#[test]
+fn notes_tools_over_stdio() {
+    let mut server = Server::start();
+    let init = server.request(
+        "initialize",
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": { "name": "stdio-test", "version": "0" }
+        }),
+    );
+    let instructions = init["instructions"].as_str().unwrap();
+    assert!(instructions.contains("notes_list"), "{instructions}");
+    server.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    let list = server.request("tools/list", json!({}));
+    let create = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "notes_create")
+        .unwrap()
+        .clone();
+    assert_eq!(create["inputSchema"]["required"], json!(["title"]));
+
+    // Create, with Markdown and a CRLF that is stored as LF.
+    let n = server.call_ok(
+        "notes_create",
+        json!({ "title": "Call with Đặng\nThuỳ", "body": "# Agenda\r\n- prices" }),
+    );
+    let id = n["id"].as_str().unwrap().to_string();
+    assert_eq!(n["title"], "Call with Đặng Thuỳ");
+    assert_eq!(n["body"], "# Agenda\n- prices");
+    assert_eq!(n["pinned"], false);
+    assert_eq!(n["in_trash"], false);
+    assert!(n["updated_at"].as_str().unwrap().ends_with('Z'));
+    server.call_ok(
+        "notes_create",
+        json!({ "title": "Groceries", "body": "eggs ".repeat(40), "pinned": true }),
+    );
+
+    // List: pinned first, snippets only; search ignores accents and case.
+    let listed = server.call_ok("notes_list", json!({}));
+    assert_eq!(listed["matched"], 2);
+    assert_eq!(listed["notes"][0]["title"], "Groceries");
+    assert_eq!(listed["notes"][0]["pinned"], true);
+    assert_eq!(listed["notes"][0]["snippet_truncated"], true);
+    assert!(
+        listed["notes"][0]["snippet"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= 121
+    );
+    assert!(
+        listed["notes"][0].get("body").is_none(),
+        "lists carry a snippet only"
+    );
+    let found = server.call_ok("notes_list", json!({ "query": "DANG prices" }));
+    assert_eq!(found["matched"], 1);
+    assert_eq!(found["notes"][0]["id"], id.as_str());
+    let one = server.call_ok("notes_list", json!({ "limit": 1 }));
+    assert_eq!(
+        (one["returned"].clone(), one["omitted"].clone()),
+        (json!(1), json!(1))
+    );
+    assert!(one["note"].as_str().unwrap().contains("1 more note"));
+
+    // Get by (case-insensitive) title.
+    let got = server.call_ok("notes_get", json!({ "note": "call with đặng thuỳ" }));
+    assert_eq!(got["id"], id.as_str());
+    assert_eq!(got["body"], "# Agenda\n- prices");
+
+    // Append adds a paragraph; body replaces; both at once is an error.
+    let up = server.call_ok(
+        "notes_update",
+        json!({ "note": id, "append": "- dates\n", "pinned": true }),
+    );
+    assert_eq!(up["body"], "# Agenda\n- prices\n\n- dates\n");
+    assert_eq!(up["pinned"], true);
+    let up = server.call_ok(
+        "notes_update",
+        json!({ "note": id, "title": "Call notes", "body": "Done." }),
+    );
+    assert_eq!(
+        (up["title"].clone(), up["body"].clone()),
+        (json!("Call notes"), json!("Done."))
+    );
+    let (is_error, text) = server.call(
+        "notes_update",
+        json!({ "note": id, "body": "x", "append": "y" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("not both"), "{text}");
+    let (is_error, text) = server.call("notes_update", json!({ "note": id }));
+    assert!(is_error);
+    assert!(text.contains("Nothing to change"), "{text}");
+    let (is_error, text) = server.call("notes_update", json!({ "note": id, "title": " " }));
+    assert!(is_error);
+    assert!(text.contains("needs a title"), "{text}");
+    let (is_error, text) = server.call("notes_get", json!({ "note": "No such note" }));
+    assert!(is_error);
+    assert!(text.contains("notes_list"), "{text}");
+
+    // Trash round trip by title.
+    let gone = server.call_ok("notes_delete", json!({ "note": "call notes" }));
+    assert_eq!(gone["moved_to_trash"]["id"], id.as_str());
+    assert_eq!(server.call_ok("notes_list", json!({}))["matched"], 1);
+    let trash = server.call_ok("notes_list_trash", json!({}));
+    assert_eq!(trash["count"], 1);
+    let in_trash = server.call_ok("notes_get", json!({ "note": "Call notes" }));
+    assert_eq!(in_trash["in_trash"], true);
+    let restored = server.call_ok("notes_restore", json!({ "note": "Call notes" }));
+    assert_eq!(restored["restored"]["id"], id.as_str());
+    assert_eq!(server.call_ok("notes_list", json!({}))["matched"], 2);
+
+    // The app's database holds what Claude wrote.
+    let path = server.dir().join("workdesk.db");
+    let store = workdesk_core::Store::open(&path).unwrap();
+    let note = workdesk_core::notes::get_note(&store, &id).unwrap();
+    assert_eq!(
+        (note.title.as_str(), note.body.as_str()),
+        ("Call notes", "Done.")
+    );
+    drop(store);
+    server.finish();
 }
 
 #[test]
