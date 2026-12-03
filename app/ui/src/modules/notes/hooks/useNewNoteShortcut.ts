@@ -8,8 +8,7 @@ export function useNewNoteShortcut() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (isTypingTarget(e.target) || document.querySelector('[aria-modal="true"]')) return;
-      const { status, view } = useNotes.getState();
-      if (status !== 'ready' || view !== 'notes') return;
+      if (useNotes.getState().status !== 'ready') return;
       e.preventDefault();
       void useNotes.getState().createNote();
     };

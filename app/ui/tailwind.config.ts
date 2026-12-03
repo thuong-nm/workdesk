@@ -32,10 +32,11 @@ export default {
     },
     // Typography is the generated `.wd-text-*` classes; no Tailwind size scale.
     fontSize: {},
+    // Same stacks as DESIGN.md → typography (Chinese falls back to the system's Simplified Chinese font).
     fontFamily: {
-      hand: ['Patrick Hand', 'Comic Sans MS', 'cursive'],
-      body: ['Nunito', 'Segoe UI', 'sans-serif'],
-      mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+      hand: ['Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'cursive'],
+      body: ['Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'sans-serif'],
+      mono: ['JetBrains Mono', 'ui-monospace', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'monospace'],
     },
     fontWeight: { normal: '400', semibold: '600' },
     maxWidth: ({ theme }) => ({ ...theme('spacing'), none: 'none', full: '100%' }),

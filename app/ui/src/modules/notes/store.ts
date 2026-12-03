@@ -1,7 +1,7 @@
 // Notes module state (Zustand). All data comes from `@/lib/api`.
 //
 // Saving never loses typing: the body autosaves while you type (debounced), and pending changes are flushed before
-// switching notes or views, before trash / export, and when the module goes away. Saves of one note run one after the
+// switching notes, before trash / export, and when the module goes away. Saves of one note run one after the
 // other, and text typed here that the database has not confirmed yet wins over anything a save or a reload (MCP,
 // sync) brings back — until it is saved; then the last writer wins.
 import { create } from 'zustand';
@@ -14,7 +14,6 @@ export const SEARCH_DEBOUNCE_MS = 200;
 export const SAVE_DEBOUNCE_MS = 800;
 
 type Status = 'idle' | 'loading' | 'ready' | 'error';
-export type NotesView = 'notes' | 'trash';
 type Editable = Pick<Note, 'title' | 'body' | 'pinned'>;
 
 export interface NotesState {
@@ -23,8 +22,7 @@ export interface NotesState {
   /** Live notes matching the search, in list order (pinned first, then most recently edited). */
   notes: Note[];
   search: string;
-  view: NotesView;
-  /** The open note (Notes view); kept while you visit other modules. */
+  /** The open note; kept while you visit other modules. */
   selectedId: string | null;
   /** Latest known copy of it (the search may hide it from the list); null while loading or once gone. */
   selected: Note | null;
@@ -34,12 +32,6 @@ export interface NotesState {
   /** A new note whose title gets the focus, text selected. */
   focusTitleId: string | null;
 
-  trash: Note[];
-  trashStatus: Status;
-  trashError: string | null;
-  /** The open note in the Trash view. */
-  trashSelectedId: string | null;
-
   load: () => Promise<void>;
   /** Silent reload (data-changed): no loading flash, text being edited stays. */
   reload: () => Promise<void>;
@@ -48,9 +40,7 @@ export interface NotesState {
   reloadList: () => Promise<void>;
   setSearch: (text: string) => void;
   clearSearch: () => void;
-  setView: (view: NotesView) => void;
   select: (id: string | null) => void;
-  selectTrash: (id: string | null) => void;
   titleFocused: () => void;
 
   createNote: () => Promise<Note | null>;
@@ -65,11 +55,8 @@ export interface NotesState {
   deleteNote: (id: string) => Promise<void>;
   exportNote: (id: string) => Promise<void>;
   importFiles: () => Promise<void>;
-
-  loadTrash: () => Promise<void>;
-  restoreNote: (id: string, reopen?: boolean) => Promise<void>;
-  purgeNote: (id: string) => Promise<void>;
-  emptyTrash: () => Promise<void>;
+  /** Undo of a delete: brings the note back and opens it. (The trash itself is the app's Trash view, ./trash.ts.) */
+  restoreNote: (id: string) => Promise<void>;
 }
 
 const filterOf = (search: string): NoteFilter => (search.trim() ? { text: search.trim() } : {});
@@ -218,16 +205,11 @@ export const useNotes = create<NotesState>((set, get) => {
     error: null,
     notes: [],
     search: '',
-    view: 'notes',
     selectedId: null,
     selected: null,
     selectedGone: false,
     saveState: {},
     focusTitleId: null,
-    trash: [],
-    trashStatus: 'idle',
-    trashError: null,
-    trashSelectedId: null,
 
     load: async () => {
       set({ status: 'loading', error: null });
@@ -250,12 +232,11 @@ export const useNotes = create<NotesState>((set, get) => {
     },
 
     reload: async () => {
-      const { status, view, trashStatus } = get();
+      const { status } = get();
       if (status === 'idle') return; // never shown: it loads when opened
       if (status !== 'ready') return get().load();
       await get().reloadList();
       await refreshSelected();
-      if (view === 'trash' || trashStatus !== 'idle') void get().loadTrash();
     },
 
     resetForProfile: () => {
@@ -299,13 +280,6 @@ export const useNotes = create<NotesState>((set, get) => {
       void get().reloadList();
     },
 
-    setView: (view) => {
-      if (view === get().view) return;
-      void get().flush();
-      set({ view });
-      if (view === 'trash') void get().loadTrash();
-    },
-
     select: (id) => {
       if (id === get().selectedId) return;
       void get().flush();
@@ -313,7 +287,6 @@ export const useNotes = create<NotesState>((set, get) => {
       set({ selectedId: id, selected: note, selectedGone: false });
       if (id && !note) void refreshSelected();
     },
-    selectTrash: (id) => set({ trashSelectedId: id }),
     titleFocused: () => set({ focusTitleId: null }),
 
     createNote: async () => {
@@ -325,7 +298,6 @@ export const useNotes = create<NotesState>((set, get) => {
         const searching = !!get().search.trim();
         clearTimeout(searchTimer);
         set((s) => ({
-          view: 'notes',
           search: '',
           notes: sortNotes([note, ...s.notes.filter((n) => n.id !== note.id)]),
           selectedId: note.id,
@@ -426,12 +398,11 @@ export const useNotes = create<NotesState>((set, get) => {
           return {
             notes,
             ...(s.selectedId === id && { selectedId: next?.id ?? null, selected: next, selectedGone: false }),
-            ...(s.trashStatus !== 'idle' && { trash: [note, ...s.trash.filter((t) => t.id !== id)] }),
           };
         });
         toast({
           title: S.notes.movedToTrash(displayTitle(note.title)),
-          action: { label: S.notes.undo, onClick: () => void get().restoreNote(id, true) },
+          action: { label: S.notes.undo, onClick: () => void get().restoreNote(id) },
         });
       } catch (e) {
         toastError(S.notes.deleteFailed, e);
@@ -460,7 +431,7 @@ export const useNotes = create<NotesState>((set, get) => {
         const imported = await api.notesImport(paths);
         if (ep !== epoch) return;
         clearTimeout(searchTimer);
-        set({ search: '', view: 'notes' });
+        set({ search: '' });
         await get().reloadList();
         if (imported[0]) get().select(imported[0].id);
         toast({ title: S.notes.imported(imported.length) });
@@ -469,62 +440,15 @@ export const useNotes = create<NotesState>((set, get) => {
       }
     },
 
-    loadTrash: async () => {
-      set({ trashStatus: get().trashStatus === 'ready' ? 'ready' : 'loading', trashError: null });
+    restoreNote: async (id) => {
       const ep = epoch;
       try {
-        const trash = await api.notesListTrash();
+        await api.notesRestore(id);
         if (ep !== epoch) return;
-        set((s) => ({
-          trash,
-          trashStatus: 'ready',
-          trashSelectedId: s.trashSelectedId && trash.some((t) => t.id === s.trashSelectedId) ? s.trashSelectedId : null,
-        }));
-      } catch (e) {
-        if (ep === epoch) set({ trashStatus: 'error', trashError: errorMessage(e) });
-      }
-    },
-
-    restoreNote: async (id, reopen = false) => {
-      const ep = epoch;
-      try {
-        const note = await api.notesRestore(id);
-        if (ep !== epoch) return;
-        set((s) => ({
-          trash: s.trash.filter((t) => t.id !== id),
-          trashSelectedId: s.trashSelectedId === id ? null : s.trashSelectedId,
-        }));
         await get().reloadList();
-        const open = () => {
-          get().setView('notes');
-          get().select(id);
-        };
-        if (reopen) open();
-        else toast({ title: S.notes.restored(displayTitle(note.title)), action: { label: S.notes.open, onClick: open } });
+        get().select(id);
       } catch (e) {
         toastError(S.notes.saveFailed, e);
-      }
-    },
-
-    purgeNote: async (id) => {
-      try {
-        await api.notesPurge(id);
-        set((s) => ({
-          trash: s.trash.filter((t) => t.id !== id),
-          trashSelectedId: s.trashSelectedId === id ? null : s.trashSelectedId,
-        }));
-      } catch (e) {
-        toastError(S.notes.deleteFailed, e);
-      }
-    },
-
-    emptyTrash: async () => {
-      try {
-        const n = await api.notesEmptyTrash();
-        set({ trash: [], trashSelectedId: null });
-        toast({ title: S.notes.emptied(n) });
-      } catch (e) {
-        toastError(S.notes.deleteFailed, e);
       }
     },
   };

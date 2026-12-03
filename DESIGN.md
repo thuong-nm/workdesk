@@ -37,22 +37,22 @@ colors:
   scrim: "#26221f59"           # modal backdrop (ink at 35 %)
 
 typography:
-  module-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.15 }
-  section-title: { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 22px, fontWeight: 400, lineHeight: 1.2 }
-  column-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 20px, fontWeight: 400, lineHeight: 1.2 }
-  label:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 17px, fontWeight: 400, lineHeight: 1.2 }
-  badge:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 15px, fontWeight: 400, lineHeight: 1.1 }
-  pencil-note:   { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 16px, fontWeight: 400, lineHeight: 1.2 }
-  card-title:    { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 15px, fontWeight: 600, lineHeight: 1.35 }
-  body:          { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 14px, fontWeight: 400, lineHeight: 1.5 }
-  body-strong:   { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 14px, fontWeight: 600, lineHeight: 1.5 }
-  caption:       { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 12px, fontWeight: 400, lineHeight: 1.4 }
-  initials:      { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 11px, fontWeight: 600, lineHeight: 1 }
-  prose:         { fontFamily: "'Nunito', 'Segoe UI', sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.6 }
-  prose-h1:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.2 }
-  prose-h2:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 23px, fontWeight: 400, lineHeight: 1.25 }
-  prose-h3:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', cursive", fontSize: 19px, fontWeight: 400, lineHeight: 1.3 }
-  code:          { fontFamily: "'JetBrains Mono', ui-monospace, monospace", fontSize: 13px, fontWeight: 400, lineHeight: 1.5 }
+  module-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.15 }
+  section-title: { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 22px, fontWeight: 400, lineHeight: 1.2 }
+  column-title:  { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 20px, fontWeight: 400, lineHeight: 1.2 }
+  label:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 17px, fontWeight: 400, lineHeight: 1.2 }
+  badge:         { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 15px, fontWeight: 400, lineHeight: 1.1 }
+  pencil-note:   { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 16px, fontWeight: 400, lineHeight: 1.2 }
+  card-title:    { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 15px, fontWeight: 600, lineHeight: 1.35 }
+  body:          { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 14px, fontWeight: 400, lineHeight: 1.5 }
+  body-strong:   { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 14px, fontWeight: 600, lineHeight: 1.5 }
+  caption:       { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 12px, fontWeight: 400, lineHeight: 1.4 }
+  initials:      { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 11px, fontWeight: 600, lineHeight: 1 }
+  prose:         { fontFamily: "'Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.6 }
+  prose-h1:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 28px, fontWeight: 400, lineHeight: 1.2 }
+  prose-h2:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 23px, fontWeight: 400, lineHeight: 1.25 }
+  prose-h3:      { fontFamily: "'Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', cursive", fontSize: 19px, fontWeight: 400, lineHeight: 1.3 }
+  code:          { fontFamily: "'JetBrains Mono', ui-monospace, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace", fontSize: 13px, fontWeight: 400, lineHeight: 1.5 }
 
 # Hand-drawn shapes: the browser scales these radii down proportionally to the box, which is what makes the edge
 # look drawn. Items pick sketch-1..4 by a hash of their id (stable per item, varied across the board).
@@ -292,6 +292,12 @@ simulating the browser's `unicode-range` selection): **all three families have e
 combining marks U+0302, U+0306, U+031B used by decomposed (NFD) input, so the UI normalises every string to NFC at
 the API boundary (`src/lib/api.ts`). No fallback font was needed.
 
+Chinese (the UI is also in Simplified Chinese, and content can be): none of the three families has CJK glyphs, and a
+CJK webfont would add megabytes per weight, so every stack falls back to the system's Simplified Chinese font —
+`PingFang SC` (macOS), `Microsoft YaHei` (Windows), `Noto Sans CJK SC` (Linux, package `fonts-noto-cjk` or similar;
+without a CJK font Linux shows boxes). Latin letters and digits keep the bundled family. Naming the SC fonts also
+keeps Han characters from taking Japanese glyph shapes when the surrounding text is not tagged Chinese.
+
 | Style (`wd-text-*`) | Family | Size / line-height | Weight | Use |
 |---|---|---|---|---|
 | `module-title` | Patrick Hand | 28 / 1.15 | 400 | module name in the header ("Board", "Settings") |
@@ -314,14 +320,14 @@ letter-spacing tricks; no rotated text.
 
 ## Layout
 
-- **App shell**: sidebar (`spacing.sidebar` = 212px, the notebook spine) + main area. The sidebar lists the
-  registered modules, then Settings at the bottom.
-- **Module header**: `module-title` on the left, view switch (Board / Trash), search, filters; the single primary
-  button ("New task") on the right. 16px gutters.
+- **App shell**: sidebar (`spacing.sidebar` = 212px, the notebook spine) + main area. The sidebar holds the app
+  name with the notification bell beside it, the registered modules, then Trash and Settings at the bottom.
+- **Module header**: `module-title` on the left (on the board, the board switcher), search, filters, sort; the
+  single primary button ("New task") on the right. 16px gutters.
 - **Board**: columns side by side, `spacing.column` = 288px wide, 16px gap, the row scrolls horizontally. Each
   column scrolls vertically on its own. The board area shows a 20px dot grid (`ink-faint`).
 - **Detail panel**: right side sheet, `spacing.panel` = 640px (wide enough for a description to read as prose),
-  full height, slides over the board.
+  full height, slides over the board (160 ms in; 150 ms out when another task takes its place).
 - **Dialogs**: centred, `spacing.dialog` = 440px wide, scrim behind.
 - **Prose**: max 720px.
 - Spacing scale (4px base): 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, plus widths 128–288 for fields and
@@ -361,7 +367,14 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Task card** — the wash of its column's role (`tint-<role>`; plain `surface` in a `pencil` column such as
   Pending), so a card's colour says where it stands at a glance; while dragged it takes the wash of the column it
   is over. 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content: title
-  (`card-title`, up to 3 lines), then a row: type badge (one swash, the card's only highlighter), source
+  (`card-title`, up to 3 lines), then the **field chips** (custom fields marked "Show on card" that have a value, in
+  field order, wrapping: `caption` text, 1.5px `ink-muted` outline, `swash` radius, no fill, so they read on every
+  wash in both themes; a select / multi-select option is its status dot + name — a dot, not a swash, so the type
+  badge stays the card's only highlighter; a ticked checkbox is a rough ✓ + the field name; a date reads like the due
+  date; number / text / link are "Name: value" with the name in `ink-muted`, truncated; the full value in the
+  tooltip), then a row: type badge (one swash, the card's only highlighter), due date when set
+  (a 12px rough calendar icon + the short localised day, "12 Dec" — with the year when it isn't this year — in
+  `caption`, `ink-muted`; never coloured, no overdue state yet; the start date stays in the panel), source
   (`caption`, `ink-muted`, hostname + link icon when it is a URL), assignee avatars on the right (max 3, then
   "+n"). Hover lifts 1px with `shadow-sketch-lift`; active presses to `shadow-sketch-press`. While dragging, the
   overlay copy tilts 2° and the original slot becomes a dashed `ink-faint` outline. At rest a card is never rotated.
@@ -369,7 +382,11 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Column** — `surface-sunken`, no full border, `sketch-2` corners. Header: status dot (role fill + ink outline),
   name in `column-title`, a rough.js underline under the name, the count beside it as a `pencil-note` in
   `ink-muted` ("3", or "2 / 5" when a filter hides cards), "+" and "⋯" icon buttons. Empty column: a small rough
-  arrow + handwritten hint.
+  arrow + handwritten hint. A done column (its ⋯ menu: "Done column", whose tasks get no due-date reminders) shows
+  a small rough check after its name. A column renders its first N cards in the current sort (N = "Tasks shown" in its ⋯ menu:
+  1–500, default 20, kept on this computer per column); a `pencil-note` "Loading more…" at its foot renders the next
+  N when it scrolls into view, and filters, search, sort or a board change start again at N. The count always covers
+  every card, rendered or not.
 - **Buttons** — primary: `ink` fill, `on-ink` label (`label` style), sketch border, hard shadow; exactly one per
   screen ("New task" on the board; a modal dialog counts as its own screen, so "Create task" in the quick-create
   dialog is primary while the scrim covers the board). Secondary: `surface`, ink border, hard shadow. Quiet (icon) buttons: no
@@ -384,11 +401,87 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Chips (assignees input)** — `surface`, 1.5px ink outline, `swash` radius, × to remove; typing a new name and
   pressing Enter creates the person.
 - **Detail panel** — right sheet, `surface`, `sheet` radius (wobbly left edge), `shadow-sketch`; fields stacked with `label`
-  captions; autosave on blur; Delete (→ Trash) at the bottom as a destructive secondary button.
+  captions; autosave on blur; Delete (→ Trash) at the bottom as a destructive secondary button. Order: Title; Type |
+  Column; **Start date | Due date** (side by side: native date fields in the ruled-line input look, the browser's own
+  picker; empty clears; each saves alone on blur or Enter; a half-typed date keeps the saved one; the start date's
+  picker stops at the due date and the other way round; a core error — e.g. the start after the due date — shows as
+  the usual error toast and the field goes back to the saved day); the task's **custom fields**; Source; Assignees;
+  Description; Updates; created / updated captions + Delete.
+  - *Custom fields* (Notion-like properties) — one row per active field, in the order set in Settings: on the left
+    the kind's rough icon (16px) + the name in `body`, `ink-muted`, 160px wide; on the right the value, saved on its
+    own. Text / number / link: the ruled-line input (blur or Enter saves, empty clears, "Empty" placeholder; a number
+    that isn't one goes back); a link gets a quiet open-link button (system browser). Date: the same native date field
+    as the task dates. Checkbox: a rough checkbox (unticked is saved as "no", not as empty). Select: the chosen option
+    as a type-badge swash in a ruled-line trigger with the chevron; a popover lists the options as swashes (✓ on the
+    chosen one) and **Clear**. Multi-select: every option as a small `swash` chip — chosen ones on their
+    `highlight-<role>` with an ink outline, the others a dashed `ink-muted` outline — click toggles. A value that is
+    not saved goes back, with the error toast. Under the rows a quiet "+ Add field" link opens Settings → Board →
+    Fields.
+  - *Closing.* Escape, the × button, or a press anywhere outside the sheet (board, columns, header, sidebar). A press
+    on a card does not close it: a click opens that card instead, a press + move is a drag and changes nothing. Presses
+    in things drawn elsewhere for the moment — dialogs, popovers, menus, toasts (`data-layer`) — keep it open, and a
+    modal dialog over the board shields it entirely. The field being edited saves first (it is blurred before the
+    panel closes or switches), so no edit is lost. After an outside press focus stays where the press put it; after
+    Escape / × it returns to the card.
+  - *Switching.* With the panel open, clicking another card slides the old sheet out to the right (150 ms, fades),
+    then the new one slides in (the usual 160 ms). Clicking the open card does nothing. With
+    `prefers-reduced-motion: reduce` the switch is instant (no slide either way).
+  - *Updates* (below the description) — the task's timeline. On top a composer: a multi-line field with the editor's
+    full sketch border ("What happened? Ctrl+Enter adds it."), under it **When** (`pencil-note` label + a
+    `datetime-local` ruled-line field that shows the current time until changed) and **Add update** (small
+    secondary button — the screen's primary stays "New task"; disabled while the text is empty); Ctrl/Cmd+Enter adds.
+    An unsent text is kept per task while the app runs. Below, the entries newest first on a timeline: a 1.5px
+    `ink-muted` rule with a `blob` dot (1.5px ink outline, `surface` fill) per entry; each entry shows its moment
+    ("12 Dec 2026, 14:30", localised) and the author when there is one ("· Trâm") as a `pencil-note` in `ink-muted`,
+    then the text in `body` (plain text, line breaks kept). Click (or Enter) edits in place: the When field and the
+    text field; Enter or leaving both saves (only what changed), Shift+Enter is a new line, Escape cancels without
+    closing the panel. A quiet trash button deletes at once; the toast "Update deleted" offers Undo. No updates: one
+    `ink-muted` line, "No updates yet".
 - **Dialogs** — `surface`, `sketch-2`, `shadow-sketch`, title in `section-title`; Escape closes; focus is trapped
   and returns to the opener.
+- **Board switcher** — the board's `module-title` is a button: the current board's name and a hand-drawn chevron.
+  Its menu (`surface`, sketch border, hard shadow) lists "My board", then the projects, each with a people icon and
+  its member count as a `pencil-note` ("not synced yet" while unregistered), the current one on a
+  `highlight-yellow` swash; then "New project…" and, for a project, "Share & settings…". In the local profile the
+  menu holds only "My board" and a `pencil-note` that projects need sign-in, linking to Settings → Account.
+- **Share & settings dialog** — the project's name (owner: editable), Members (avatar, name, email, role as a
+  `pencil-note`, × for the owner to remove an editor), "Invited, not joined yet" (address, when, × to cancel), then
+  for the owner "Invite by email" with an `ink-muted` note that Workdesk sends no email; at the foot "Delete
+  project…" (destructive; confirmed by typing the name) for the owner, "Leave project" (destructive, warns that
+  unsynced changes are lost) for an editor. Command errors are shown verbatim (D3); `offline` reads "needs a connection".
+- **New project / Move to project dialogs** — one field (the name) or one choice (the target board) and a primary
+  button; moving says the original goes to this board's trash.
+- **Sort control** (board header, after the type / assignee filters) — "Sort by" as a `pencil-note` in `ink-muted`,
+  then a select in the filters' look (ruled line, hand-drawn chevron, 128px): **Due date** (default), Title, Created,
+  Updated, Manual, then a "Fields" group with the active custom fields that have one value to order by (number, date,
+  text, link, select, checkbox — not multi-select): tasks with a value first, ascending (numbers, days, text like
+  titles, select in option order, ticked before unticked), then the ones without, newest update first. Stored as
+  `field:<id>`; while that field is deleted or unknown the board sorts by due date (the stored choice stays, so
+  restoring the field brings it back). It orders the cards inside every column: due date = dated tasks soonest first, then the rest by
+  last update, newest first; title = A→Z, Vietnamese-aware, ignoring case and accents; created / updated = newest
+  first; ties by drag order, then id. Manual is the drag order. The choice belongs to this computer (localStorage
+  `workdesk.board.sort`), not to the account. In a sorted mode cards don't make room while one is dragged inside its
+  own column (a drop there changes nothing and the card returns to its sorted place); dropped in another column the
+  card moves there and the sort decides where it shows. Manual drags work as always; keyboard drags follow the same
+  rules. Search and filters work with every sort.
 - **Sidebar** — `surface-sunken` with a 2px ink right edge and a column of punched "holes" (ink-faint rings) like a
   notebook spine. Items: rough icon + `label`; the selected item gets a `highlight-yellow` swash behind the label.
+  No sync state here: it lives in Settings → Account, and a problem the user must act on comes through the bell.
+- **Notification bell** — a quiet icon button beside the app name (on top when the sidebar is narrow) with a
+  `highlight-red` count badge ("9+" at most). It opens a popover (≈380px, `surface`, sketch border, hard shadow):
+  "Notifications" in `section-title`, "Mark all as read" (quiet, disabled when nothing is new), and tabs All /
+  Invitations / Updates / Due, each with its count (current tab on a `highlight-yellow` swash). Rows: a rough
+  icon, a `highlight-red` "New" mark while unread, the text in `body`, details as `pencil-note`s (time, board, the
+  column as its badge, the due day). Invitations have Join / Decline (secondary; Decline confirms); Due groups
+  Overdue / Today / Tomorrow and a row opens its task; Updates show "Update ready" with "Restart now" (primary) and
+  the release notes as Markdown, about five lines with "Show more". Each tab has its own empty state. New
+  invitations also raise one toast ("2 new invitations", with View).
+- **Trash** (sidebar, above Settings) — `module-title` "Trash", chips All / Board / Notes with counts (the current
+  chip on a `highlight-yellow` swash; one chip per registered trash source), a search field, and "Empty trash"
+  (destructive secondary) on the right. Rows are sketch cards in a centred column: kind icon, title, a one-line
+  snippet, then "‹board or Notes› · deleted ‹when›" as a `pencil-note`; Restore (secondary) and Delete forever
+  (destructive secondary). A click unfolds a read-only preview under a dashed rule. Emptying confirms with the
+  count and warns when shared projects' items are among them.
 - **Focus** — keyboard focus is always a 2px **dashed** `ink` outline, offset 2px (`:focus-visible`).
 - **Empty / error / loading states** — a small rough.js drawing (≈ 96px), one handwritten sentence
   (`section-title`), an optional `body` detail in `ink-muted`, and one action button. Never a blank area.
@@ -416,6 +509,15 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Settings** — `module-title` plus a row of tabs (Account, Appearance, one per module with settings, Claude, About)
   styled like the board's Board / Trash switch: `label` text, the selected tab on a `highlight-yellow` swash; a dashed
   `ink-faint` rule under the row. Tabs follow the ARIA tabs pattern (arrow keys, Home / End).
+- **Fields** (Settings → Board, after Types) — the board's custom task fields, one row each: the kind's rough icon
+  (20px), the name as a ruled-line input (rename on blur or Enter; empty puts the name back), the kind as a
+  `pencil-note` (wide screens), **Options ⌄** for select kinds (a fixed slot so the names line up), a **Show on card**
+  switch, quiet ↑ / ↓ to reorder, a quiet trash. Options open under the row behind a dashed `ink-faint` rule: each
+  option is a status dot (click → the palette swatches), its name (rename on blur), × to remove, and "New option" +
+  **Add option**; new options take the next palette role in turn. Every option change saves the whole list. Under the
+  list: name + kind + **Add field** (secondary); the core's refusal (50 fields at most, a name already used) shows
+  under the name in `danger`. Delete asks first ("Its values are kept"); deleted fields sit in a collapsed
+  "Deleted fields (n)" list with **Restore**, which brings the field and its values back.
 - **Theme picker** (Settings → Appearance) — a radio group of three small boards drawn with the real tokens of each
   theme (System is split down the middle); the selected one gets an `ink` frame, the hard shadow and the label swash.
 
@@ -442,7 +544,7 @@ Do
 - Keep text on highlighters `on-highlight` (ink).
 - Pick `sketch-N` by id hash for data items so each item keeps its shape across renders.
 - Draw doodles with rough.js using a fixed `seed` and memoise the generated paths.
-- Respect `prefers-reduced-motion`: no lift, no press offset, no 2° tilt, no drawing animations.
+- Respect `prefers-reduced-motion`: no lift, no press offset, no 2° tilt, no drawing animations, no panel slides.
 - Give every icon button an `aria-label`; keep focus visible.
 - Normalise strings to NFC (Vietnamese).
 

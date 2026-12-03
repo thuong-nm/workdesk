@@ -351,6 +351,26 @@
     overflow: hidden;
   }
 
+  /* The notification bell's popover: about 380px wide, never taller than the window. */
+  .notification-panel {
+    width: min(calc(var(--wd-space-72) + var(--wd-space-24)), calc(100vw - var(--wd-space-24)));
+    max-height: calc(100vh - var(--wd-space-24));
+  }
+  /* Release notes in the panel: compact prose, about five lines until "Show more". */
+  .release-note .prose-sketch {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .release-note .prose-sketch p,
+  .release-note .prose-sketch ul,
+  .release-note .prose-sketch ol {
+    margin: 0 0 var(--wd-space-2);
+  }
+  .release-note-clamped {
+    max-height: 7.5em;
+    overflow: hidden;
+  }
+
   /* Drawing in rough illustrations (loading spinner). */
   @media (prefers-reduced-motion: no-preference) {
     .draw-loop path {
@@ -372,6 +392,10 @@
     .slide-in-right {
       animation: wd-slide-in 160ms ease-out;
     }
+    /* The task panel making way for another task (it then slides in again with the new one). */
+    .slide-out-right {
+      animation: wd-slide-out 150ms ease-in forwards;
+    }
   }
   @keyframes wd-slide-in {
     from {
@@ -381,6 +405,16 @@
     to {
       transform: none;
       opacity: 1;
+    }
+  }
+  @keyframes wd-slide-out {
+    from {
+      transform: none;
+      opacity: 1;
+    }
+    to {
+      transform: translateX(var(--wd-space-6));
+      opacity: 0;
     }
   }
 }

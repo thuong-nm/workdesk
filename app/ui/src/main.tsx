@@ -10,9 +10,20 @@ import './styles/themes.css';
 import './index.css';
 import { App } from './App';
 import { initTheme } from './stores/theme';
+import { initLocale, useLocale } from './stores/locale';
+
+/**
+ * Components read `S` while rendering, so a language switch renders the app again from scratch. What is on screen
+ * survives: the view, the Settings tab and the data live in stores, not in the components.
+ */
+function Root() {
+  const locale = useLocale((s) => s.locale);
+  return <App key={locale} />;
+}
 
 async function boot() {
   initTheme();
+  initLocale();
   // Browser-only preview (`pnpm dev` opened in a normal browser): fake the Rust side with in-memory data.
   // Dead code in production builds and never active inside Tauri.
   if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
@@ -21,7 +32,7 @@ async function boot() {
   }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      <Root />
     </StrictMode>,
   );
 }

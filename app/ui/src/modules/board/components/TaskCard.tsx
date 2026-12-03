@@ -2,8 +2,12 @@ import { memo, type HTMLAttributes, type Ref } from 'react';
 import type { Color, Task } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { ROLE_CARD, asUrl, sketchRadius } from '@/lib/sketch';
-import { AvatarStack, TypeBadge } from '@/components/ui/Marks';
+import { formatDay, formatDayLong } from '@/lib/dates';
+import { S } from '@/lib/strings';
+import { AvatarStack, StatusDot, TypeBadge } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
+import { useBoard } from '../store';
+import { cardChips, type CardChip } from '../fields';
 
 export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
   task: Task;
@@ -17,14 +21,47 @@ export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
   cardRef?: Ref<HTMLDivElement>;
 }
 
+const CHIP = 'wd-text-caption inline-flex min-w-0 max-w-full items-center gap-1 rounded-swash border-thin border-ink-muted px-1h text-ink';
+
+/** A custom field on the card: an option (its colour as a dot), a ticked checkbox, or "Name: value". */
+function FieldChip({ chip }: { chip: CardChip }) {
+  if (chip.kind === 'option') {
+    return (
+      <span className={CHIP} title={chip.title}>
+        <StatusDot color={chip.color} />
+        <span className="truncate">{chip.name}</span>
+      </span>
+    );
+  }
+  if (chip.kind === 'check') {
+    return (
+      <span className={CHIP} title={chip.title}>
+        <Icon name="check" className="size-3" />
+        <span className="truncate">{chip.name}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={CHIP} title={chip.title}>
+      <span className="shrink-0 text-ink-muted">{chip.name}:</span>
+      <span className="truncate">{chip.value}</span>
+    </span>
+  );
+}
+
 function sourceLabel(source: string) {
   const url = asUrl(source);
   return url ? { text: url.hostname.replace(/^www\./, '') + (url.pathname.length > 1 ? url.pathname : ''), isUrl: true } : { text: source, isUrl: false };
 }
 
-/** Task card: title, type badge, source, assignee initials. Borders are CSS (one of 4 shapes by id hash). */
+/**
+ * Task card: title, the custom fields shown on cards, then type badge, due date, source, assignee initials. Borders
+ * are CSS (one of 4 shapes by id hash).
+ */
 export const TaskCard = memo(function TaskCard({ task, color, overlay, placeholder, selected, cardRef, className, ...rest }: TaskCardProps) {
   const source = task.source.trim() ? sourceLabel(task.source.trim()) : null;
+  const fields = useBoard((s) => s.fields);
+  const chips = cardChips(task, fields);
   return (
     <div
       ref={cardRef}
@@ -41,10 +78,24 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
     >
       <div className={cn(placeholder && 'invisible')}>
         <p className="wd-text-card-title line-clamp-3 break-words">{task.title}</p>
-        {(task.typeName || source || task.assignees.length > 0) && (
+        {chips.length > 0 && (
+          <div className="mt-1h flex flex-wrap gap-1">
+            {chips.map((c) => (
+              <FieldChip key={c.key} chip={c} />
+            ))}
+          </div>
+        )}
+        {(task.typeName || task.dueDate || source || task.assignees.length > 0) && (
           <div className="mt-2 flex items-center gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {task.typeName && task.typeColor && <TypeBadge name={task.typeName} color={task.typeColor} className="shrink-0" />}
+              {task.dueDate && (
+                <span className="wd-text-caption flex shrink-0 items-center gap-1 text-ink-muted" title={S.task.dueOn(formatDayLong(task.dueDate))}>
+                  <Icon name="calendar" className="size-3 shrink-0" />
+                  <span className="sr-only">{S.task.due} </span>
+                  <time dateTime={task.dueDate}>{formatDay(task.dueDate)}</time>
+                </span>
+              )}
               {source && (
                 <span className="wd-text-caption flex min-w-0 items-center gap-1 text-ink-muted" title={task.source}>
                   {source.isUrl && <Icon name="external" className="size-3 shrink-0" />}

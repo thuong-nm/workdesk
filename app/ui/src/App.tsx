@@ -3,12 +3,16 @@ import { api } from '@/lib/api';
 import { MODULES, findModule } from '@/modules';
 import { useApp } from '@/stores/app';
 import { useAccount } from '@/stores/account';
+import { useProjects } from '@/stores/projects';
 import { useToasts } from '@/stores/toasts';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Toaster } from '@/components/ui/Toaster';
 import { UpdateBanner } from '@/components/update/UpdateBanner';
 import { UpdateScheduler } from '@/components/update/UpdateScheduler';
 import { SettingsView } from '@/settings/SettingsView';
+import { TrashView } from '@/trash/TrashView';
+import { useTrash } from '@/trash/store';
+import { notificationsForProfile, startNotifications, useNotifications } from '@/notifications/store';
 import { ErrorBoundary } from '@/components/states/ErrorBoundary';
 
 /** Subscribes to a Tauri event through `api`; the returned cleanup also works before `listen` has resolved. */
@@ -29,29 +33,45 @@ function onProfileChanged() {
   useToasts.setState((s) => ({ toasts: s.toasts.filter((t) => !t.action) }));
   void useApp.getState().reloadForProfile();
   void useAccount.getState().load();
+  void useProjects.getState().resetForProfile();
+  useTrash.getState().reset();
+  notificationsForProfile();
 }
 
-/** App shell: sidebar of registered modules + the selected module (or Settings). */
+/** Another process wrote to the database: every module reloads, and so do the trash and the bell's due tasks. */
+function onDataChanged() {
+  MODULES.forEach((m) => m.onDataChanged?.());
+  void useTrash.getState().reload();
+  void useNotifications.getState().loadDue();
+}
+
+/** App shell: sidebar of registered modules + the selected module (or Trash, or Settings). */
 export function App() {
   const view = useApp((s) => s.view);
 
   useEffect(() => {
     void useApp.getState().loadSettings();
     void useAccount.getState().load();
+    void useProjects.getState().load();
   }, []);
+  useEffect(() => startNotifications(), []);
 
   // Another process (the MCP server, or a sync that pulled changes) wrote to the database: every module reloads.
-  useEffect(() => subscribe(api.onDataChanged(() => MODULES.forEach((m) => m.onDataChanged?.()))), []);
+  useEffect(() => subscribe(api.onDataChanged(onDataChanged)), []);
   useEffect(() => subscribe(api.onProfileChanged(onProfileChanged)), []);
   useEffect(() => subscribe(api.onSyncStatus((s) => useAccount.getState().setSync(s))), []);
+  // A sync or the MCP server changed the projects or the invitations (the board follows the current project).
+  useEffect(() => subscribe(api.onProjectsChanged((state) => useProjects.getState().apply(state))), []);
 
-  const Module = view.kind === 'module' ? (findModule(view.id) ?? MODULES[0]).Component : null;
+  const View = view.kind === 'module' ? (findModule(view.id) ?? MODULES[0]).Component : view.kind === 'trash' ? TrashView : SettingsView;
 
   return (
     <div className="flex h-full bg-canvas text-ink">
       <Sidebar />
       <main className="relative min-w-0 flex-1 overflow-hidden">
-        <ErrorBoundary resetKey={view.kind === 'module' ? view.id : view.kind}>{Module ? <Module /> : <SettingsView />}</ErrorBoundary>
+        <ErrorBoundary resetKey={view.kind === 'module' ? view.id : view.kind}>
+          <View />
+        </ErrorBoundary>
       </main>
       <Toaster />
       <UpdateBanner />

@@ -24,41 +24,29 @@ beforeEach(() => {
 const nav = () => screen.getByRole('navigation', { name: 'Modules' });
 const status = (patch: Partial<SyncStatus>): SyncStatus => ({ ...fx.syncIdle(), ...patch });
 
-describe('sidebar sync indicator', () => {
-  it('stays out of the way while signed out', async () => {
-    render(<App />);
-    await screen.findByText('Sửa lỗi tiếng Việt');
-    await waitFor(() => expect(mockApi.accountStatus).toHaveBeenCalled());
-    expect(within(nav()).queryByRole('button', { name: /^Sync:/ })).toBeNull();
-  });
-
-  it('follows workdesk://sync-status and opens Settings → Account', async () => {
+describe('sidebar', () => {
+  it('has no sync indicator: the state is in Settings → Account, problems in the bell', async () => {
     mockApi.accountStatus.mockResolvedValue(fx.signedIn);
     mockApi.syncStatus.mockResolvedValue(fx.syncIdle());
     render(<App />);
-    const indicator = await within(nav()).findByRole('button', { name: 'Sync: Synced just now. Open account settings' });
-    expect(indicator).toHaveAttribute('title', 'Sync: Synced just now. Open account settings');
+    await screen.findByText('Sửa lỗi tiếng Việt');
     await waitFor(() => expect(mocks.syncStatusHandler).toBeTypeOf('function'));
-
-    act(() => mocks.syncStatusHandler!(status({ state: 'syncing' })));
-    expect(indicator).toHaveAccessibleName('Sync: Syncing. Open account settings');
-
-    act(() => mocks.syncStatusHandler!(status({ state: 'offline', lastError: 'Could not connect.', lastErrorCode: 'offline' })));
-    expect(indicator).toHaveAccessibleName('Sync: Offline — changes are kept on this computer. Open account settings');
-    expect(within(indicator).getByText('Offline')).toBeInTheDocument();
-
     act(() => mocks.syncStatusHandler!(status({ state: 'error', lastError: 'The server is having trouble.', lastErrorCode: 'server' })));
-    expect(indicator).toHaveAccessibleName('Sync: Error: The server is having trouble. Open account settings');
-    expect(indicator).toHaveAttribute('data-sync-state', 'error');
+    expect(within(nav()).queryByRole('button', { name: /^Sync/ })).toBeNull();
+    expect(within(nav()).getByRole('button', { name: /^Notifications/ })).toBeInTheDocument();
+  });
 
-    // Settings were last left on another tab: the indicator still opens Account.
-    act(() => useApp.setState({ settingsTab: 'about' }));
-    fireEvent.click(indicator);
-    const accountTab = screen.getByRole('tab', { name: 'Account' });
-    expect(accountTab).toHaveFocus();
-    expect(accountTab).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByText('tram@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Error: The server is having trouble.')).toBeInTheDocument();
+  it('lists Trash just above Settings and opens the Trash view', async () => {
+    render(<App />);
+    await screen.findByText('Sửa lỗi tiếng Việt');
+    const items = within(nav()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(items.slice(-2)).toEqual(['Trash', 'Settings']);
+
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Trash' }));
+    expect(within(nav()).getByRole('button', { name: 'Trash' })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeInTheDocument();
+    expect(mockApi.boardListTrashAll).toHaveBeenCalled();
+    expect(mockApi.notesListTrash).toHaveBeenCalled();
   });
 });
 
@@ -103,7 +91,6 @@ describe('profile switch (workdesk://profile-changed)', () => {
     expect(mockApi.accountStatus.mock.calls.length).toBe(before.account + 1);
     expect(mockApi.syncStatus.mock.calls.length).toBe(before.sync + 1);
     expect(useBoard.getState().filter.assignee).toBe('');
-    expect(await within(nav()).findByRole('button', { name: /^Sync:/ })).toBeInTheDocument();
   });
 
   it('ignores answers from the previous database that arrive after the switch', async () => {

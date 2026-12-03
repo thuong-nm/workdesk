@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent } from 'react';
 import { S } from '@/lib/strings';
 import { cn } from '@/lib/cn';
 import { THEME_PREFS, useTheme, type ThemePref } from '@/stores/theme';
+import { radioKeyTarget } from './radioKeys';
 
 /** One column of the miniature board: a highlighter swash for the name, then cards. */
 function MiniColumn({ cards, mark }: { cards: number; mark: string }) {
@@ -49,24 +50,15 @@ function Preview({ pref }: { pref: ThemePref }) {
   );
 }
 
-const KEY_STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-
 /** Settings → Appearance: System / Light / Dark, each shown as a small board in that theme. */
 export function AppearanceSection() {
   const pref = useTheme((s) => s.pref);
   const setPref = useTheme((s) => s.setPref);
   const refs = useRef<Partial<Record<ThemePref, HTMLButtonElement | null>>>({});
 
-  // Radio group keys: arrows move and select (wrapping), Home / End jump.
   const onKeyDown = (e: KeyboardEvent) => {
-    const i = THEME_PREFS.indexOf(pref);
-    let next: number | null = null;
-    if (e.key in KEY_STEP) next = (i + KEY_STEP[e.key] + THEME_PREFS.length) % THEME_PREFS.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = THEME_PREFS.length - 1;
-    if (next === null) return;
-    e.preventDefault();
-    const target = THEME_PREFS[next];
+    const target = radioKeyTarget(e, THEME_PREFS, pref);
+    if (target === null) return;
     setPref(target);
     refs.current[target]?.focus();
   };

@@ -4,13 +4,20 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import {
+  DATA_CHANGED_EVENT,
   DEFAULT_SERVER_URL,
   PROFILE_CHANGED_EVENT,
+  PROJECTS_CHANGED_EVENT,
   SYNC_STATUS_EVENT,
   type AccountStatus,
   type AccountUser,
   type Color,
   type Column,
+  type Field,
+  type FieldChanges,
+  type Invitation,
+  type FieldValue,
+  type NewField,
   type NewNote,
   type NewTask,
   type Note,
@@ -18,33 +25,51 @@ import {
   type NotePatch,
   type Person,
   type Position,
+  type Project,
+  type ProjectInvite,
+  type ProjectMember,
+  type ProjectsState,
   type SignInResult,
   type SyncStatus,
   type Task,
   type TaskFilter,
   type TaskPatch,
   type TaskType,
+  type TaskUpdate,
 } from '@/lib/api';
+
+/**
+ * `?mock=error|empty|slow` previews the designed error, empty and loading states; `signedin` starts signed in (with
+ * projects and an invitation); `offline` makes the projects' server calls fail like they do without a network;
+ * `many` fills Done with 45 more tasks (a long column draws its first 20, then more as it is scrolled).
+ * `&update` (with any of them) makes the first automatic update check find a new version, ready to install.
+ */
+const scenario = new URLSearchParams(location.search).get('mock');
+const updateReady = new URLSearchParams(location.search).has('update');
+/** The version the preview pretends to be (its release notes show in the notification bell). */
+const VERSION = '0.1.1';
 
 let seq = 100;
 const id = (p: string) => `${p}${++seq}`;
 const now = () => Date.now();
 
-const columns: Omit<Column, 'taskCount'>[] = [
+let columns: Omit<Column, 'taskCount'>[] = [
   ['Pending', 'pencil'],
   ['Inprocess', 'blue'],
   ['Waiting confirm', 'yellow'],
   ['Done', 'green'],
   ['Blocking', 'red'],
-].map(([name, color], i) => ({ id: `c${i + 1}`, name, color: color as Color, sortKey: String(i), createdAt: now(), updatedAt: now() }));
+].map(([name, color], i) => ({
+  id: `c${i + 1}`, name, color: color as Color, sortKey: String(i), done: name === 'Done', createdAt: now(), updatedAt: now(),
+}));
 
-const types: TaskType[] = [
+let types: TaskType[] = [
   { id: 't1', name: 'Bug', color: 'pink', sortKey: '0' },
   { id: 't2', name: 'Feature', color: 'blue', sortKey: '1' },
   { id: 't3', name: 'Họp', color: 'orange', sortKey: '2' },
   { id: 't4', name: 'Docs', color: 'green', sortKey: '3' },
 ];
-const people: Person[] = [
+let people: Person[] = [
   { id: 'p1', name: 'Đặng Thuỳ Trâm' },
   { id: 'p2', name: 'Nguyễn Văn An' },
   { id: 'p3', name: 'Claude' },
@@ -53,27 +78,200 @@ const people: Person[] = [
 interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assignees'> {
   assigneeIds: string[];
 }
-const rows: Row[] = [];
-const add = (title: string, col: string, typeId: string | null, source: string, assigneeIds: string[], description = '') =>
-  rows.push({ id: id('task'), title, columnId: col, typeId, source, description, assigneeIds, sortKey: '', createdAt: now(), updatedAt: now(), deleted: false });
-
-add('Sửa lỗi hiển thị tiếng Việt trong ô tìm kiếm', 'c1', 't1', 'https://github.com/example/workdesk/issues/12', ['p1'],
-  '## Mô tả\nKhi gõ **"Đặng Thuỳ Trâm ưỡn ẹo ở Huế"** thì kết quả không khớp.\n\n- [x] Tái hiện lỗi\n- [ ] Viết test\n- [ ] Sửa `normalize()`\n\nXem thêm https://unicode.org/reports/tr15/');
-add('Viết tài liệu cài đặt MCP', 'c1', 't4', 'Họp tuần', ['p3']);
-add('Prepare Q1 planning notes', 'c1', null, '', []);
-add('Kéo thả thẻ giữa các cột', 'c2', 't2', 'https://linear.app/example/issue/WD-7', ['p1', 'p2']);
-add('Review pull request #42 — hand-drawn borders', 'c2', 't2', 'github.com', ['p2', 'p3', 'p1', 'p3']);
-add('Họp với khách hàng về bản phát hành 0.2', 'c3', 't3', 'Email từ chị Lan', ['p2']);
-add('Chọn font viết tay hỗ trợ tiếng Việt', 'c4', 't4', '', ['p1']);
-add('Bảng màu tương phản ≥ 4.5:1', 'c4', null, 'DESIGN.md', []);
-add('Chờ chứng chỉ ký mã cho Windows', 'c5', 't1', 'https://learn.microsoft.com/', ['p2']);
-
-const trash: Row[] = [];
-const settings = new Map<string, string>();
-
-// Notes: Vietnamese and English, headings, task lists, code, links; one pinned, one in the trash.
+let rows: Row[] = [];
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
+/** A calendar day `days` from today, "YYYY-MM-DD" (local). */
+const dayFromToday = (days: number) => {
+  const d = new Date(now() + days * DAY);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+interface Extra {
+  description?: string;
+  startDate?: string;
+  dueDate?: string;
+  values?: Record<string, FieldValue>;
+  /** Created / updated that long ago. */
+  ago?: number;
+}
+const add = (title: string, col: string, typeId: string | null, source: string, assigneeIds: string[], x: Extra = {}) =>
+  rows.push({
+    id: id('task'), title, columnId: col, typeId, source, description: x.description ?? '', assigneeIds, sortKey: '',
+    startDate: x.startDate ?? null, dueDate: x.dueDate ?? null, values: x.values ?? {},
+    createdAt: now() - (x.ago ?? 0) - DAY, updatedAt: now() - (x.ago ?? 0), deleted: false,
+  });
+
+add('Sửa lỗi hiển thị tiếng Việt trong ô tìm kiếm', 'c1', 't1', 'https://github.com/example/workdesk/issues/12', ['p1'], {
+  startDate: dayFromToday(-2), dueDate: dayFromToday(3), ago: 20 * MIN,
+  values: { f1: 'o1', f2: 3, f3: ['o4', 'o5'], f4: true, f5: 'https://unicode.org/reports/tr15/' }, description: '## Mô tả\nKhi gõ **"Đặng Thuỳ Trâm ưỡn ẹo ở Huế"** thì kết quả không khớp.\n\n- [x] Tái hiện lỗi\n- [ ] Viết test\n- [ ] Sửa `normalize()`\n\nXem thêm https://unicode.org/reports/tr15/' });
+add('Viết tài liệu cài đặt MCP', 'c1', 't4', 'Họp tuần', ['p3'], { dueDate: dayFromToday(9), ago: 3 * DAY });
+add('Prepare Q1 planning notes', 'c1', null, '', [], { ago: 2 * 60 * MIN });
+add('Kéo thả thẻ giữa các cột', 'c2', 't2', 'https://linear.app/example/issue/WD-7', ['p1', 'p2'], {
+  dueDate: dayFromToday(1), ago: 5 * MIN, values: { f1: 'o2', f2: 5, f3: ['o4'], f7: 'Chị Lan' },
+});
+add('Review pull request #42 — hand-drawn borders', 'c2', 't2', 'github.com', ['p2', 'p3', 'p1', 'p3'], { ago: DAY });
+add('Họp với khách hàng về bản phát hành 0.2', 'c3', 't3', 'Email từ chị Lan', ['p2'], {
+  dueDate: dayFromToday(40), ago: 4 * DAY, values: { f1: 'o3', f6: dayFromToday(30) },
+});
+add('Chọn font viết tay hỗ trợ tiếng Việt', 'c4', 't4', '', ['p1'], { ago: 6 * DAY });
+add('Bảng màu tương phản ≥ 4.5:1', 'c4', null, 'DESIGN.md', [], { ago: 7 * DAY });
+add('Chờ chứng chỉ ký mã cho Windows', 'c5', 't1', 'https://learn.microsoft.com/', ['p2'], { dueDate: dayFromToday(-1), ago: 2 * DAY });
+if (scenario === 'many') {
+  for (let i = 1; i <= 45; i++) add(`Việc đã xong số ${i}`, 'c4', i % 3 ? null : 't4', '', i % 4 ? [] : ['p1'], { ago: 8 * DAY + i * 60 * MIN });
+}
+
+// Custom fields (like Notion properties). Values live on the rows; a deleted field keeps them.
+const field = (fid: string, name: string, kind: Field['kind'], showOnCard: boolean, options: Field['options'] = []): Field => ({
+  id: fid, name, kind, options, showOnCard, sortKey: fid, deleted: false, createdAt: now(), updatedAt: now(),
+});
+let fields: Field[] = [
+  field('f1', 'Priority', 'select', true, [
+    { id: 'o1', name: 'High', color: 'red' },
+    { id: 'o2', name: 'Medium', color: 'orange' },
+    { id: 'o3', name: 'Low', color: 'green' },
+  ]),
+  field('f2', 'Estimate (h)', 'number', true),
+  field('f3', 'Area', 'multi_select', false, [
+    { id: 'o4', name: 'Giao diện', color: 'blue' },
+    { id: 'o5', name: 'Rust', color: 'orange' },
+    { id: 'o6', name: 'Docs', color: 'pencil' },
+  ]),
+  field('f4', 'Reviewed', 'checkbox', true),
+  field('f5', 'Spec', 'url', false),
+  field('f6', 'Release', 'date', true),
+  field('f7', 'Customer', 'text', false),
+  { ...field('f8', 'Old estimate', 'number', false), deleted: true },
+];
+const FIELD_LIMIT = 50;
+const findField = (key: string) => {
+  const f = fields.find((x) => x.id === key || x.name.toLowerCase() === String(key).toLowerCase());
+  if (!f) throw err('not_found', 'No field with that id or name.');
+  return f;
+};
+const checkFieldName = (name: unknown, self?: Field): string => {
+  const v = typeof name === 'string' ? name.trim() : '';
+  if (!v) throw err('invalid', 'A field needs a name.');
+  if (fields.some((f) => f !== self && !f.deleted && f.name.toLowerCase() === v.toLowerCase())) {
+    throw err('invalid', `There is already a field named “${v}”. Pick another name.`);
+  }
+  return v;
+};
+/** The value as stored, or null (= empty, removed from the task). Rejects what doesn't fit the kind. */
+function checkValue(f: Field, value: FieldValue): FieldValue {
+  if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) return null;
+  const bad = () => err('invalid', `That is not a valid value for “${f.name}” (${f.kind.replace('_', '-')}).`);
+  switch (f.kind) {
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw bad();
+      return value;
+    case 'checkbox':
+      if (typeof value !== 'boolean') throw bad();
+      return value;
+    case 'select':
+      if (typeof value !== 'string' || !f.options.some((o) => o.id === value)) throw bad();
+      return value;
+    case 'multi_select':
+      if (!Array.isArray(value) || value.some((v) => !f.options.some((o) => o.id === v))) throw bad();
+      return f.options.filter((o) => value.includes(o.id)).map((o) => o.id);
+    case 'date':
+      if (typeof value !== 'string') throw bad();
+      return parseDate(f.name, value);
+    default:
+      if (typeof value !== 'string') throw bad();
+      return value.trim() || null;
+  }
+}
+/** A row's values as the UI sees them: active fields only, options that still exist. */
+const liveValues = (r: Row): Record<string, FieldValue> => {
+  const out: Record<string, FieldValue> = {};
+  for (const f of fields) {
+    if (f.deleted) continue;
+    let v = r.values[f.id];
+    if (f.kind === 'select' && !f.options.some((o) => o.id === v)) v = null;
+    if (f.kind === 'multi_select' && Array.isArray(v)) v = v.filter((id) => f.options.some((o) => o.id === id));
+    if (v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0)) out[f.id] = v;
+  }
+  return out;
+};
+
+// Task dates (docs/ipc.md): "YYYY-MM-DD", a real day; the start never after the due date. Same messages as the core.
+const DATE_EXAMPLE = '2026-03-14';
+const daysIn = (y: number, m: number) => [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1] ?? 0;
+function parseDate(field: string, value: string | undefined): string | null {
+  const v = (value ?? '').trim();
+  if (!v) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    throw err('invalid', `${field} "${v}" is not a date in the format YYYY-MM-DD (e.g. ${DATE_EXAMPLE}): a calendar day, without a time.`);
+  }
+  const [y, m, d] = v.split('-').map(Number);
+  if (y === 0 || m < 1 || m > 12 || d < 1 || d > daysIn(y, m)) {
+    throw err('invalid', `${field} "${v}" is not a real day. Use the format YYYY-MM-DD (e.g. ${DATE_EXAMPLE}).`);
+  }
+  return v;
+}
+function checkOrder(start: string | null, due: string | null) {
+  if (start && due && start > due) {
+    throw err('invalid', `The start date (${start}) is after the due date (${due}). Pick a start date on or before the due date, or a later due date.`);
+  }
+}
+
+// Task updates (timeline): plain text up to 10 000 characters, a moment in a sensible range.
+interface UpdateRow extends TaskUpdate {
+  deleted: boolean;
+}
+let taskUpdates: UpdateRow[] = [];
+const UPDATE_TEXT_LIMIT = 10_000;
+const AT_MIN = Date.UTC(1970, 0, 1);
+const AT_MAX = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+const checkUpdateText = (text: unknown): string => {
+  const v = typeof text === 'string' ? text.trim() : '';
+  if (!v) throw err('invalid', 'An update needs some text: write what happened.');
+  if ([...v].length > UPDATE_TEXT_LIMIT) throw err('invalid', `An update can hold up to 10 000 characters (this one has ${[...v].length}). Shorten it or split it in two.`);
+  return v;
+};
+const checkAt = (at: unknown): number => {
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < AT_MIN || at > AT_MAX) {
+    throw err('invalid', 'That date and time is out of range. Pick a moment between the years 1970 and 9999.');
+  }
+  return Math.round(at);
+};
+const updateView = (u: UpdateRow): TaskUpdate => {
+  const { deleted: _deleted, ...rest } = u;
+  return rest;
+};
+const findUpdate = (key: string) => {
+  const u = taskUpdates.find((x) => x.id === key);
+  if (!u) throw err('not_found', 'No update with that id.');
+  return u;
+};
+const addUpdate = (taskId: string, text: string, at: number, author = ''): UpdateRow => {
+  const u = { id: id('upd'), taskId, at, text, author, createdAt: now(), updatedAt: now(), deleted: false };
+  taskUpdates.push(u);
+  return u;
+};
+addUpdate(rows[0].id, 'Tái hiện được lỗi trên Windows với bộ gõ Unikey (NFD).', now() - 26 * 60 * MIN, 'Đặng Thuỳ Trâm');
+addUpdate(rows[0].id, 'Đã gửi bản sửa thử cho An kiểm tra.\nCòn thiếu test cho chuỗi có dấu kép.', now() - 3 * 60 * MIN, 'Đặng Thuỳ Trâm');
+addUpdate(rows[0].id, 'Called the customer: the bug only shows in the search box, not in titles.', now() - 2 * DAY);
+
+let trash: Row[] = [];
+const settings = new Map<string, string>();
+/** When each trashed task went to the trash (`TrashedTask.trashedAt`), by task id, on every board. */
+const trashedAt = new Map<string, number>();
+const toTrash = (r: Row, ago = 0) => {
+  rows.splice(rows.indexOf(r), 1);
+  r.deleted = true;
+  trash.unshift(r);
+  trashedAt.set(r.id, now() - ago);
+};
+add('Thử bảng màu cũ cho chế độ tối', 'c2', 't2', 'DESIGN.md', ['p1'], {
+  ago: 3 * DAY,
+  description: 'Bảng màu thử nghiệm, **đã thay** bằng bảng màu đêm mới.\n\n- [x] Đo độ tương phản\n- [ ] Chụp màn hình',
+});
+toTrash(rows[rows.length - 1], 2 * 60 * MIN);
+add('Old onboarding checklist', 'c1', 't4', '', [], { ago: 9 * DAY, description: 'Replaced by the MCP setup guide in Settings → Claude.' });
+toTrash(rows[rows.length - 1], 4 * DAY);
+
+// Notes: Vietnamese and English, headings, task lists, code, links; one pinned, one in the trash.
 const note = (title: string, body: string, ago: number, pinned = false): Note => ({
   id: id('note'), title, body, pinned, createdAt: now() - ago - 3 * DAY, updatedAt: now() - ago, deleted: false,
 });
@@ -167,6 +365,7 @@ const view = (r: Row): Task => {
     typeName: t?.name ?? null,
     typeColor: t?.color ?? null,
     assignees: assigneeIds.map((pid) => people.find((p) => p.id === pid)!).filter(Boolean),
+    values: liveValues(r),
   };
 };
 const colView = (c: Omit<Column, 'taskCount'>): Column => ({ ...c, taskCount: rows.filter((r) => r.columnId === c.id).length });
@@ -230,6 +429,8 @@ const syncStatus = (state?: SyncStatus['state']): SyncStatus => ({
 const switchProfile = (user: AccountUser | null) => {
   account.user = user;
   account.lastSyncAt = user ? now() : null;
+  // The local profile has the personal board only.
+  if (!user) showBoard(PERSONAL);
   void emit(PROFILE_CHANGED_EVENT);
   void emit(SYNC_STATUS_EVENT, syncStatus());
 };
@@ -291,8 +492,362 @@ function handleAccount(cmd: string, a: Args): unknown {
   }
 }
 
+// Projects (shared boards). Each board has its own columns, tasks, types, people, fields and updates; the `let`
+// bindings above point at the current one (`showBoard`). Membership commands answer at once and the change "arrives
+// with the next sync": applied a moment later and announced with workdesk://projects-changed, like the app.
+interface BoardData {
+  columns: typeof columns;
+  rows: Row[];
+  trash: Row[];
+  types: TaskType[];
+  people: Person[];
+  fields: Field[];
+  taskUpdates: UpdateRow[];
+}
+const PERSONAL = 'w-me';
+const ME: AccountUser = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+const HA = { userId: 'u9', name: 'Phạm Thu Hà', email: 'ha@example.com' };
+const AN = { userId: 'u2', name: 'Nguyễn Văn An', email: 'an@example.com' };
+const boards = new Map<string, BoardData>([[PERSONAL, { columns, rows, trash, types, people, fields, taskUpdates }]]);
+let currentBoard = PERSONAL;
+
+function showBoard(boardId: string) {
+  const b = boards.get(boardId) ?? boards.get(PERSONAL)!;
+  currentBoard = boards.has(boardId) ? boardId : PERSONAL;
+  ({ columns, rows, trash, types, people, fields, taskUpdates } = b);
+}
+
+/** A new board with the default columns and types; `seed` adds tasks to it (it is current while seeding). */
+function newBoard(boardId: string, seed?: () => void): BoardData {
+  const b: BoardData = {
+    columns: [
+      ['Pending', 'pencil'],
+      ['Inprocess', 'blue'],
+      ['Waiting confirm', 'yellow'],
+      ['Done', 'green'],
+      ['Blocking', 'red'],
+    ].map(([name, color], i) => ({
+      id: id('c'), name, color: color as Color, sortKey: String(i), done: name === 'Done', createdAt: now(), updatedAt: now(),
+    })),
+    rows: [],
+    trash: [],
+    types: [
+      { id: id('t'), name: 'Bug', color: 'pink', sortKey: '0' },
+      { id: id('t'), name: 'Feature', color: 'blue', sortKey: '1' },
+    ],
+    people: [],
+    fields: [],
+    taskUpdates: [],
+  };
+  boards.set(boardId, b);
+  if (seed) {
+    const back = currentBoard;
+    showBoard(boardId);
+    seed();
+    showBoard(back);
+  }
+  return b;
+}
+
+const member = (m: { userId: string; name: string; email: string }, role: ProjectMember['role'], joinedAt: number): ProjectMember => ({ ...m, role, joinedAt });
+type MockProject = Omit<Project, 'current'>;
+const projects: MockProject[] = [
+  {
+    id: 'w-web', name: 'Website relaunch', personal: false, role: 'owner', ownerId: ME.id, registered: true,
+    members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now() - 30 * DAY), member(AN, 'editor', now() - 20 * DAY)],
+    invites: [{ email: 'lan@example.com', invitedAt: now() - 2 * DAY }],
+  },
+  {
+    id: 'w-design', name: 'Nhóm thiết kế', personal: false, role: 'editor', ownerId: HA.userId, registered: true,
+    members: [member(HA, 'owner', now() - 60 * DAY), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now() - 10 * DAY), member(AN, 'editor', now() - 5 * DAY)],
+    invites: [],
+  },
+];
+newBoard('w-web', () => {
+  const [an] = personIds(['Nguyễn Văn An']);
+  add('Thiết kế lại trang chủ', columns[1].id, types[1].id, 'Figma', [an], { dueDate: dayFromToday(4), ago: 30 * MIN });
+  add('Viết nội dung trang Giới thiệu', columns[0].id, null, '', [], { ago: DAY });
+  add('Đo tốc độ tải trang', columns[3].id, types[0].id, 'https://pagespeed.web.dev/', [an], { ago: 3 * DAY });
+  add('Gửi bản phác thảo cho khách hàng', columns[2].id, null, 'Email', [an], { dueDate: dayFromToday(0), ago: 2 * 60 * MIN });
+  add('Banner khuyến mãi cũ', columns[0].id, types[1].id, '', [an], { ago: 5 * DAY, description: 'Không dùng nữa: chiến dịch đã kết thúc.' });
+  toTrash(rows[rows.length - 1], DAY);
+});
+newBoard('w-design', () => {
+  const [ha] = personIds(['Phạm Thu Hà']);
+  add('Bộ icon vẽ tay cho bản 0.3', columns[1].id, types[1].id, '', [ha], { ago: 2 * 60 * MIN });
+  add('Chọn bảng màu cho chế độ tối', columns[0].id, null, 'DESIGN.md', [], { ago: 2 * DAY });
+});
+let invitations: Invitation[] = [
+  { projectId: 'w-q1', projectName: 'Kế hoạch Q1', invitedByName: HA.name, invitedByEmail: HA.email, invitedAt: now() - 3 * 60 * MIN },
+];
+
+const personalProject = (): Project => ({
+  id: PERSONAL, name: 'Personal', personal: true, role: 'owner', ownerId: account.user ? ME.id : '',
+  members: [], invites: [], registered: !!account.user, current: currentBoard === PERSONAL,
+});
+const listProjects = (): Project[] => [
+  personalProject(),
+  ...(account.user ? projects.map((p) => ({ ...p, current: p.id === currentBoard })) : []),
+];
+const projectsState = (): ProjectsState => ({ projects: listProjects(), invitations: account.user ? invitations : [] });
+const needsAccount = () => {
+  if (!account.user) throw err('needs_account', 'Projects need a Workdesk account. Sign in (Settings → Account) to create, share or join one.');
+};
+/** `?mock=offline`: every server call fails like it does without a network. */
+const online = () => {
+  if (scenario === 'offline') throw err('offline', "Can't reach the Workdesk server. Check your connection and try again.");
+};
+const findProject = (key: string): MockProject => {
+  const k = String(key).toLowerCase();
+  const p = projects.find((x) => x.id === key || x.name.toLowerCase() === k);
+  if (!p) throw err('not_found', `No project “${key}”. Your projects: ${projects.map((x) => x.name).join(', ') || 'none'}.`);
+  return p;
+};
+const ownerOnly = (p: MockProject) => {
+  if (p.role !== 'owner') {
+    const owner = p.members.find((m) => m.role === 'owner')?.name ?? 'its owner';
+    throw err('not_owner', `Only ${owner}, the owner of “${p.name}”, can do that.`);
+  }
+};
+const checkProjectName = (name: unknown, self?: MockProject): string => {
+  const v = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  if (!v) throw err('invalid', 'A project needs a name.');
+  if ([...v].length > 100) throw err('invalid', `A project name can have up to 100 characters (this one has ${[...v].length}).`);
+  if (v.toLowerCase() === 'personal' || projects.some((p) => p !== self && p.name.toLowerCase() === v.toLowerCase())) {
+    throw err('invalid', `There is already a board named “${v}”. Pick another name.`);
+  }
+  return v;
+};
+/** The server's answer arrives with the next sync: apply it in a moment and announce it. */
+function afterSync(apply: () => void, ms = 900) {
+  setTimeout(() => {
+    const before = currentBoard;
+    apply();
+    if (!projects.some((p) => p.id === currentBoard)) showBoard(PERSONAL);
+    void emit(PROJECTS_CHANGED_EVENT, structuredClone(projectsState()));
+    if (before !== currentBoard) void emit(DATA_CHANGED_EVENT);
+  }, ms);
+}
+const dropProject = (projectId: string) => {
+  const i = projects.findIndex((p) => p.id === projectId);
+  if (i >= 0) projects.splice(i, 1);
+  boards.delete(projectId);
+};
+/** Dev console: `__workdeskMock.removeMe('w-design')` plays "the owner removed you" for the browser preview. */
+(globalThis as Record<string, unknown>).__workdeskMock = {
+  removeMe: (projectId: string) => afterSync(() => dropProject(projectId), 0),
+};
+
+function moveTaskToProject(taskKey: string, projectKey: string): Task {
+  needsAccount();
+  const targetId = projectKey === PERSONAL || String(projectKey).toLowerCase() === 'personal' ? PERSONAL : findProject(projectKey).id;
+  if (targetId === currentBoard) throw err('invalid', 'The task is already on that board. Pick another project.');
+  if (trash.some((r) => r.id === taskKey)) throw err('invalid', 'That task is in the trash. Restore it before moving it.');
+  const r = rows.find((x) => x.id === taskKey);
+  if (!r) throw err('not_found', 'No task with that id.');
+  const from = { columns, types, people, fields, taskUpdates };
+  const colName = from.columns.find((c) => c.id === r.columnId)?.name.toLowerCase();
+  const type = from.types.find((t) => t.id === r.typeId);
+  const names = r.assigneeIds.map((pid) => from.people.find((p) => p.id === pid)?.name).filter((n): n is string => !!n);
+  const updates = from.taskUpdates.filter((u) => u.taskId === r.id && !u.deleted);
+  const values = Object.entries(r.values);
+  // Into the target board.
+  const back = currentBoard;
+  showBoard(targetId);
+  const col = columns.find((c) => c.name.toLowerCase() === colName) ?? findCol('Pending') ?? columns[0];
+  let typeId: string | null = null;
+  if (type) {
+    let t = types.find((x) => x.name.toLowerCase() === type.name.toLowerCase());
+    if (!t) types.push((t = { id: id('t'), name: type.name, color: type.color, sortKey: String(types.length) }));
+    typeId = t.id;
+  }
+  const copy: Row = { ...r, id: id('task'), columnId: col.id, typeId, assigneeIds: personIds(names), values: {}, deleted: false };
+  for (const [fid, v] of values) {
+    const f = from.fields.find((x) => x.id === fid);
+    const g = f && fields.find((x) => !x.deleted && x.kind === f.kind && x.name.toLowerCase() === f.name.toLowerCase());
+    if (f && g) copy.values[g.id] = v;
+  }
+  place(rows, copy, { kind: 'top' }, (x) => x.columnId === col.id);
+  updates.forEach((u) => addUpdate(copy.id, u.text, u.at, u.author));
+  const result = view(copy);
+  showBoard(back);
+  // The original goes to this board's trash.
+  toTrash(r);
+  return result;
+}
+
+function handleProjects(cmd: string, a: Args): unknown {
+  switch (cmd) {
+    case 'projects_list':
+      return listProjects();
+    case 'projects_current':
+      return listProjects().find((p) => p.current)!;
+    case 'projects_set_current': {
+      const key = String(a.project);
+      const target = key === PERSONAL || key.toLowerCase() === 'personal' ? PERSONAL : account.user ? findProject(key).id : null;
+      if (!target) throw err('not_found', 'This computer only has your own board. Sign in to see your projects.');
+      showBoard(target);
+      return listProjects().find((p) => p.current)!;
+    }
+    case 'projects_invitations':
+      return account.user ? invitations : [];
+  }
+  needsAccount();
+  switch (cmd) {
+    case 'projects_create': {
+      const name = checkProjectName(a.name);
+      const p: MockProject = {
+        id: id('w'), name, personal: false, role: 'owner', ownerId: ME.id, registered: false,
+        members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now())], invites: [],
+      };
+      projects.push(p);
+      newBoard(p.id);
+      if (scenario !== 'offline') afterSync(() => (p.registered = true), 1500);
+      return { ...p, current: false };
+    }
+    case 'projects_rename': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      p.name = checkProjectName(a.name, p);
+      return { ...p, current: p.id === currentBoard };
+    }
+    case 'projects_delete': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      if (!p.registered) {
+        dropProject(p.id);
+        if (currentBoard === p.id) showBoard(PERSONAL);
+        return null;
+      }
+      online();
+      afterSync(() => dropProject(p.id));
+      return null;
+    }
+    case 'projects_invite': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      if (!p.registered) throw err('invalid', `“${p.name}” has not reached the server yet; a sync was asked for. Try again in a few seconds.`);
+      const email = String(a.email ?? '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err('invalid', `“${a.email}” is not an email address. Use the address they sign in to Google with.`);
+      if (p.members.some((m) => m.email.toLowerCase() === email)) throw err('invalid', `${email} is already a member of “${p.name}”.`);
+      online();
+      const invite: ProjectInvite = p.invites.find((i) => i.email === email) ?? { email, invitedAt: now() };
+      afterSync(() => (p.invites = [...p.invites.filter((i) => i.email !== email), invite]));
+      return invite;
+    }
+    case 'projects_cancel_invite': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      online();
+      afterSync(() => (p.invites = p.invites.filter((i) => i.email !== String(a.email).toLowerCase())));
+      return null;
+    }
+    case 'projects_remove_member': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      const k = String(a.member).toLowerCase();
+      const m = p.members.find((x) => x.userId === a.member || x.email.toLowerCase() === k || x.name.toLowerCase() === k);
+      if (!m) throw err('not_found', `“${a.member}” is not a member of “${p.name}”. Members: ${p.members.map((x) => x.name).join(', ')}.`);
+      if (m.role === 'owner') throw err('invalid', 'The owner cannot be removed. Delete the project instead.');
+      online();
+      afterSync(() => (p.members = p.members.filter((x) => x !== m)));
+      return null;
+    }
+    case 'projects_leave': {
+      const p = findProject(a.project);
+      if (p.role === 'owner') throw err('invalid', `You own “${p.name}”: delete it instead of leaving it.`);
+      online();
+      afterSync(() => dropProject(p.id));
+      return null;
+    }
+    case 'projects_join': {
+      const k = String(a.project).toLowerCase();
+      const inv = invitations.find((i) => i.projectId === a.project || i.projectName.toLowerCase() === k);
+      if (!inv) throw err('not_found', 'That invitation is no longer pending.');
+      online();
+      afterSync(() => {
+        invitations = invitations.filter((i) => i !== inv);
+        projects.push({
+          id: inv.projectId, name: inv.projectName, personal: false, role: 'editor', ownerId: HA.userId, registered: true,
+          members: [member(HA, 'owner', inv.invitedAt), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now())], invites: [],
+        });
+        newBoard(inv.projectId, () => {
+          add('Chốt mục tiêu quý', columns[0].id, null, 'Họp đầu quý', [], { dueDate: dayFromToday(7) });
+          add('Ngân sách quảng cáo', columns[1].id, null, '', personIds(['Phạm Thu Hà']), { ago: DAY });
+        });
+      }, 1200);
+      return null;
+    }
+    case 'projects_decline':
+      online();
+      afterSync(() => (invitations = invitations.filter((i) => i.projectId !== a.project && i.projectName !== a.project)));
+      return null;
+    default:
+      throw err('invalid', `Mock backend: unknown command ${cmd}`);
+  }
+}
+
+/** The boards of the open database: the personal one, and the projects when signed in. */
+const boardIds = () => [PERSONAL, ...(account.user ? projects.map((p) => p.id) : [])];
+/** Runs `fn` with board `key` (id or name) as the current one, like the commands that take `project`. */
+function onBoard<T>(key: string, fn: () => T): T {
+  const k = String(key);
+  const target = k === PERSONAL || k.toLowerCase() === 'personal' ? PERSONAL : (needsAccount(), findProject(k).id);
+  const back = currentBoard;
+  showBoard(target);
+  try {
+    return fn();
+  } finally {
+    showBoard(back);
+  }
+}
+const trashBoard = (boardId: string) => {
+  const p = projects.find((x) => x.id === boardId);
+  return p ? { id: p.id, name: p.name, personal: false, role: p.role } : { id: PERSONAL, name: 'Personal', personal: true, role: 'owner' as const };
+};
+/** `board_list_trash_all`: every board's trash, newest trashed first. */
+const trashAll = () =>
+  boardIds()
+    .flatMap((b) => onBoard(b, () => trash.map((r) => ({ task: view(r), board: trashBoard(b), trashedAt: trashedAt.get(r.id) ?? r.updatedAt }))))
+    .sort((x, y) => y.trashedAt - x.trashedAt || (x.task.id < y.task.id ? -1 : 1));
+/** `notifications_due`: tasks due on or before `until` on every board, not in a done column. */
+function dueTasks(today: string, until: string) {
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (!day.test(today ?? '') || !day.test(until ?? '')) throw err('invalid', 'today and until must be dates in the format YYYY-MM-DD.');
+  return boardIds()
+    .flatMap((b, order) =>
+      onBoard(b, () =>
+        ordered()
+          .filter((r) => r.dueDate && r.dueDate <= until && !columns.find((c) => c.id === r.columnId)?.done)
+          .map((r) => {
+            const c = columns.find((x) => x.id === r.columnId)!;
+            const board = trashBoard(b);
+            return {
+              order,
+              task: {
+                id: r.id, title: r.title, dueDate: r.dueDate!, startDate: r.startDate,
+                when: r.dueDate! < today ? 'overdue' : r.dueDate === today ? 'today' : 'upcoming',
+                columnId: c.id, columnName: c.name, columnColor: c.color,
+                projectId: board.id, projectName: board.name, personal: board.personal, role: board.role,
+              },
+            };
+          }),
+      ),
+    )
+    .sort((x, y) => (x.task.dueDate < y.task.dueDate ? -1 : x.task.dueDate > y.task.dueDate ? 1 : x.order - y.order))
+    .map((x) => x.task);
+}
+
 function handle(cmd: string, a: Args): unknown {
   if (cmd.startsWith('account_') || cmd.startsWith('sync_')) return handleAccount(cmd, a);
+  if (cmd.startsWith('projects_')) return handleProjects(cmd, a);
+  if (cmd === 'board_move_task_to_project') return moveTaskToProject(a.task, a.project);
+  if (cmd === 'board_list_trash_all') return trashAll();
+  if (cmd === 'notifications_due') return dueTasks(a.today, a.until);
+  // The Trash view acts on a task of any board.
+  if (a.project && ['board_restore_task', 'board_purge_task', 'board_empty_trash'].includes(cmd)) {
+    return onBoard(a.project, () => handle(cmd, { ...a, project: undefined }));
+  }
   switch (cmd) {
     case 'board_list_columns':
       return columns.map(colView);
@@ -313,11 +868,14 @@ function handle(cmd: string, a: Args): unknown {
     case 'board_create_task': {
       const input = a.input as NewTask;
       if (!input.title?.trim()) throw err('invalid', 'A task needs a title.');
+      const startDate = parseDate('Start date', input.startDate);
+      const dueDate = parseDate('Due date', input.dueDate);
+      checkOrder(startDate, dueDate);
       const col = findCol(input.column ?? 'Pending') ?? columns[0];
       const r: Row = {
         id: id('task'), title: input.title.trim(), columnId: col.id, typeId: input.taskType ? (findType(input.taskType)?.id ?? null) : null,
         source: input.source ?? '', description: input.description ?? '', assigneeIds: personIds(input.assignees ?? []),
-        sortKey: '', createdAt: now(), updatedAt: now(), deleted: false,
+        sortKey: '', startDate, dueDate, values: {}, createdAt: now(), updatedAt: now(), deleted: false,
       };
       place(rows, r, input.position ?? { kind: 'top' }, (x) => x.columnId === col.id);
       return view(r);
@@ -326,6 +884,12 @@ function handle(cmd: string, a: Args): unknown {
       const r = rows.find((x) => x.id === a.task);
       if (!r) throw err('not_found', 'No task with that id.');
       const p = a.patch as TaskPatch;
+      // Validate everything before changing anything.
+      const startDate = p.startDate !== undefined ? parseDate('Start date', p.startDate) : r.startDate;
+      const dueDate = p.dueDate !== undefined ? parseDate('Due date', p.dueDate) : r.dueDate;
+      checkOrder(startDate, dueDate);
+      r.startDate = startDate;
+      r.dueDate = dueDate;
       if (p.title !== undefined) r.title = p.title;
       if (p.taskType !== undefined) r.typeId = p.taskType ? (findType(p.taskType)?.id ?? null) : null;
       if (p.source !== undefined) r.source = p.source;
@@ -342,22 +906,26 @@ function handle(cmd: string, a: Args): unknown {
       return view(r);
     }
     case 'board_delete_task': {
-      const i = rows.findIndex((x) => x.id === a.task);
-      const [r] = rows.splice(i, 1);
-      r.deleted = true;
-      trash.unshift(r);
+      const r = rows.find((x) => x.id === a.task);
+      if (!r) throw err('not_found', 'No task with that id.');
+      toTrash(r);
       return view(r);
     }
     case 'board_restore_task': {
       const i = trash.findIndex((x) => x.id === a.task);
+      if (i < 0) throw err('not_found', 'No task with that id in the trash.');
       const [r] = trash.splice(i, 1);
       r.deleted = false;
-      rows.push(r);
+      trashedAt.delete(r.id);
+      place(rows, r, { kind: 'top' }, (x) => x.columnId === r.columnId);
       return view(r);
     }
-    case 'board_purge_task':
-      trash.splice(trash.findIndex((x) => x.id === a.task), 1);
+    case 'board_purge_task': {
+      const i = trash.findIndex((x) => x.id === a.task);
+      if (i < 0) throw err('not_found', 'Only tasks in the trash can be deleted for good.');
+      trash.splice(i, 1);
       return null;
+    }
     case 'board_list_trash':
       return trash.map(view);
     case 'board_empty_trash': {
@@ -366,7 +934,7 @@ function handle(cmd: string, a: Args): unknown {
       return n;
     }
     case 'board_create_column': {
-      const c = { id: id('c'), name: a.name, color: (a.color ?? 'pencil') as Color, sortKey: '', createdAt: now(), updatedAt: now() };
+      const c = { id: id('c'), name: a.name, color: (a.color ?? 'pencil') as Color, sortKey: '', done: false, createdAt: now(), updatedAt: now() };
       place(columns, c, a.position ?? { kind: 'bottom' }, () => true);
       return colView(c);
     }
@@ -378,6 +946,13 @@ function handle(cmd: string, a: Args): unknown {
     case 'board_set_column_color': {
       const c = findCol(a.column)!;
       c.color = a.color;
+      return colView(c);
+    }
+    case 'board_set_column_done': {
+      const c = findCol(a.column);
+      if (!c) throw err('not_found', 'No column with that id or name.');
+      c.done = !!a.done;
+      c.updatedAt = now();
       return colView(c);
     }
     case 'board_move_column': {
@@ -478,6 +1053,82 @@ function handle(cmd: string, a: Args): unknown {
       return people;
     case 'board_list_sources':
       return [...new Set(rows.map((r) => r.source).filter(Boolean))];
+    case 'board_list_fields':
+      return fields.filter((f) => a.includeDeleted || !f.deleted);
+    case 'board_create_field': {
+      const input = a.input as NewField;
+      if (fields.filter((f) => !f.deleted).length >= FIELD_LIMIT) {
+        throw err('invalid', `A board can have up to ${FIELD_LIMIT} fields. Delete one you no longer use first.`);
+      }
+      const f = field(id('f'), checkFieldName(input.name), input.kind, false, (input.options ?? []).map((o) => ({ id: id('o'), ...o })));
+      fields.push(f);
+      return f;
+    }
+    case 'board_update_field': {
+      const f = findField(a.field);
+      const c = a.changes as FieldChanges;
+      const name = c.name !== undefined ? checkFieldName(c.name, f) : f.name;
+      if (c.options) f.options = c.options.map((o) => ({ id: o.id ?? id('o'), name: o.name.trim(), color: o.color }));
+      if (c.showOnCard !== undefined) f.showOnCard = c.showOnCard;
+      f.name = name;
+      f.updatedAt = now();
+      return f;
+    }
+    case 'board_move_field': {
+      const f = findField(a.field);
+      place(fields, f, a.position, () => true);
+      return f;
+    }
+    case 'board_delete_field':
+      findField(a.field).deleted = true;
+      return null;
+    case 'board_restore_field': {
+      const f = findField(a.field);
+      checkFieldName(f.name, f);
+      f.deleted = false;
+      return f;
+    }
+    case 'board_set_field_value': {
+      const r = rows.find((x) => x.id === a.task);
+      if (!r) throw err('not_found', 'No task with that id.');
+      const f = findField(a.field);
+      if (f.deleted) throw err('invalid', `The field “${f.name}” is deleted. Restore it first.`);
+      const v = checkValue(f, a.value as FieldValue);
+      if (v === null) delete r.values[f.id];
+      else r.values[f.id] = v;
+      r.updatedAt = now();
+      return v;
+    }
+    case 'board_list_task_updates': {
+      const r = rows.find((x) => x.id === a.task) ?? trash.find((x) => x.id === a.task);
+      if (!r) throw err('not_found', 'No task with that id.');
+      return taskUpdates
+        .filter((u) => u.taskId === r.id && !u.deleted)
+        .sort((x, y) => y.at - x.at || y.createdAt - x.createdAt)
+        .map(updateView);
+    }
+    case 'board_add_task_update': {
+      const r = rows.find((x) => x.id === a.task);
+      if (!r) throw err('not_found', 'No task with that id.');
+      const text = checkUpdateText(a.text);
+      const at = a.at === undefined || a.at === null ? now() : checkAt(a.at);
+      return updateView(addUpdate(r.id, text, at, account.user?.name ?? ''));
+    }
+    case 'board_update_task_update': {
+      const u = findUpdate(a.update);
+      const text = a.text === undefined || a.text === null ? u.text : checkUpdateText(a.text);
+      const at = a.at === undefined || a.at === null ? u.at : checkAt(a.at);
+      Object.assign(u, { text, at, updatedAt: now() });
+      return updateView(u);
+    }
+    case 'board_delete_task_update':
+      findUpdate(a.update).deleted = true;
+      return null;
+    case 'board_restore_task_update': {
+      const u = findUpdate(a.update);
+      u.deleted = false;
+      return updateView(u);
+    }
     case 'search':
       return [];
     case 'settings_get':
@@ -487,13 +1138,22 @@ function handle(cmd: string, a: Args): unknown {
       return null;
     case 'app_info':
       return {
-        version: '0.1.0',
+        version: VERSION,
         dbPath: '/home/me/.local/share/workdesk/workdesk.db',
         mcp: { command: '/opt/Workdesk App/workdesk-mcp', args: ['--db', '/home/me/.local/share/workdesk/workdesk.db'] },
         platform: 'linux',
       };
     case 'update_support':
-      return { supported: false, currentVersion: '0.1.0', reason: "Development builds don't update themselves. Install a release build to get updates." };
+      return updateReady
+        ? { supported: true, currentVersion: VERSION, reason: null }
+        : { supported: false, currentVersion: VERSION, reason: "Development builds don't update themselves. Install a release build to get updates." };
+    // `?update`: the first automatic check (~10 s after start) finds 0.2.0 and "downloads" it.
+    case 'update_check':
+      return updateReady ? { version: '0.2.0', currentVersion: VERSION, date: now(), notes: 'Notifications and one Trash for everything.' } : null;
+    case 'update_download':
+      return '0.2.0';
+    case 'update_install':
+      return null;
     case 'plugin:opener|open_url':
       window.open(a.url, '_blank', 'noopener');
       return null;
@@ -502,8 +1162,11 @@ function handle(cmd: string, a: Args): unknown {
   }
 }
 
-/** `?mock=error|empty|slow` previews the designed error, empty and loading states. */
-const scenario = new URLSearchParams(location.search).get('mock');
+if (scenario === 'signedin') {
+  account.user = ME;
+  account.known = true;
+  account.lastSyncAt = now();
+}
 if (scenario === 'empty') {
   columns.length = 0;
   rows.length = 0;

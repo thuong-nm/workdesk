@@ -4,12 +4,15 @@ import { cn } from '@/lib/cn';
 import { Icon } from '@/components/sketch/Icon';
 import { StatusDot } from './Marks';
 
-/** Bottom-right stack of hand-drawn notes. Errors are announced assertively. */
+/**
+ * Bottom-right stack of hand-drawn notes. Errors are announced assertively. `data-layer`: a floating layer, so pressing
+ * a toast (its Undo, its ×) doesn't count as a press outside the task panel.
+ */
 export function Toaster() {
   const toasts = useToasts((s) => s.toasts);
   const dismiss = useToasts((s) => s.dismiss);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-dialog max-w-full flex-col gap-3">
+    <div data-layer className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-dialog max-w-full flex-col gap-3">
       {toasts.map((t, i) => (
         <div
           key={t.id}

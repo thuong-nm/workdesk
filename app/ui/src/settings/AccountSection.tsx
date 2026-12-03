@@ -16,14 +16,18 @@ export const PROVIDERS_DEBOUNCE_MS = 400;
 
 type Providers = 'checking' | 'google' | 'none' | 'offline' | 'server' | 'invalid' | 'empty';
 
-const PROVIDER_LINE: Record<Exclude<Providers, 'google'>, string> = {
-  checking: S.account.checking,
-  none: S.account.noGoogle,
-  offline: S.account.unreachable,
-  server: S.account.serverError,
-  invalid: S.account.badAddress,
-  empty: S.account.enterServer,
-};
+/** The line under the server address (built when shown, so it is in the language in use). */
+function providerLine(providers: Exclude<Providers, 'google'>): string {
+  const lines: Record<Exclude<Providers, 'google'>, string> = {
+    checking: S.account.checking,
+    none: S.account.noGoogle,
+    offline: S.account.unreachable,
+    server: S.account.serverError,
+    invalid: S.account.badAddress,
+    empty: S.account.enterServer,
+  };
+  return lines[providers];
+}
 
 /** What `url` offers, re-checked (debounced) whenever it changes. Never throws; stale answers are dropped. */
 function useProviders(url: string): Providers {
@@ -151,7 +155,7 @@ function SignedOut({ status }: { status: AccountStatus }) {
         </FieldRow>
         {providers !== 'google' && (
           <p role="status" className="wd-text-caption text-ink-muted">
-            {PROVIDER_LINE[providers]}
+            {providerLine(providers)}
           </p>
         )}
         {waiting ? (

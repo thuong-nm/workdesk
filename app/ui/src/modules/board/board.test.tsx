@@ -11,8 +11,11 @@ const { useToasts } = await import('@/stores/toasts');
 const { BoardModule } = await import('./BoardModule');
 const { App } = await import('@/App');
 const mocks = await import('@/test/mockApi');
+const { Toaster } = await import('@/components/ui/Toaster');
+const { formatDay, formatDayLong } = await import('@/lib/dates');
 
 beforeEach(() => {
+  localStorage.clear();
   resetMockApi();
   useBoard.setState(useBoard.getInitialState(), true);
   useApp.setState(useApp.getInitialState(), true);
@@ -150,6 +153,36 @@ describe('board', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Move to trash' }));
     await waitFor(() => expect(mockApi.boardDeleteTask).toHaveBeenCalledWith('k1'));
     await waitFor(() => expect(screen.queryByText('Sửa lỗi tiếng Việt')).toBeNull());
+
+    // Undo puts it back on the board it was deleted from.
+    const undo = useToasts.getState().toasts.at(-1)!;
+    expect(undo.action?.label).toBe('Undo');
+    act(() => undo.action!.onClick());
+    await waitFor(() => expect(mockApi.boardRestoreTask).toHaveBeenCalled());
+    expect(mockApi.boardRestoreTask.mock.calls[0][0]).toBe('k1');
+  });
+
+  it('"Done column" in the column menu: its tasks send no due-date reminders, and its header has a check mark', async () => {
+    await renderBoard();
+    const done = screen.getByRole('region', { name: 'Done' });
+    expect(within(done).getByText('Done column: no due-date reminders')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Pending' })).queryByText('Done column: no due-date reminders')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Pending' }));
+    const menu = await screen.findByRole('dialog', { name: 'Actions for Pending' });
+    expect(within(menu).getByText('Tasks here are finished: no due-date reminders.')).toBeInTheDocument();
+    const toggle = within(menu).getByRole('switch', { name: 'Done column' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(mockApi.boardSetColumnDone).toHaveBeenCalledWith('c1', true));
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(within(screen.getByRole('region', { name: 'Pending' })).getByText('Done column: no due-date reminders')).toBeInTheDocument();
+
+    // Refused: back as it was.
+    mockApi.boardSetColumnDone.mockRejectedValueOnce({ code: 'storage', message: 'Disk full.' });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.description)).toContain('Disk full.'));
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
   });
 
   it('deleting a non-empty column asks which column gets its tasks', async () => {
@@ -198,26 +231,17 @@ describe('board', () => {
     await waitFor(() => expect(mockApi.boardListTasks).toHaveBeenLastCalledWith({}));
   });
 
-  it('shows the trash empty state', async () => {
+  it('has no trash of its own: deleted tasks are in the app’s Trash view', async () => {
     await renderBoard();
-    fireEvent.click(screen.getByRole('button', { name: 'Trash' }));
-    expect(await screen.findByText('The trash is empty. Nice and tidy.')).toBeInTheDocument();
-    expect(mockApi.boardListTrash).toHaveBeenCalled();
-  });
-
-  it('lists the trash and restores / purges / empties it', async () => {
-    const deleted = { ...(await import('@/test/fixtures')).tasks[1], deleted: true };
-    mockApi.boardListTrash.mockResolvedValue([deleted]);
-    mockApi.boardEmptyTrash.mockResolvedValue(1);
-    await renderBoard();
-    fireEvent.click(screen.getByRole('button', { name: 'Trash' }));
-    expect(await screen.findByText('Viết tài liệu')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Viết tài liệu' }));
-    await waitFor(() => expect(mockApi.boardRestoreTask).toHaveBeenCalledWith('k2'));
+    expect(screen.queryByRole('button', { name: 'Trash' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Board view' })).toBeNull();
+    expect(mockApi.boardListTrash).not.toHaveBeenCalled();
   });
 });
 
 describe('move failures', () => {
+  beforeEach(() => useBoard.setState({ sort: 'manual' }));
+
   it('reverts an optimistic move and shows the error', async () => {
     await renderBoard();
     mockApi.boardMoveTask.mockRejectedValueOnce({ code: 'storage', message: 'Disk full.' });
@@ -260,5 +284,262 @@ describe('data-changed', () => {
     await waitFor(() => expect(within(panel).getByLabelText('Source')).toHaveValue('MCP'));
     expect(title).toHaveValue('Đang gõ dở');
     expect(screen.getByText('Renamed by Claude')).toBeInTheDocument();
+  });
+});
+
+const panelOf = () => screen.getByRole('complementary', { name: 'Task details' });
+const cardOf = (title: string) => screen.getByText(title).closest<HTMLElement>('[data-task-id]')!;
+const order = (columnName: string) => Array.from(column(columnName).querySelectorAll('[data-task-id]')).map((el) => el.getAttribute('data-task-id'));
+
+async function openTask(title: string) {
+  fireEvent.click(cardOf(title));
+  const panel = await screen.findByRole('complementary', { name: 'Task details' });
+  await waitFor(() => expect(within(panel).getByLabelText('Title')).toHaveValue(title));
+  return panel;
+}
+
+describe('detail panel: closing and switching', () => {
+  it('a press outside closes it and saves the field being edited', async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    const title = within(panel).getByLabelText('Title');
+    act(() => title.focus());
+    fireEvent.change(title, { target: { value: 'Sửa lỗi hiển thị' } });
+    expect(mockApi.boardUpdateTask).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(column('Done')); // the board, outside the panel
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Task details' })).toBeNull());
+    expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { title: 'Sửa lỗi hiển thị' });
+  });
+
+  it('presses inside the panel, in a dialog or in a toast keep it open; so does a right click', async () => {
+    render(
+      <>
+        <BoardModule />
+        <Toaster />
+      </>,
+    );
+    await screen.findByText('Sửa lỗi tiếng Việt');
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+
+    fireEvent.pointerDown(within(panel).getByLabelText('Source'));
+    fireEvent.pointerDown(column('Done'), { button: 2 });
+    act(() => void useToasts.getState().push({ title: 'Saved somewhere' }));
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(panelOf()).toBeInTheDocument();
+
+    // The quick-create dialog (C) opens over the board: pressing in it doesn't close the panel behind.
+    fireEvent.keyDown(document.body, { key: 'c' });
+    const dialog = await screen.findByRole('dialog', { name: 'New task' });
+    fireEvent.pointerDown(within(dialog).getByLabelText('Title'));
+    expect(panelOf()).toBeInTheDocument();
+  });
+
+  it('pressing a card (the start of a drag) neither closes nor switches; clicking it switches with a slide', async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    const title = within(panel).getByLabelText('Title');
+    act(() => title.focus());
+    fireEvent.change(title, { target: { value: 'Đổi tên' } });
+
+    // Press + move on a card is a drag: no click follows. The panel stays on its task, but the edit saves.
+    fireEvent.pointerDown(cardOf('Kéo thả thẻ'));
+    expect(within(panelOf()).getByLabelText('Title')).toHaveValue('Đổi tên');
+    expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { title: 'Đổi tên' });
+
+    // A click switches: the old sheet slides out first, then the new one opens.
+    fireEvent.click(cardOf('Kéo thả thẻ'));
+    expect(panelOf()).toHaveAttribute('data-leaving');
+    expect(panelOf()).toHaveClass('slide-out-right');
+    await waitFor(() => expect(within(panelOf()).getByLabelText('Title')).toHaveValue('Kéo thả thẻ'));
+    expect(panelOf()).not.toHaveAttribute('data-leaving');
+    expect(panelOf()).toHaveClass('slide-in-right');
+    expect(useBoard.getState().selectedId).toBe('k3');
+  });
+
+  it('with reduced motion the switch is immediate', async () => {
+    const spy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
+    );
+    try {
+      await renderBoard();
+      await openTask('Sửa lỗi tiếng Việt');
+      fireEvent.click(cardOf('Kéo thả thẻ'));
+      expect(panelOf()).not.toHaveAttribute('data-leaving');
+      expect(within(panelOf()).getByLabelText('Title')).toHaveValue('Kéo thả thẻ');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('clicking the card that is already open does nothing special', async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    fireEvent.pointerDown(cardOf('Sửa lỗi tiếng Việt'));
+    fireEvent.click(cardOf('Sửa lỗi tiếng Việt'));
+    expect(panelOf()).toBe(panel);
+    expect(panel).not.toHaveAttribute('data-leaving');
+    expect(useBoard.getState().selectedId).toBe('k1');
+  });
+});
+
+describe('start and due dates', () => {
+  it('save on blur with only the changed field; empty clears', async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    const due = within(panel).getByLabelText('Due date');
+    expect(within(panel).getByLabelText('Start date')).toHaveValue('');
+
+    act(() => due.focus());
+    fireEvent.change(due, { target: { value: '2026-12-12' } });
+    act(() => due.blur());
+    await waitFor(() => expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { dueDate: '2026-12-12' }));
+    // The card shows it now.
+    await waitFor(() => expect(within(cardOf('Sửa lỗi tiếng Việt')).getByText(formatDay('2026-12-12'))).toBeInTheDocument());
+
+    mockApi.boardUpdateTask.mockClear();
+    act(() => due.focus());
+    act(() => due.blur()); // unchanged → nothing sent
+    expect(mockApi.boardUpdateTask).not.toHaveBeenCalled();
+
+    act(() => due.focus());
+    fireEvent.change(due, { target: { value: '' } });
+    act(() => due.blur());
+    await waitFor(() => expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { dueDate: '' }));
+  });
+
+  it('shows the core error and goes back to the saved date', async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    const message = 'The start date (2026-12-20) is after the due date (2026-12-12). Pick a start date on or before the due date, or a later due date.';
+    mockApi.boardUpdateTask.mockRejectedValueOnce({ code: 'invalid', message });
+    const start = within(panel).getByLabelText('Start date');
+    act(() => start.focus());
+    fireEvent.change(start, { target: { value: '2026-12-20' } });
+    act(() => start.blur());
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.description)).toEqual([message]));
+    expect(useToasts.getState().toasts[0].title).toBe('Could not save');
+    await waitFor(() => expect(start).toHaveValue(''));
+    expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { startDate: '2026-12-20' });
+  });
+
+  it('a card shows its due date (calendar icon + short date), not its start date', async () => {
+    const fx = await import('@/test/fixtures');
+    mockApi.boardListTasks.mockResolvedValue([
+      { ...fx.tasks[0], startDate: '2026-12-01', dueDate: '2026-12-12' },
+      fx.tasks[1],
+      fx.tasks[2],
+    ]);
+    await renderBoard();
+    const card = cardOf('Sửa lỗi tiếng Việt');
+    const due = within(card).getByText(formatDay('2026-12-12'));
+    expect(due.tagName).toBe('TIME');
+    expect(due).toHaveAttribute('dateTime', '2026-12-12');
+    expect(due.parentElement).toHaveAttribute('title', `Due ${formatDayLong('2026-12-12')}`);
+    expect(due.parentElement?.querySelector('svg')).not.toBeNull();
+    expect(within(card).queryByText(formatDay('2026-12-01'))).toBeNull();
+    expect(cardOf('Viết tài liệu').querySelector('time')).toBeNull();
+  });
+});
+
+describe('sort', () => {
+  async function seed() {
+    const fx = await import('@/test/fixtures');
+    const t = (id: string, title: string, over: Partial<(typeof fx.tasks)[number]> = {}) => ({ ...fx.tasks[1], id, title, ...over });
+    mockApi.boardListTasks.mockImplementation(async (filter) =>
+      [
+        t('p1', 'Zebra', { sortKey: 'a', dueDate: null, createdAt: 3, updatedAt: 10 }),
+        t('p2', 'ánh sáng', { sortKey: 'b', dueDate: '2026-12-20', createdAt: 1, updatedAt: 30 }),
+        t('p3', 'Bình', { sortKey: 'c', dueDate: '2026-12-05', createdAt: 2, updatedAt: 20, typeId: 't1' }),
+        t('p4', 'Mai', { sortKey: 'd', dueDate: null, createdAt: 4, updatedAt: 40 }),
+      ].filter((x) => !filter.taskType || x.typeId === filter.taskType),
+    );
+  }
+
+  it('orders the cards in each column; the choice is remembered on this computer', async () => {
+    await seed();
+    render(<BoardModule />);
+    await screen.findByText('Zebra');
+    const select = screen.getByRole('combobox', { name: 'Sort by' });
+    expect(select).toHaveValue('due');
+    const options = within(select).getAllByRole('option').map((o) => o.textContent);
+    expect(options.slice(0, 5)).toEqual(['Due date', 'Title', 'Created', 'Updated', 'Manual']);
+    // Then the custom fields that can be sorted by (no multi-select, no deleted field).
+    expect(options.slice(5)).toEqual(['Priority', 'Estimate', 'Reviewed', 'Release', 'Spec', 'Customer']);
+    // Due date: dated first (soonest first), then the rest newest-updated first.
+    expect(order('Pending')).toEqual(['p3', 'p2', 'p4', 'p1']);
+
+    fireEvent.change(select, { target: { value: 'title' } });
+    expect(order('Pending')).toEqual(['p2', 'p3', 'p4', 'p1']);
+    expect(localStorage.getItem('workdesk.board.sort')).toBe('title');
+
+    fireEvent.change(select, { target: { value: 'created' } });
+    expect(order('Pending')).toEqual(['p4', 'p1', 'p3', 'p2']);
+    fireEvent.change(select, { target: { value: 'updated' } });
+    expect(order('Pending')).toEqual(['p4', 'p2', 'p3', 'p1']);
+    fireEvent.change(select, { target: { value: 'manual' } });
+    expect(order('Pending')).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(localStorage.getItem('workdesk.board.sort')).toBe('manual');
+  });
+
+  it('filters keep working with a sort', async () => {
+    await seed();
+    render(<BoardModule />);
+    await screen.findByText('Zebra');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'title' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by type' }), { target: { value: 't1' } });
+    await waitFor(() => expect(order('Pending')).toEqual(['p3']));
+    expect(mockApi.boardListTasks).toHaveBeenLastCalledWith({ taskType: 't1' });
+  });
+
+  it('still works when storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    try {
+      await seed();
+      render(<BoardModule />);
+      await screen.findByText('Zebra');
+      fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'title' } });
+      expect(order('Pending')).toEqual(['p2', 'p3', 'p4', 'p1']);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('a profile switch keeps the sort (a preference of this computer)', async () => {
+    await renderBoard();
+    act(() => useBoard.getState().setSort('updated'));
+    await act(() => useBoard.getState().resetForProfile());
+    expect(useBoard.getState().sort).toBe('updated');
+  });
+});
+
+describe('drag and drop with a sort', () => {
+  it('sorted: a drop in its own column changes nothing (no backend call)', async () => {
+    await renderBoard();
+    useBoard.setState({ sort: 'title' });
+    const before = useBoard.getState().tasks;
+    await act(() => useBoard.getState().moveTask('k2', 'c1', ['k2', 'k1']));
+    expect(mockApi.boardMoveTask).not.toHaveBeenCalled();
+    expect(useBoard.getState().tasks).toBe(before);
+  });
+
+  it('sorted: a drop in another column moves it there, on top (the sort decides where it shows)', async () => {
+    await renderBoard();
+    useBoard.setState({ sort: 'due' });
+    const fx = await import('@/test/fixtures');
+    mockApi.boardMoveTask.mockResolvedValueOnce({ ...fx.tasks[2], columnId: 'c1', columnName: 'Pending', sortKey: '0' });
+    await act(() => useBoard.getState().moveTask('k3', 'c1', ['k1', 'k3', 'k2']));
+    expect(mockApi.boardMoveTask).toHaveBeenCalledWith('k3', 'c1', { kind: 'top' });
+    expect(useBoard.getState().tasks.find((t) => t.id === 'k3')?.columnId).toBe('c1');
+  });
+
+  it('manual: drops land where they were dropped, in the same column too', async () => {
+    await renderBoard();
+    useBoard.setState({ sort: 'manual' });
+    await act(() => useBoard.getState().moveTask('k2', 'c1', ['k2', 'k1']));
+    expect(mockApi.boardMoveTask).toHaveBeenCalledWith('k2', 'c1', { kind: 'before', value: 'k1' });
+    expect(useBoard.getState().tasks.map((t) => t.id)).toEqual(['k2', 'k1', 'k3']);
   });
 });

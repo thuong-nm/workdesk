@@ -3,8 +3,11 @@ import { api, errorMessage, SETTING_AUTO_UPDATE, type AppInfo } from '@/lib/api'
 import { S } from '@/lib/strings';
 import { toastError } from './toasts';
 
-/** `section`: open Settings on the tab holding that tab or section id (e.g. 'account' from the sync indicator). */
-export type View = { kind: 'module'; id: string } | { kind: 'settings'; section?: string };
+/**
+ * `section`: open Settings on the tab holding that tab or section id (e.g. 'account' from the bell's sync entry).
+ * `trash`: everything deleted, from every module (src/trash).
+ */
+export type View = { kind: 'module'; id: string } | { kind: 'settings'; section?: string } | { kind: 'trash' };
 
 interface AppState {
   view: View;

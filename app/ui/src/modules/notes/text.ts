@@ -1,5 +1,6 @@
 // Plain-text helpers for notes: list snippets, edited times, export file names, list order.
 import type { Note } from '@/lib/api';
+import { dateLocale } from '@/lib/i18n';
 import { S } from '@/lib/strings';
 
 /** The title shown for a note ("Untitled" when blank). */
@@ -48,7 +49,8 @@ export function noteTime(ms: number, now: number): string {
   if (sameDay(then, today)) return S.notes.time.hoursAgo(Math.max(1, Math.round(minutes / 60)));
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (sameDay(then, yesterday)) return S.notes.time.yesterday;
-  return then.toLocaleDateString('en-GB', {
+  // English keeps its "3 Dec"; a translation uses its own order ("3 thg 12", "12月3日").
+  return then.toLocaleDateString(dateLocale() ?? 'en-GB', {
     day: 'numeric',
     month: 'short',
     ...(then.getFullYear() !== today.getFullYear() && { year: 'numeric' }),

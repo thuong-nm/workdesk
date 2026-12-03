@@ -18,6 +18,8 @@ export interface Column {
   color: Color;
   sortKey: string;
   taskCount: number;
+  /** Its tasks are finished: no due-date notifications (the default "Done" column starts with it). */
+  done: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -44,6 +46,12 @@ export interface Task {
   description: string;
   assignees: Person[];
   sortKey: string;
+  /** Calendar date `YYYY-MM-DD` (no time, no zone); null = not set. */
+  startDate: string | null;
+  /** Calendar date `YYYY-MM-DD`; null = not set. Never before `startDate`. */
+  dueDate: string | null;
+  /** Custom field values by field id: active fields only, never null (a missing key = empty). */
+  values: Record<string, FieldValue>;
   createdAt: number;
   updatedAt: number;
   deleted: boolean;
@@ -62,6 +70,10 @@ export interface NewTask {
   description?: string;
   assignees?: string[];
   position?: Position;
+  /** `YYYY-MM-DD`; missing or "" = not set. */
+  startDate?: string;
+  /** `YYYY-MM-DD`; missing or "" = not set. Not before the start date. */
+  dueDate?: string;
 }
 export interface TaskPatch {
   title?: string;
@@ -71,6 +83,62 @@ export interface TaskPatch {
   description?: string;
   /** Replaces the list; names (new names create people). */
   assignees?: string[];
+  /** `YYYY-MM-DD`; "" clears it. */
+  startDate?: string;
+  /** `YYYY-MM-DD`; "" clears it. */
+  dueDate?: string;
+}
+/** Kind of a custom task field (like a Notion property). */
+export type FieldKind = 'text' | 'number' | 'select' | 'multi_select' | 'date' | 'checkbox' | 'url';
+export const FIELD_KINDS: readonly FieldKind[] = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
+/** A choice of a select / multi_select field. */
+export interface FieldOption {
+  id: string;
+  name: string;
+  color: Color;
+}
+/** A custom task field of the current board. */
+export interface Field {
+  id: string;
+  name: string;
+  kind: FieldKind;
+  /** select / multi_select only (empty otherwise), in their order. */
+  options: FieldOption[];
+  showOnCard: boolean;
+  sortKey: string;
+  /** Soft-deleted: hidden, its values kept (they come back on restore). */
+  deleted: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+/**
+ * A task's value for a field. text / url: string; number: number; select: option id; multi_select: option ids;
+ * date: "YYYY-MM-DD"; checkbox: boolean; null = empty.
+ */
+export type FieldValue = string | number | boolean | string[] | null;
+export interface NewField {
+  name: string;
+  kind: FieldKind;
+  options?: { name: string; color: Color }[];
+}
+export interface FieldChanges {
+  name?: string;
+  /** The full list, in order; an option without an id is new, a missing one is removed. */
+  options?: { id?: string; name: string; color: Color }[];
+  showOnCard?: boolean;
+}
+/** One entry of a task's Updates timeline. */
+export interface TaskUpdate {
+  id: string;
+  taskId: string;
+  /** ms epoch (UTC): when it happened. */
+  at: number;
+  /** Plain text, at most 10 000 characters. */
+  text: string;
+  /** Who wrote it (the signed-in account's name); may be "". Filled in by Rust, never sent by the UI. */
+  author: string;
+  createdAt: number;
+  updatedAt: number;
 }
 export interface TaskFilter {
   column?: string;
@@ -116,6 +184,24 @@ export interface SearchHit {
   title: string;
   container: string | null;
   snippet: string | null;
+}
+/** A task of the notification bell's "Due" tab (`notifications_due`), from any board of the open database. */
+export interface DueTask {
+  id: string;
+  title: string;
+  /** "YYYY-MM-DD". */
+  dueDate: string;
+  startDate: string | null;
+  /** The due date before, on or after the `today` sent. */
+  when: 'overdue' | 'today' | 'upcoming';
+  columnId: string;
+  columnName: string;
+  columnColor: Color;
+  projectId: string;
+  projectName: string;
+  /** On the personal board. */
+  personal: boolean;
+  role: Role;
 }
 export interface AppInfo {
   version: string;
@@ -183,6 +269,70 @@ export type SignInResult =
   /** First sign-in of this account here and the local profile has data: ask, then `accountFinishSignIn`. */
   | { kind: 'askImport'; user: AccountUser; localSummary: LocalSummary };
 
+// Projects (docs/ipc.md → Projects): shared boards of the account database.
+export type Role = 'owner' | 'editor';
+export interface ProjectMember {
+  userId: string;
+  name: string;
+  email: string;
+  role: Role;
+  joinedAt: number;
+}
+/** Pending: invited, not joined yet. */
+export interface ProjectInvite {
+  email: string;
+  invitedAt: number;
+}
+/** A board of this database: the personal one or a project. */
+export interface Project {
+  /** Its workspace id. */
+  id: string;
+  name: string;
+  /** The personal board: can't be shared, renamed, deleted or left. */
+  personal: boolean;
+  /** This account's role ('owner' for the personal board). */
+  role: Role;
+  /** "" while unknown (before the first sync, or a project created offline). */
+  ownerId: string;
+  /** The owner first, then by joining time; [] for the personal board. */
+  members: ProjectMember[];
+  /** Oldest first. */
+  invites: ProjectInvite[];
+  /** The sync server knows it. false: created here and not synced yet (can't be shared yet), or the local profile's board. */
+  registered: boolean;
+  /** The board the `board_*` commands work on (exactly one). */
+  current: boolean;
+}
+/** An invitation to this account, as of the last sync (so it shows offline). */
+export interface Invitation {
+  projectId: string;
+  projectName: string;
+  invitedByName: string;
+  invitedByEmail: string;
+  invitedAt: number;
+}
+/** Payload of `workdesk://projects-changed`: what `projects_list` and `projects_invitations` return now. */
+export interface ProjectsState {
+  projects: Project[];
+  invitations: Invitation[];
+}
+
+// Trash (docs/ipc.md → Trash): the trash of every board, for the Trash view.
+/** The board a trashed task is in; pass its `id` as `project` to restore or purge the task. */
+export interface TrashBoard {
+  id: string;
+  name: string;
+  personal: boolean;
+  role: Role;
+}
+export interface TrashedTask {
+  /** `deleted: true`. */
+  task: Task;
+  board: TrashBoard;
+  /** ms epoch: when it went to the trash (on whichever device did it). */
+  trashedAt: number;
+}
+
 export type ApiErrorCode =
   | 'not_found'
   | 'ambiguous'
@@ -195,6 +345,8 @@ export type ApiErrorCode =
   | 'auth'
   | 'cancelled'
   | 'keychain'
+  | 'needs_account'
+  | 'not_owner'
   | (string & {});
 export interface ApiError {
   code: ApiErrorCode;
@@ -206,6 +358,7 @@ export const SETTING_AUTO_UPDATE = 'autoUpdate';
 export const DATA_CHANGED_EVENT = 'workdesk://data-changed';
 export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
 export const SYNC_STATUS_EVENT = 'workdesk://sync-status';
+export const PROJECTS_CHANGED_EVENT = 'workdesk://projects-changed';
 /** Server address offered when nothing else is known (`account_status` normally returns it). */
 export const DEFAULT_SERVER_URL = 'https://workdesk.thuongnm.info.vn';
 
@@ -269,6 +422,8 @@ export const api = {
     call<Column>('board_create_column', { name, color, position }),
   boardRenameColumn: (column: string, name: string) => call<Column>('board_rename_column', { column, name }),
   boardSetColumnColor: (column: string, color: Color) => call<Column>('board_set_column_color', { column, color }),
+  /** A done column's tasks are finished: they get no due-date notifications. */
+  boardSetColumnDone: (column: string, done: boolean) => call<Column>('board_set_column_done', { column, done }),
   boardMoveColumn: (column: string, position: Position) => call<Column>('board_move_column', { column, position }),
   boardDeleteColumn: (column: string, moveTasksTo?: string) =>
     call<null>('board_delete_column', moveTasksTo ? { column, moveTasksTo } : { column }),
@@ -281,10 +436,16 @@ export const api = {
   boardMoveTask: (task: string, column: string | null, position: Position) =>
     call<Task>('board_move_task', { task, column, position }),
   boardDeleteTask: (task: string) => call<Task>('board_delete_task', { task }),
-  boardRestoreTask: (task: string) => call<Task>('board_restore_task', { task }),
-  boardPurgeTask: (task: string) => call<null>('board_purge_task', { task }),
+  /** `project`: the board the task is in (`TrashedTask.board.id`); omitted = the current board. */
+  boardRestoreTask: (task: string, project?: string) =>
+    call<Task>('board_restore_task', project ? { task, project } : { task }),
+  /** Only from the trash. `project` as for `boardRestoreTask`. */
+  boardPurgeTask: (task: string, project?: string) => call<null>('board_purge_task', project ? { task, project } : { task }),
   boardListTrash: () => call<Task[]>('board_list_trash'),
-  boardEmptyTrash: () => call<number>('board_empty_trash'),
+  /** Empties one board's trash (`project` omitted = the current board); resolves with how many were removed. */
+  boardEmptyTrash: (project?: string) => call<number>('board_empty_trash', project ? { project } : undefined),
+  /** The trash of every board (the personal one and each project), newest `trashedAt` first. */
+  boardListTrashAll: () => call<TrashedTask[]>('board_list_trash_all'),
 
   // Board — types, people, sources
   boardListTypes: () => call<TaskType[]>('board_list_types'),
@@ -294,6 +455,59 @@ export const api = {
   boardDeleteType: (taskType: string) => call<number>('board_delete_type', { taskType }),
   boardListPeople: () => call<Person[]>('board_list_people'),
   boardListSources: () => call<string[]>('board_list_sources'),
+
+  // Board — custom fields
+  /** In order; `includeDeleted` adds the soft-deleted ones (`deleted: true`). */
+  boardListFields: (includeDeleted = false) => call<Field[]>('board_list_fields', { includeDeleted }),
+  boardCreateField: (input: NewField) => call<Field>('board_create_field', { input }),
+  boardUpdateField: (field: string, changes: FieldChanges) => call<Field>('board_update_field', { field, changes }),
+  boardMoveField: (field: string, position: Position) => call<Field>('board_move_field', { field, position }),
+  /** Soft delete: the values stay and come back with `boardRestoreField`. */
+  boardDeleteField: (field: string) => call<unknown>('board_delete_field', { field }),
+  boardRestoreField: (field: string) => call<unknown>('board_restore_field', { field }),
+  /** Resolves with the stored value (null = empty). */
+  boardSetFieldValue: (task: string, field: string, value: FieldValue) =>
+    call<FieldValue>('board_set_field_value', { task, field, value }),
+
+  // Board — task updates (timeline)
+  /** Newest `at` first, then newest `createdAt`. */
+  boardListTaskUpdates: (task: string) => call<TaskUpdate[]>('board_list_task_updates', { task }),
+  /** `at` defaults to now. */
+  boardAddTaskUpdate: (task: string, text: string, at?: number) =>
+    call<TaskUpdate>('board_add_task_update', at === undefined ? { task, text } : { task, at, text }),
+  boardUpdateTaskUpdate: (update: string, changes: { at?: number; text?: string }) =>
+    call<TaskUpdate>('board_update_task_update', { update, ...changes }),
+  /** Soft delete (`boardRestoreTaskUpdate` brings it back). */
+  boardDeleteTaskUpdate: (update: string) => call<null>('board_delete_task_update', { update }),
+  boardRestoreTaskUpdate: (update: string) => call<TaskUpdate>('board_restore_task_update', { update }),
+  /** Copies the task into another board (`project`: its id) and moves the original to this board's trash. Resolves with the new task. */
+  boardMoveTaskToProject: (task: string, project: string) => call<Task>('board_move_task_to_project', { task, project }),
+
+  // Projects (shared boards). Membership commands need the server (`offline` otherwise); their result arrives with
+  // the sync that follows, as `workdesk://projects-changed`.
+  /** The personal board first, then the projects, oldest first. Local profile: the personal board only. */
+  projectsList: () => call<Project[]>('projects_list'),
+  projectsCurrent: () => call<Project>('projects_current'),
+  /** The `board_*` commands work on that board from now on (kept on this device only). */
+  projectsSetCurrent: (project: string) => call<Project>('projects_set_current', { project }),
+  /** Works offline (`registered: false` until the next sync). */
+  projectsCreate: (name: string) => call<Project>('projects_create', { name }),
+  /** Owner only. */
+  projectsRename: (project: string, name: string) => call<Project>('projects_rename', { project, name }),
+  /** Owner only; deleted for every member. */
+  projectsDelete: (project: string) => call<null>('projects_delete', { project }),
+  /** Owner only. The server sends no email: the person sees it in Workdesk once signed in with that address. */
+  projectsInvite: (project: string, email: string) => call<ProjectInvite>('projects_invite', { project, email }),
+  projectsCancelInvite: (project: string, email: string) => call<null>('projects_cancel_invite', { project, email }),
+  /** `member`: a user id (the UI), an email address or a name. */
+  projectsRemoveMember: (project: string, member: string) => call<null>('projects_remove_member', { project, member }),
+  /** Editors only. Changes not synced yet are lost with the project. */
+  projectsLeave: (project: string) => call<null>('projects_leave', { project }),
+  /** As of the last sync (works offline); [] in the local profile. */
+  projectsInvitations: () => call<Invitation[]>('projects_invitations'),
+  /** `project`: the invitation's `projectId`. The project arrives with the next sync. */
+  projectsJoin: (project: string) => call<null>('projects_join', { project }),
+  projectsDecline: (project: string) => call<null>('projects_decline', { project }),
 
   // Notes
   /** Live notes: pinned first, then most recently updated. */
@@ -314,6 +528,13 @@ export const api = {
   notesExport: (note: string, path: string) => call<null>('notes_export', { note, path }),
   /** One note per file (title = file name without `.md`); all or nothing (`invalid` names the bad file). */
   notesImport: (paths: string[]) => call<Note[]>('notes_import', { paths }),
+
+  // Notifications
+  /**
+   * Tasks due on or before `until`, on every board of the open database; dates "YYYY-MM-DD" in local time. Leaves
+   * out trashed tasks, done columns and tasks without a due date. Overdue first, then today, then upcoming.
+   */
+  notificationsDue: (today: string, until: string) => call<DueTask[]>('notifications_due', { today, until }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */
@@ -367,6 +588,9 @@ export const api = {
   /** `workdesk://sync-status`: the sync status changed. Returns an unsubscribe. */
   onSyncStatus: async (handler: (status: SyncStatus) => void): Promise<() => void> =>
     listen<SyncStatus>(SYNC_STATUS_EVENT, (e) => handler(nfc(e.payload))),
+  /** `workdesk://projects-changed`: a sync or the MCP server changed the projects or the invitations. Returns an unsubscribe. */
+  onProjectsChanged: async (handler: (state: ProjectsState) => void): Promise<() => void> =>
+    listen<ProjectsState>(PROJECTS_CHANGED_EVENT, (e) => handler(nfc(e.payload))),
   /** Opens a URL in the system browser. */
   openUrl: async (url: string) => {
     try {

@@ -1,7 +1,24 @@
 // A vi.fn() for every `api` method, with defaults that serve the fixtures. Use with:
 //   vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 import { vi, type Mock } from 'vitest';
-import type { Api, NewNote, Note, NoteFilter, NotePatch, SyncStatus, TaskFilter, TaskPatch } from '@/lib/api';
+import type {
+  Api,
+  Field,
+  FieldChanges,
+  FieldValue,
+  NewField,
+  NewNote,
+  Note,
+  NoteFilter,
+  NotePatch,
+  Position,
+  Project,
+  ProjectsState,
+  SyncStatus,
+  TaskFilter,
+  TaskPatch,
+  TaskUpdate,
+} from '@/lib/api';
 import * as fx from './fixtures';
 
 type MockApi = { [K in keyof Api]: Mock<Api[K]> };
@@ -14,8 +31,12 @@ export let dataChangedHandler: (() => void) | null = null;
 export let profileChangedHandler: (() => void) | null = null;
 /** The handler the App registered for `workdesk://sync-status`. */
 export let syncStatusHandler: ((status: SyncStatus) => void) | null = null;
+/** The handler the App registered for `workdesk://projects-changed`. */
+export let projectsChangedHandler: ((state: ProjectsState) => void) | null = null;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+let updateSeq = 0;
+let fieldSeq = 0;
 const allNotes = () => [...fx.notes, fx.trashedNote];
 const findNote = (id: string): Note => {
   const n = allNotes().find((x) => x.id === id);
@@ -27,6 +48,7 @@ export function resetMockApi() {
   dataChangedHandler = null;
   profileChangedHandler = null;
   syncStatusHandler = null;
+  projectsChangedHandler = null;
   const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
     boardListColumns: async () => clone(fx.columns),
     boardListTasks: async (filter: TaskFilter) =>
@@ -40,6 +62,10 @@ export function resetMockApi() {
     boardListPeople: async () => clone(fx.people),
     boardListSources: async () => ['Họp tuần'],
     boardListTrash: async () => [],
+    boardListTrashAll: async () => [],
+    boardEmptyTrash: async () => 0,
+    boardSetColumnDone: async (column: string, done: boolean) => ({ ...clone(fx.columns.find((c) => c.id === column)!), done }),
+    notificationsDue: async () => [],
     boardGetTask: async (id: string) => clone(fx.tasks.find((t) => t.id === id)!),
     boardCreateTask: async () => ({ ...clone(fx.tasks[1]), id: 'new' }),
     boardUpdateTask: async (id: string, patch: TaskPatch) => {
@@ -50,6 +76,39 @@ export function resetMockApi() {
     },
     boardMoveTask: async (id: string) => clone(fx.tasks.find((t) => t.id === id)!),
     boardDeleteTask: async (id: string) => ({ ...clone(fx.tasks.find((t) => t.id === id)!), deleted: true }),
+    boardListFields: async (includeDeleted?: boolean) => clone(fx.fields).filter((f) => includeDeleted || !f.deleted),
+    boardCreateField: async (input: NewField): Promise<Field> => ({
+      id: `f-new${++fieldSeq}`,
+      name: input.name,
+      kind: input.kind,
+      options: (input.options ?? []).map((o, i) => ({ id: `o-new${i}`, ...o })),
+      showOnCard: false,
+      sortKey: 'z',
+      deleted: false,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+    boardUpdateField: async (field: string, changes: FieldChanges) => {
+      const f = clone(fx.fields).find((x) => x.id === field)!;
+      const options = changes.options?.map((o, i) => ({ id: o.id ?? `o-new${++fieldSeq}${i}`, name: o.name, color: o.color }));
+      return { ...f, ...changes, options: options ?? f.options };
+    },
+    boardMoveField: async (field: string, _position: Position) => clone(fx.fields.find((x) => x.id === field)!),
+    boardDeleteField: async () => null,
+    boardRestoreField: async () => null,
+    boardSetFieldValue: async (_task: string, _field: string, value: FieldValue) => value,
+    boardListTaskUpdates: async (task: string) => clone(fx.taskUpdates).filter((u) => u.taskId === task),
+    boardAddTaskUpdate: async (task: string, text: string, at?: number): Promise<TaskUpdate> => {
+      const t = Date.now();
+      return { id: `u-new${++updateSeq}`, taskId: task, at: at ?? t, text, author: '', createdAt: t, updatedAt: t };
+    },
+    boardUpdateTaskUpdate: async (update: string, changes: { at?: number; text?: string }) => {
+      const u = clone(fx.taskUpdates).find((x) => x.id === update);
+      if (!u) throw { code: 'not_found', message: 'No update with that id.' };
+      return { ...u, ...changes, updatedAt: Date.now() };
+    },
+    boardDeleteTaskUpdate: async () => null,
+    boardRestoreTaskUpdate: async (update: string) => clone(fx.taskUpdates.find((x) => x.id === update)!),
     boardDeleteColumn: async () => null,
     boardMoveColumn: async (id: string) => clone(fx.columns.find((c) => c.id === id)!),
     notesList: async (filter: NoteFilter) =>
@@ -125,18 +184,58 @@ export function resetMockApi() {
         syncStatusHandler = null;
       };
     },
+    // Projects: the local profile's personal board by default (tests of the account profile set their own lists).
+    boardMoveTaskToProject: async (task: string) => ({ ...clone(fx.tasks.find((t) => t.id === task)!), id: `${task}-moved` }),
+    projectsList: async () => [clone(fx.localBoard)],
+    projectsCurrent: async () => clone(fx.localBoard),
+    projectsSetCurrent: async (project: string): Promise<Project> => {
+      const p = [fx.localBoard, ...fx.accountBoards()].find((x) => x.id === project);
+      if (!p) throw { code: 'not_found', message: 'No board with that id.' };
+      return { ...clone(p), current: true };
+    },
+    projectsCreate: async (name: string): Promise<Project> => ({
+      ...clone(fx.ownedProject),
+      id: 'w-new',
+      name,
+      members: [clone(fx.ownedProject.members[0])],
+      invites: [],
+      registered: false,
+      current: false,
+    }),
+    projectsRename: async (project: string, name: string) => ({ ...clone(fx.accountBoards().find((p) => p.id === project)!), name }),
+    projectsDelete: async () => null,
+    projectsInvite: async (_project: string, email: string) => ({ email, invitedAt: Date.now() }),
+    projectsCancelInvite: async () => null,
+    projectsRemoveMember: async () => null,
+    projectsLeave: async () => null,
+    projectsInvitations: async () => [],
+    projectsJoin: async () => null,
+    projectsDecline: async () => null,
+    onProjectsChanged: async (handler: (state: ProjectsState) => void) => {
+      projectsChangedHandler = handler;
+      return () => {
+        projectsChangedHandler = null;
+      };
+    },
   };
   const names: (keyof Api)[] = [
     'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
     'boardListTasks', 'boardGetTask', 'boardCreateTask', 'boardUpdateTask', 'boardMoveTask', 'boardDeleteTask', 'boardRestoreTask',
     'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
     'boardListPeople', 'boardListSources',
+    'boardListFields', 'boardCreateField', 'boardUpdateField', 'boardMoveField', 'boardDeleteField', 'boardRestoreField',
+    'boardSetFieldValue',
+    'boardListTaskUpdates', 'boardAddTaskUpdate', 'boardUpdateTaskUpdate', 'boardDeleteTaskUpdate', 'boardRestoreTaskUpdate',
     'notesList', 'notesGet', 'notesCreate', 'notesUpdate', 'notesDelete', 'notesRestore', 'notesPurge', 'notesListTrash',
     'notesEmptyTrash', 'notesExport', 'notesImport', 'canPickFiles', 'pickMarkdownFiles', 'pickSavePath',
     'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
     'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
     'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',
+    'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename',
+    'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',
+    'projectsJoin', 'projectsDecline', 'onProjectsChanged',
+    'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue',
   ];
   for (const n of names) {
     (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));

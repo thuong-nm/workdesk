@@ -266,50 +266,11 @@ describe('trash', () => {
     await waitFor(() => expect(row(/^Release checklist/)).toHaveAttribute('aria-current', 'true'));
   });
 
-  it('a trashed note is read-only, with Restore', async () => {
-    mockApi.notesListTrash.mockResolvedValue([fx.trashedNote]);
+  it('has no trash of its own: deleted notes are in the app’s Trash view', async () => {
     await renderNotes();
-    fireEvent.click(screen.getByRole('button', { name: 'Trash' }));
-    const trashList = await screen.findByRole('list', { name: 'Notes in the trash' });
-    expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
-    fireEvent.click(within(trashList).getByRole('button', { name: /^Old draft/ }));
-    expect(screen.getByRole('heading', { name: 'Old draft' })).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit note' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
-    await waitFor(() => expect(mockApi.notesRestore).toHaveBeenCalledWith('n9'));
-    await waitFor(() => expect(toastTitles()).toContain('“Old draft” is back in your notes'));
-  });
-
-  it('deletes forever and empties the trash, asking first', async () => {
-    mockApi.notesListTrash.mockResolvedValue([fx.trashedNote]);
-    mockApi.notesEmptyTrash.mockResolvedValue(1);
-    await renderNotes();
-    fireEvent.click(screen.getByRole('button', { name: 'Trash' }));
-    const trashList = await screen.findByRole('list', { name: 'Notes in the trash' });
-    fireEvent.click(within(trashList).getByRole('button', { name: /^Old draft/ }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete forever' }));
-    let dialog = await screen.findByRole('dialog', { name: 'Delete this note forever?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(mockApi.notesPurge).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete forever' }));
-    dialog = await screen.findByRole('dialog', { name: 'Delete this note forever?' });
-    expect(dialog).toHaveTextContent('“Old draft” will be gone for good.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
-    await waitFor(() => expect(mockApi.notesPurge).toHaveBeenCalledWith('n9'));
-    expect(await screen.findByText('The trash is empty. Nice and tidy.')).toBeInTheDocument();
-
-    act(() => useNotes.setState({ trash: [fx.trashedNote] }));
-    fireEvent.click(screen.getByRole('button', { name: 'Empty trash' }));
-    dialog = await screen.findByRole('dialog', { name: 'Empty the trash?' });
-    expect(dialog).toHaveTextContent('One note will be deleted for good.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Empty trash' }));
-    await waitFor(() => expect(mockApi.notesEmptyTrash).toHaveBeenCalled());
-    expect(toastTitles()).toContain('1 note deleted for good');
-    expect(await screen.findByText('The trash is empty. Nice and tidy.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to notes' }));
-    expect(await screen.findByRole('list', { name: 'Notes' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Trash' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Notes view' })).toBeNull();
+    expect(mockApi.notesListTrash).not.toHaveBeenCalled();
   });
 });
 

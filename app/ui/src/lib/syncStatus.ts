@@ -1,4 +1,4 @@
-// Sync status in words and dots, shared by Settings → Account and the sidebar indicator.
+// Sync status in words and dots (Settings → Account), and relative times.
 import { useEffect, useState } from 'react';
 import type { Color, SyncState, SyncStatus } from './api';
 import { S } from './strings';
@@ -33,11 +33,6 @@ export function syncWords(sync: SyncStatus | null, now: number): string {
     default:
       return sync.lastError ?? S.sync.loading;
   }
-}
-
-/** One or two words for the sidebar. */
-export function syncShort(sync: SyncStatus | null): string {
-  return (sync && S.sync.short[sync.state]) || S.account.sync;
 }
 
 /** Status dot colour (palette role) for each state. */

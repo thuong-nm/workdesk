@@ -49,6 +49,7 @@ const ICONS = {
   ],
   check: (g) => [g.linearPath([[4, 12.5], [9.5, 18], [20, 5.5]], o(32))],
   chevron: (g) => [g.linearPath([[6, 9], [12, 15.5], [18, 9]], o(33))],
+  chevronUp: (g) => [g.linearPath([[6, 15], [12, 8.5], [18, 15]], o(78))],
   filter: (g) => [g.polygon([[3.5, 5], [20.5, 5], [14, 12.5], [14, 19], [10, 20.5], [10, 12.5]], o(34))],
   copy: (g) => [g.rectangle(8, 8, 12, 12, o(35)), g.linearPath([[16, 5], [16, 4], [4, 4], [4, 16], [5, 16]], o(36))],
   update: (g) => [
@@ -60,7 +61,7 @@ const ICONS = {
     g.polygon([[15.5, 4], [20, 8.5], [9, 19.5], [4, 20], [4.5, 15]], o(40)),
     g.line(13, 6.5, 17.5, 11, o(41, { strokeWidth: 1.5 })),
   ],
-  /** Sync (sidebar indicator). */
+  /** Sync (a cloud): signing in to sync, in the boards menu. */
   cloud: (g) => [
     g.path('M7 18.5 C3.5 18.5 2.5 14.5 5.2 13 C4.6 9.5 8.2 7.8 10.6 9.4 C11.6 5.6 17.6 5.8 18.1 10.4 C21.6 10.8 22 16 18.6 18.5 Z', o(42)),
   ],
@@ -88,6 +89,60 @@ const ICONS = {
     g.line(12, 15, 12, 4, o(53)),
     g.linearPath([[7.5, 8], [12, 3.5], [16.5, 8]], o(54)),
     g.linearPath([[4, 15], [4, 20], [20, 20], [20, 15]], o(55)),
+  ],
+  /** Calendar page (task dates): two binder rings, a header rule, two day marks. */
+  calendar: (g) => [
+    g.rectangle(3.5, 5, 17, 15.5, o(56)),
+    g.line(4, 9.5, 20, 9.5, o(57, { strokeWidth: 1.5 })),
+    g.line(8, 2.5, 8, 6.5, o(58)),
+    g.line(16, 2.5, 16, 6.5, o(59)),
+    g.line(7.5, 13.5, 9.5, 13.5, o(60, { strokeWidth: 1.5 })),
+    g.line(14.5, 16.5, 16.5, 16.5, o(61, { strokeWidth: 1.5 })),
+  ],
+  // Custom field kinds (Settings → Fields, the task panel).
+  /** Text field: lines of writing. */
+  text: (g) => [
+    g.line(4, 6.5, 20, 6.5, o(62)),
+    g.line(4, 12, 20, 12, o(63)),
+    g.line(4, 17.5, 13, 17.5, o(64)),
+  ],
+  /** Number field: a hash sign. */
+  number: (g) => [
+    g.line(10, 4, 8, 20, o(65)),
+    g.line(16, 4, 14, 20, o(66)),
+    g.line(4.5, 9, 20, 9, o(67)),
+    g.line(4, 15, 19.5, 15, o(68)),
+  ],
+  /** Select field: a circled chevron. */
+  select: (g) => [g.circle(12, 12, 17, o(69)), g.linearPath([[8, 10.5], [12, 14.5], [16, 10.5]], o(70))],
+  /** Multi-select field: two tags. */
+  tags: (g) => [
+    g.polygon([[3.5, 6], [12, 6], [16, 10], [12, 14], [3.5, 14]], o(71)),
+    g.linearPath([[8, 17.5], [15, 17.5], [19, 13.5], [16.5, 11]], o(72, { strokeWidth: 1.5 })),
+    g.circle(7, 10, 1.5, o(73, { fill: 'currentColor', fillStyle: 'solid', strokeWidth: 1 })),
+  ],
+  /** Checkbox field: a ticked box. */
+  checkbox: (g) => [g.rectangle(4, 4, 16, 16, o(74)), g.linearPath([[7.5, 12], [10.5, 15.5], [16.5, 8]], o(75))],
+  /** URL field: two chain links. */
+  link: (g) => [
+    g.path('M10.5 13.5 C8.5 11.5 9 9.5 10.5 8 L13 5.5 C14.8 3.7 17.5 3.8 19 5.3 C20.4 6.8 20.4 9.4 18.6 11 L17 12.6', o(76)),
+    g.path('M13.5 10.5 C15.5 12.5 15 14.5 13.5 16 L11 18.5 C9.2 20.3 6.5 20.2 5 18.7 C3.6 17.2 3.6 14.6 5.4 13 L7 11.4', o(77)),
+  ],
+  /** A shared project: two people, one behind the other. */
+  people: (g) => [
+    g.circle(9, 8, 6.5, o(79)),
+    g.path('M3 20.5 C3.5 15.5 6 14 9 14 C12 14 14.5 15.5 15 20.5', o(80)),
+    g.path('M15 4.2 C17.6 3.8 19.6 5.8 19.2 8.2 C18.9 10 17.4 11.2 15.6 11.2', o(81, { strokeWidth: 1.5 })),
+    g.path('M17 14 C19.5 14.3 21 16 21.2 19.5', o(82, { strokeWidth: 1.5 })),
+  ],
+  /** An invitation: an envelope. */
+  mail: (g) => [g.rectangle(3, 5.5, 18, 13, o(83)), g.linearPath([[3.5, 6.5], [12, 13], [20.5, 6.5]], o(84))],
+  /** Notifications: a bell with its rim and clapper. */
+  bell: (g) => [
+    g.path('M6 17 L6.2 11 C6.4 7.2 8.8 5 12 5 C15.2 5 17.6 7.2 17.8 11 L18 17', o(91)),
+    g.line(3.5, 17.5, 20.5, 17.5, o(92)),
+    g.path('M9.8 19.8 C10.4 21.4 13.6 21.4 14.2 19.8', o(93, { strokeWidth: 1.5 })),
+    g.line(12, 2.8, 12, 5, o(94, { strokeWidth: 1.5 })),
   ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 

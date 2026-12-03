@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, errorMessage, type Task, type TaskPatch } from '@/lib/api';
+import { cn } from '@/lib/cn';
+import { dateLocale } from '@/lib/i18n';
 import { asUrl } from '@/lib/sketch';
 import { S } from '@/lib/strings';
 import { toast } from '@/stores/toasts';
+import { useAccount } from '@/stores/account';
+import { useProjects } from '@/stores/projects';
 import { Button } from '@/components/ui/Button';
 import { FieldRow, Select, TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
@@ -10,25 +14,37 @@ import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
 import { useBoard } from '../store';
 import { AssigneesInput } from './AssigneesInput';
+import { TaskUpdates } from './TaskUpdates';
+import { DateInput } from './DateInput';
+import { TaskProperties } from './TaskProperties';
+import { useDraft } from '../hooks/useDraft';
+import { MoveToProjectDialog } from './MoveToProjectDialog';
+
+const fmt = (ms: number) => new Date(ms).toLocaleString(dateLocale());
+
+/** How long the old sheet takes to slide out when another task is picked (index.css → .slide-out-right). */
+export const SWITCH_MS = 150;
 
 /**
- * Local draft of one text field. While the field is focused, fresh data (data-changed reloads, other saves) does
- * not overwrite what the user is typing; once it loses focus it follows the stored value again.
+ * Drawn outside the panel, yet a press in them is not a press outside it: dialogs, popovers and menus (the panel's
+ * own or anyone's), listboxes, and floating layers such as toasts (`data-layer`).
  */
-function useDraft(value: string) {
-  const [draft, setDraft] = useState(value);
-  const [focused, setFocused] = useState(false);
-  const [base, setBase] = useState(value);
-  if (!focused && base !== value) {
-    setBase(value);
-    setDraft(value);
-  }
-  return { draft, setDraft, focused, setFocused };
+const KEEPS_PANEL_OPEN = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-layer]';
+
+const prefersReducedMotion = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** What a sheet shows: a task, or its loading / gone state. */
+interface Sheet {
+  id: string;
+  task: Task | null;
+  gone: boolean;
 }
 
-const fmt = (ms: number) => new Date(ms).toLocaleString();
-
-/** Right-side panel: edit every field, autosave on blur, delete to trash. Escape closes. */
+/**
+ * Right-side panel: edit every field, autosave on blur, delete to trash. Escape or a press outside it closes it (a
+ * press on a card opens that card instead); picking another task slides the old sheet out, then the new one in.
+ */
 export function TaskDetailPanel() {
   const selectedId = useBoard((s) => s.selectedId);
   const selected = useBoard((s) => s.selected);
@@ -36,24 +52,55 @@ export function TaskDetailPanel() {
   const select = useBoard((s) => s.select);
   const ref = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  /** False when a press outside closed the panel: focus stays where that press put it. */
+  const restoreFocus = useRef(true);
+
+  // `shown` follows the selection. When another task is picked while a sheet is open, the old sheet stays as
+  // `leaving` for SWITCH_MS while it slides out (the store already holds the new selection), then the new one opens.
+  const [shown, setShown] = useState<Sheet | null>(null);
+  const [leaving, setLeaving] = useState<Sheet | null>(null);
+  if (selectedId !== (shown?.id ?? null) || (shown && (shown.task !== selected || shown.gone !== gone))) {
+    if (shown && selectedId && shown.id !== selectedId && !leaving && !prefersReducedMotion()) setLeaving(shown);
+    setShown(selectedId ? { id: selectedId, task: selected, gone } : null);
+  }
+  const sheet = leaving ?? shown;
+  const sheetId = sheet?.id ?? null;
+
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(null), SWITCH_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+
+  /** The field being edited in the panel saves (fields autosave on blur; unmounting doesn't fire blur). */
+  const flush = useCallback(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (el && el !== ref.current && ref.current?.contains(el)) el.blur();
+  }, []);
 
   const close = useCallback(() => {
-    // Blur first so the focused field saves (unmounting doesn't fire blur).
-    const el = document.activeElement as HTMLElement | null;
-    if (el && ref.current?.contains(el)) el.blur();
+    flush();
     select(null);
-  }, [select]);
+  }, [flush, select]);
 
-  // Focus moves into the panel when it opens and back to the card when it closes.
+  // Switching: whatever is being typed in the old sheet saves before it goes.
+  useLayoutEffect(() => {
+    if (leaving) flush();
+  }, [leaving, flush]);
+
+  // Focus moves into the sheet when it opens and back to the card when the panel closes (not after a press outside,
+  // and not when another task's sheet takes its place).
   useEffect(() => {
-    if (!selectedId) return;
+    if (!sheetId) return;
     opener.current = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    restoreFocus.current = true;
+    ref.current?.focus({ preventScroll: true });
     return () => {
-      const card = document.querySelector<HTMLElement>(`[data-task-id="${selectedId.replace(/["\\]/g, '\\$&')}"]`);
+      if (!restoreFocus.current || useBoard.getState().selectedId) return;
+      const card = document.querySelector<HTMLElement>(`[data-task-id="${sheetId.replace(/["\\]/g, '\\$&')}"]`);
       (card ?? opener.current)?.focus?.();
     };
-  }, [selectedId]);
+  }, [sheetId]);
 
   // Escape anywhere on the page closes the panel (dialogs and the editor stop it first).
   useEffect(() => {
@@ -65,13 +112,40 @@ export function TaskDetailPanel() {
     return () => document.removeEventListener('keydown', onKey);
   }, [selectedId, close]);
 
-  if (!selectedId) return null;
+  // A press outside closes it: the board, the columns, the header, the sidebar. Not a press on a card (a click opens
+  // that card, a drag moves it — either way the field being edited saves first), nor in a dialog, popover, menu or
+  // toast. Listening in the capture phase sees the press before anything else can stop it.
+  useEffect(() => {
+    if (!selectedId) return;
+    const onDown = (e: PointerEvent) => {
+      if (e.button > 0) return; // right / middle button
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || ref.current?.contains(target)) return;
+      if (target.closest(KEEPS_PANEL_OPEN) || document.querySelector('[aria-modal="true"]')) return;
+      if (target.closest('[data-task-id]')) {
+        flush();
+        return;
+      }
+      restoreFocus.current = false;
+      close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [selectedId, close, flush]);
+
+  if (!sheet) return null;
+  const isLeaving = sheet === leaving;
   return (
     <aside
+      key={sheet.id}
       ref={ref}
       tabIndex={-1}
       aria-label={S.task.details}
-      className="slide-in-right sketchy absolute bottom-0 right-0 top-0 z-30 flex w-panel max-w-full flex-col rounded-sheet bg-surface text-ink"
+      data-leaving={isLeaving || undefined}
+      className={cn(
+        'sketchy absolute bottom-0 right-0 top-0 z-30 flex w-panel max-w-full flex-col rounded-sheet bg-surface text-ink',
+        isLeaving ? 'slide-out-right pointer-events-none' : 'slide-in-right',
+      )}
     >
       <div className="flex items-center justify-between gap-2 px-5 pb-2 pt-4">
         <h2 className="wd-text-section-title">{S.task.details}</h2>
@@ -79,9 +153,9 @@ export function TaskDetailPanel() {
           <Icon name="close" />
         </button>
       </div>
-      {selected ? (
-        <TaskForm key={selected.id} task={selected} onClose={close} />
-      ) : gone ? (
+      {sheet.task ? (
+        <TaskForm key={sheet.task.id} task={sheet.task} onClose={close} />
+      ) : sheet.gone ? (
         <StateMessage picture="search" title={S.task.gone} detail={S.task.goneDetail} action={<Button onClick={close}>{S.common.close}</Button>} />
       ) : (
         <StateMessage picture="spiral" title={S.common.loading} role="status" />
@@ -97,9 +171,15 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   const updateTask = useBoard((s) => s.updateTask);
   const moveTaskToColumn = useBoard((s) => s.moveTaskToColumn);
   const deleteTask = useBoard((s) => s.deleteTask);
+  // Another board to move it to: projects need an account, and there must be a board besides this one.
+  const signedIn = useAccount((s) => s.status?.profile === 'account');
+  const otherBoards = useProjects((s) => s.projects.length > 1);
+  const canMove = signedIn && otherBoards;
+  const [moving, setMoving] = useState(false);
   const title = useDraft(task.title);
   const source = useDraft(task.source);
   const save = (patch: TaskPatch) => void updateTask(task.id, patch);
+  const saveDate = (patch: TaskPatch) => updateTask(task.id, patch);
   const url = asUrl(source.draft);
 
   const blurOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -153,6 +233,17 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
         </FieldRow>
       </div>
 
+      <div className="grid grid-cols-2 gap-4">
+        <FieldRow label={S.task.startDate} htmlFor="task-start">
+          <DateInput id="task-start" value={task.startDate} max={task.dueDate ?? undefined} onSave={(startDate) => saveDate({ startDate })} />
+        </FieldRow>
+        <FieldRow label={S.task.dueDate} htmlFor="task-due">
+          <DateInput id="task-due" value={task.dueDate} min={task.startDate ?? undefined} onSave={(dueDate) => saveDate({ dueDate })} />
+        </FieldRow>
+      </div>
+
+      <TaskProperties task={task} />
+
       <FieldRow label={S.task.source} htmlFor="task-source">
         <div className="flex items-center gap-2">
           <TextInput
@@ -201,23 +292,29 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
         />
       </div>
 
+      <TaskUpdates taskId={task.id} />
+
       <div className="mt-auto flex items-end justify-between gap-3 pt-4">
         <p className="wd-text-caption text-ink-muted">
           {S.task.created} {fmt(task.createdAt)}
           <br />
           {S.task.updated} {fmt(task.updatedAt)}
         </p>
-        <Button
-          variant="danger"
-          onClick={() => {
-            void deleteTask(task.id);
-            onClose();
-          }}
-        >
-          <Icon name="trash" className="size-4" />
-          {S.task.delete}
-        </Button>
+        <div className="flex flex-wrap justify-end gap-3">
+          {canMove && <Button onClick={() => setMoving(true)}>{S.projects.moveToProject}</Button>}
+          <Button
+            variant="danger"
+            onClick={() => {
+              void deleteTask(task.id);
+              onClose();
+            }}
+          >
+            <Icon name="trash" className="size-4" />
+            {S.task.delete}
+          </Button>
+        </div>
       </div>
+      {moving && <MoveToProjectDialog task={task} onClose={() => setMoving(false)} />}
     </div>
   );
 }

@@ -2,20 +2,19 @@ import { useEffect } from 'react';
 import { S } from '@/lib/strings';
 import { Button } from '@/components/ui/Button';
 import { ErrorState, LoadingState, StateMessage } from '@/components/states/States';
+import { useProjects } from '@/stores/projects';
 import { hasFilter, useBoard } from './store';
 import { Board } from './components/Board';
 import { BoardHeader } from './components/BoardHeader';
 import { QuickCreateDialog } from './components/QuickCreateDialog';
 import { TaskDetailPanel } from './components/TaskDetailPanel';
-import { TrashView } from './components/TrashView';
 import { AddColumn } from './components/AddColumn';
 import { useCreateShortcut } from './hooks/useCreateShortcut';
 
-/** The Board module: kanban columns, detail panel, quick create, trash. */
+/** The Board module: kanban columns, detail panel, quick create. Deleted tasks are in the app's Trash view (./trash.ts). */
 export function BoardModule() {
   const status = useBoard((s) => s.status);
   const error = useBoard((s) => s.error);
-  const view = useBoard((s) => s.view);
   const columns = useBoard((s) => s.columns);
   const taskCount = useBoard((s) => s.tasks.length);
   const filter = useBoard((s) => s.filter);
@@ -27,12 +26,13 @@ export function BoardModule() {
 
   useEffect(() => {
     if (useBoard.getState().status === 'idle') void load();
+    // The header names the current board (App loads the projects too; this covers the module on its own).
+    if (useProjects.getState().status === 'idle') void useProjects.getState().load();
   }, [load]);
 
   const filtered = hasFilter(filter);
   let body;
-  if (view === 'trash') body = <TrashView />;
-  else if (status === 'idle' || status === 'loading') body = <LoadingState title={S.board.loadingTitle} className="pt-24" />;
+  if (status === 'idle' || status === 'loading') body = <LoadingState title={S.board.loadingTitle} className="pt-24" />;
   else if (status === 'error') body = <ErrorState title={S.board.errorTitle} error={error} onRetry={() => void load()} className="pt-24" />;
   else if (columns.length === 0)
     body = (

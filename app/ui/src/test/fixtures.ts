@@ -1,9 +1,9 @@
-import type { AccountStatus, AppInfo, Column, Note, Person, SyncStatus, Task, TaskType } from '@/lib/api';
+import type { AccountStatus, AppInfo, Column, Field, Invitation, Note, Person, Project, ProjectMember, SyncStatus, Task, TaskType, TaskUpdate } from '@/lib/api';
 
 export const columns: Column[] = [
-  { id: 'c1', name: 'Pending', color: 'pencil', sortKey: 'a', taskCount: 2, createdAt: 1, updatedAt: 1 },
-  { id: 'c2', name: 'Inprocess', color: 'blue', sortKey: 'b', taskCount: 1, createdAt: 1, updatedAt: 1 },
-  { id: 'c3', name: 'Done', color: 'green', sortKey: 'c', taskCount: 0, createdAt: 1, updatedAt: 1 },
+  { id: 'c1', name: 'Pending', color: 'pencil', sortKey: 'a', taskCount: 2, done: false, createdAt: 1, updatedAt: 1 },
+  { id: 'c2', name: 'Inprocess', color: 'blue', sortKey: 'b', taskCount: 1, done: false, createdAt: 1, updatedAt: 1 },
+  { id: 'c3', name: 'Done', color: 'green', sortKey: 'c', taskCount: 0, done: true, createdAt: 1, updatedAt: 1 },
 ];
 
 export const types: TaskType[] = [
@@ -16,7 +16,52 @@ export const people: Person[] = [
   { id: 'p2', name: 'Nguyễn Văn An' },
 ];
 
-const base = { description: '', sortKey: 'a', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, deleted: false };
+const base = {
+  description: '',
+  sortKey: 'a',
+  startDate: null,
+  dueDate: null,
+  values: {},
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+  deleted: false,
+};
+
+const fieldBase = { showOnCard: false, deleted: false, createdAt: 1, updatedAt: 1, options: [] };
+
+/** Custom fields in order; the last one is deleted. */
+export const fields: Field[] = [
+  {
+    ...fieldBase,
+    id: 'f-pri',
+    name: 'Priority',
+    kind: 'select',
+    sortKey: 'a',
+    showOnCard: true,
+    options: [
+      { id: 'o-high', name: 'High', color: 'red' },
+      { id: 'o-low', name: 'Low', color: 'green' },
+    ],
+  },
+  { ...fieldBase, id: 'f-est', name: 'Estimate', kind: 'number', sortKey: 'b', showOnCard: true },
+  {
+    ...fieldBase,
+    id: 'f-area',
+    name: 'Area',
+    kind: 'multi_select',
+    sortKey: 'c',
+    showOnCard: true,
+    options: [
+      { id: 'o-ui', name: 'Giao diện', color: 'blue' },
+      { id: 'o-rust', name: 'Rust', color: 'orange' },
+    ],
+  },
+  { ...fieldBase, id: 'f-ok', name: 'Reviewed', kind: 'checkbox', sortKey: 'd', showOnCard: true },
+  { ...fieldBase, id: 'f-rel', name: 'Release', kind: 'date', sortKey: 'e', showOnCard: true },
+  { ...fieldBase, id: 'f-spec', name: 'Spec', kind: 'url', sortKey: 'f' },
+  { ...fieldBase, id: 'f-cust', name: 'Customer', kind: 'text', sortKey: 'g' },
+  { ...fieldBase, id: 'f-old', name: 'Old', kind: 'text', sortKey: 'h', deleted: true },
+];
 
 export const tasks: Task[] = [
   {
@@ -55,6 +100,28 @@ export const tasks: Task[] = [
     typeColor: 'orange',
     source: '',
     assignees: [people[0], people[1]],
+  },
+];
+
+/** Updates of task k1, newest first. */
+export const taskUpdates: TaskUpdate[] = [
+  {
+    id: 'u2',
+    taskId: 'k1',
+    at: Date.UTC(2026, 11, 2, 9, 15),
+    text: 'Gửi bản sửa cho An.\nCòn thiếu test.',
+    author: 'Đặng Thuỳ Trâm',
+    createdAt: Date.UTC(2026, 11, 2, 9, 16),
+    updatedAt: Date.UTC(2026, 11, 2, 9, 16),
+  },
+  {
+    id: 'u1',
+    taskId: 'k1',
+    at: Date.UTC(2026, 10, 28, 14, 30),
+    text: 'Tái hiện được lỗi.',
+    author: '',
+    createdAt: Date.UTC(2026, 10, 28, 14, 31),
+    updatedAt: Date.UTC(2026, 10, 28, 14, 31),
   },
 ];
 
@@ -119,3 +186,64 @@ export const trashedNote: Note = {
   updatedAt: minutesAgo(60),
   deleted: true,
 };
+
+// Projects (shared boards). `user` (u1, Trâm) owns "Website relaunch" and edits "Nhóm thiết kế".
+const member = (userId: string, name: string, email: string, role: ProjectMember['role'], joinedAt = 1): ProjectMember => ({
+  userId,
+  name,
+  email,
+  role,
+  joinedAt,
+});
+
+/** The personal board of the local profile (never synced). */
+export const localBoard: Project = {
+  id: 'w-local',
+  name: 'Personal',
+  personal: true,
+  role: 'owner',
+  ownerId: '',
+  members: [],
+  invites: [],
+  registered: false,
+  current: true,
+};
+
+/** The personal board of the signed-in account. */
+export const personalBoard: Project = { ...localBoard, id: 'w-me', ownerId: 'u1', registered: true };
+
+export const ownedProject: Project = {
+  id: 'w-web',
+  name: 'Website relaunch',
+  personal: false,
+  role: 'owner',
+  ownerId: 'u1',
+  members: [member('u1', user.name, user.email, 'owner'), member('u2', 'Nguyễn Văn An', 'an@example.com', 'editor', 2)],
+  invites: [{ email: 'lan@example.com', invitedAt: Date.now() - 2 * 86_400_000 }],
+  registered: true,
+  current: false,
+};
+
+export const sharedProject: Project = {
+  id: 'w-design',
+  name: 'Nhóm thiết kế',
+  personal: false,
+  role: 'editor',
+  ownerId: 'u9',
+  members: [member('u9', 'Phạm Thu Hà', 'ha@example.com', 'owner'), member('u1', user.name, user.email, 'editor', 3)],
+  invites: [],
+  registered: true,
+  current: false,
+};
+
+export const invitation: Invitation = {
+  projectId: 'w-q1',
+  projectName: 'Kế hoạch Q1',
+  invitedByName: 'Phạm Thu Hà',
+  invitedByEmail: 'ha@example.com',
+  invitedAt: Date.now() - 3_600_000,
+};
+
+/** The boards of the signed-in account, `current` on the one with that id. */
+export const accountBoards = (current = personalBoard.id): Project[] =>
+  [personalBoard, ownedProject, sharedProject].map((p) => ({ ...p, current: p.id === current }));
