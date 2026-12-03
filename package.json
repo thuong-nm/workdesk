@@ -1,7 +1,7 @@
 {
   "name": "workdesk",
   "private": true,
-  "version": "0.1.1",
+  "version": "1.0.0",
   "description": "Offline personal workspace (kanban board today, more modules later) with an MCP server for Claude",
   "packageManager": "pnpm@12.16.1",
   "scripts": {
