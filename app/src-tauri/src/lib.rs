@@ -56,6 +56,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Open / save dialogs for importing and exporting notes as .md files.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(UpdaterState::default())
         .setup(|app| {
@@ -90,6 +92,17 @@ pub fn run() {
             commands::board::board_delete_type,
             commands::board::board_list_people,
             commands::board::board_list_sources,
+            commands::notes::notes_list,
+            commands::notes::notes_get,
+            commands::notes::notes_create,
+            commands::notes::notes_update,
+            commands::notes::notes_delete,
+            commands::notes::notes_restore,
+            commands::notes::notes_purge,
+            commands::notes::notes_list_trash,
+            commands::notes::notes_empty_trash,
+            commands::notes::notes_export,
+            commands::notes::notes_import,
             commands::app::search,
             commands::app::settings_get,
             commands::app::settings_set,

@@ -26,7 +26,11 @@ type Position =
 interface NewTask { title: string; column?: string; taskType?: string; source?: string; description?: string; assignees?: string[]; position?: Position }
 interface TaskPatch { title?: string; taskType?: string /* "" clears */; source?: string; description?: string; assignees?: string[] /* replaces */ }
 interface TaskFilter { column?: string; assignee?: string; taskType?: string; text?: string; limit?: number }
-interface SearchHit { kind: 'task'; id: string; title: string; container: string | null; snippet: string | null }
+interface SearchHit { kind: 'task' | 'note'; id: string; title: string; container: string | null; snippet: string | null }
+interface Note { id: string; title: string; body: string /* markdown */; pinned: boolean; createdAt: number; updatedAt: number; deleted: boolean }
+interface NewNote { title?: string /* empty or missing → "Untitled" */; body?: string; pinned?: boolean }
+interface NotePatch { title?: string /* empty → invalid */; body?: string; pinned?: boolean }
+interface NoteFilter { text?: string; limit?: number }
 ```
 
 Wherever a command takes `column`, `taskType`, `assignee` or `task`, it accepts an id (the UI always sends ids)
@@ -58,7 +62,18 @@ or a name (case-insensitive) / exact task title.
 | `board_delete_type` | `{ taskType }` | `number` of tasks left without a type |
 | `board_list_people` | — | `Person[]` |
 | `board_list_sources` | — | `string[]` (used Source values, most recent first) |
-| `search` | `{ query: { text, kinds?: ['task'], limit? } }` | `SearchHit[]` |
+| `notes_list` | `{ filter: NoteFilter }` | `Note[]` (live notes: pinned first, then most recently updated) |
+| `notes_get` | `{ note }` | `Note` |
+| `notes_create` | `{ input: NewNote }` | `Note` |
+| `notes_update` | `{ note, patch: NotePatch }` | `Note` |
+| `notes_delete` | `{ note }` | `Note` (now in the trash) |
+| `notes_restore` | `{ note }` | `Note` |
+| `notes_purge` | `{ note }` | `null` (only from the trash) |
+| `notes_list_trash` | — | `Note[]` (most recently trashed first) |
+| `notes_empty_trash` | — | `number` removed |
+| `notes_export` | `{ note, path }` | `null`; writes the note's body to `path` (UTF-8, LF), replacing the file |
+| `notes_import` | `{ paths: string[] }` | `Note[]`, one per file (title = file name without the extension, body = the file); `invalid` naming the file when one is not UTF-8 or is over 1 MB, and then nothing is imported |
+| `search` | `{ query: { text, kinds?: ('task' \| 'note')[], limit? } }` | `SearchHit[]` |
 | `settings_get` | `{ key }` | `string \| null` |
 | `settings_set` | `{ key, value }` | `null` |
 | `app_info` | — | `{ version, dbPath, mcp: { command, args: string[] }, platform: 'linux' \| 'macos' \| 'windows' }` |
@@ -85,6 +100,12 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
 - `Column.taskCount` excludes trashed tasks. `board_get_task` on a trashed task returns it with `deleted: true`.
 - `board_delete_type` returns the number of tasks (trashed ones included) that lost the type.
 - Updater commands reject with code `update`. `settings_get` returns `null` for a missing key.
+- Wherever a command takes `note`, it accepts an id (the UI always sends ids) or an exact title (case-insensitive).
+  `NoteFilter.text` matches like `TaskFilter.text`, in the title or the body. A note's title is one line of at most
+  500 characters and its body at most 1 MB (`invalid` beyond). Pinning or unpinning alone does not change
+  `updatedAt`. `notes_get` on a trashed note returns it with `deleted: true`.
+- The open and save dialogs for `notes_import` / `notes_export` come from `@tauri-apps/plugin-dialog` in the UI; the
+  commands only read and write the paths they are given.
 
 ## Account & sync
 
@@ -112,7 +133,7 @@ interface SyncStatus {
 type SignInResult =
   | { kind: 'signedIn'; status: AccountStatus }
   // First sign-in of this account on this device and the local profile has data: ask, then call account_finish_sign_in.
-  | { kind: 'askImport'; user: AccountUser; localSummary: { tasks: number; columns: number; types: number; people: number } };
+  | { kind: 'askImport'; user: AccountUser; localSummary: { tasks: number; columns: number; types: number; people: number; notes: number } };
 ```
 
 | Command | Arguments | Returns |

@@ -3,5 +3,11 @@
   "identifier": "default",
   "description": "Capabilities of the main window",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-set-theme", "opener:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-theme",
+    "opener:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
 }
