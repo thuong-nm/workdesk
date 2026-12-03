@@ -61,11 +61,9 @@
         </uap3:Extension>
         <!-- workdesk://project/<id> links (D99): Windows starts workdesk.exe with the link as its only argument; the
              running app takes it over (the single-instance plugin) and opens the project. -->
-        <uap:Extension Category="windows.protocol">
-          <uap:Protocol Name="workdesk" Parameters="&quot;%1&quot;">
-            <uap:DisplayName>Workdesk</uap:DisplayName>
-          </uap:Protocol>
-        </uap:Extension>
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="workdesk" Parameters="&quot;%1&quot;" />
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>
