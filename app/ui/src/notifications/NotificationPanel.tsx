@@ -107,7 +107,9 @@ function InvitationRow({ invitation, isNew, now, onDecline }: { invitation: Invi
           {isNew && <NewMark />}
           {S.projects.invitedYou(who, invitation.projectName)}
         </p>
-        <p className="wd-text-caption text-ink-muted">{timeAgo(invitation.invitedAt, now)}</p>
+        <p className="wd-text-caption text-ink-muted">
+          {`${timeAgo(invitation.invitedAt, now)} · ${S.projects.invitedAs(S.projects.roles[invitation.role])}`}
+        </p>
         <div className="mt-1h flex gap-2">
           <Button
             size="sm"
