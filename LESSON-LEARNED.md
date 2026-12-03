@@ -17,6 +17,20 @@ Entry format:
 
 ---
 
+## 2026-12-03 — "Sort by" ran into "New task" on a narrow window (UI work after 0.1.1)
+
+- **Symptom:** at a window about 820px wide, the board header's "Sort by" control overlapped the "New task"
+  button. A UI agent saw it while taking screenshots; it was there before the notification work.
+- **Root cause:** the search-and-filters group in `BoardHeader.tsx` is `flex-1 min-w-0`, so it could shrink below
+  its content, while its children (fixed-width selects, the sort control) neither shrink nor wrap: the content
+  overflowed onto the button.
+- **Fix:** the group wraps (`flex-wrap gap-x-4 gap-y-3`): search and filters stay on one line when they fit and
+  move to a second line inside the header when they do not.
+- **Verified by:** screenshots of the mock UI at 820px (two lines, no overlap) and 1440px (one line, unchanged);
+  `pnpm ui:check`. Not checked in the Tauri window.
+- **Lesson:** a `min-w-0` flex child whose own children cannot shrink must be allowed to wrap, or it overflows
+  silently.
+
 ## 2026-12-03 — A sync engine ran with another account's session (protocol 3 work, before its first commit)
 
 - **Symptom:** an e2e test, read rather than run, showed that a database of account X synced with Y's session

@@ -372,6 +372,154 @@ what the app is at a glance, keeps the highlighter palette and hard shadows, and
 background. The tile is 880 of 1024 pixels: a little larger than macOS's 824 grid so it doesn't look small in the
 Windows taskbar. The website uses the same images, now asked for with `?v=<commit>` like the screenshots.
 
+## After 0.1.1: interface languages
+
+**D64 — English, Vietnamese and Simplified Chinese, without an i18n library.** The UI text was already one typed
+object (`src/lib/strings.ts`), plural and list rules included as functions. It stays the English source (`en`), and
+`src/lib/i18n/{vi,zh}.ts` are typed `Strings = typeof en`: a missing string, an extra one or a different parameter
+list fails the typecheck, which a key-based library (i18next and the like) would only catch at runtime. Each language
+writes its own plurals and lists ("a, b và c", "a、b和c"). Components keep reading `S`, whose contents
+`applyLocale` swaps; the app shell is keyed on the language (`main.tsx`), so a switch renders everything again
+while the stores keep the view, the Settings tab and the data. Nothing may copy text out of `S` at module load
+(module names and settings titles are getters for that reason). Dates follow the language: English keeps what it
+did before (the computer's regional format; "3 Dec" in the notes list), a translation formats in its own locale.
+Out of scope for now: the website, the MCP server (its text is for Claude) and error sentences from Rust, which
+stay English after a translated title. The Chinese is Simplified (chosen by the user), and both translations are
+first drafts awaiting review.
+
+**D65 — The language belongs to the computer and starts as the system's.** Like the theme (D54) it is stored in
+localStorage (`workdesk.locale`: `en` / `vi` / `zh-CN`, absent = System), so signing in or out never changes it.
+System takes the first of `navigator.languages` that Workdesk has (any `zh-*` → Simplified Chinese) and falls back
+to English; it follows a `languagechange` event. `<html lang>` carries the language in use, for screen readers and
+so the system picks Chinese glyph shapes. Chinese has no bundled font (DESIGN.md → Typography): each stack names
+the system's Simplified Chinese font after the bundled family.
+
+## After 0.1.1: shared projects and richer tasks
+
+**D66 — Sharing is per project, and a project is a board.** Chosen with the user over sharing single notes or tasks:
+a shared note or task would need a place on the other person's board (whose columns, types and people differ) and
+per-person fields (a pin, a column), and the user's real need is a team working on one board. A project is a
+workspace: the `workspace_id` every table already had since D6 finally holds more than one value. Notes stay
+personal (the user's choice); the personal board stays private and can't be shared, so moving a task into a
+project is how existing work gets shared.
+
+**D67 — Members edit everything on the board; the owner alone manages the project.** Chosen with the user over a
+second, read-only role. Editors add, change, move and delete tasks, columns and types and use the trash; only the
+owner renames the project, invites, cancels invitations, removes members and deletes the project. The server
+enforces it (an editor's change to the project's `workspaces` record is `rejected`, owner routes answer `403`), and
+core refuses the same actions earlier with an error that names the owner.
+
+**D68 — Invitations by email, accepted in the app; the server still sends no email.** Chosen with the user over an
+invite link (a forwarded link lets a stranger in). The invitation waits until an account whose current, Google-
+verified address matches signs in and asks for its projects; it joins or declines in the app. Membership is by user
+id (D41): an address that passes to someone else carries only invitations still pending, never membership. The
+owner tells the invitee themselves.
+
+**D69 — Last writer wins per field, not per record.** Chosen with the user: on a shared board two people often
+touch one task at once (one edits the description, the other drags it to Done), and record-level LWW (D21) would
+silently drop one of the two. Every record now carries a stamp per field (`fields`: `"<hlc>/<device_id>"`, a
+string whose byte order is the `(hlc, device_id)` order), triggers stamp only the columns an update really changed,
+and the server and the clients merge versions key by key with the same commutative, idempotent rule, so every copy
+converges whatever the order. Purges stay whole-record. Version-2 records (no `fields`) are every field at the
+record's stamp, so they merge with the same code; a version-2 client still gets `accepted`/`rejected` only. One
+visible change: `deleted` is a field like the others, so an edit made on one device while another device trashed the
+same task or note is kept, but the item stays in the trash (before, the later edit brought it back).
+
+**D70 — Project records are stored once, per project.** Considered: copying each shared record into every
+member's own `records` (fan-out) — pulls would not change, but every push would lock and write N users, and
+membership changes would have to copy or purge whole boards. Chosen: `(project_id, entity, id)` rows with their own
+pull stream (`GET /pull?workspace=`) and a cursor per workspace on the client; pushes lock the account, then each
+project in id order, so each stream's sequence numbers become visible in order. Membership is checked on every
+request, so a removed member is cut off at once (`refused`, `404`), and the client removes a project it no longer
+belongs to without pushing purges.
+
+**D71 — Projects need an account.** A project exists to be shared, and sharing needs the server, so the local
+profile has the personal board only and says so. A signed-in user can create a project offline; the device
+registers it at the next sync (`POST /v1/projects` with the client-made id) and seeds its board with random ids
+(only that device creates it).
+
+**D72 — Moving a task to another project makes a new task.** Row ids are unique across a database, and the target
+has its own columns, types and people: the copy takes the column and type of the same name (creating the type when
+missing), the assignees by name, the start and due dates, copies of the task's updates, and its custom field values
+(on the target's field of the same name and kind, created when missing). The original goes to its board's trash, in one transaction, so nothing is
+lost if the move was a mistake.
+
+**D73 — Protocol 3 drops version 1.** The server serves `N` and `N − 1` (D21); Workdesk 0.1.0 is told to update,
+which its updater does. Deployment order as in D58: the server first, then the app.
+
+**D74 — A task card takes its column's colour as a wash.** Asked by the user. Each palette role has a light tint
+(`tint-<role>`, a night value in themes.css) chosen so ink and muted ink keep at least 4.5:1 on it
+(`check-contrast.mjs` checks both); pencil columns keep plain paper. The full-strength colour stays on the column
+header and the type chip, so the wash only groups cards.
+
+**D75 — Start and due dates are calendar dates.** `start_date` / `due_date` are `"YYYY-MM-DD"` or null, not
+instants: a due date means "that day" wherever the user is, and two members in different time zones see the same
+day. They are task fields (merged per field like the others), new in protocol 3; a version-2 client keeps them in
+`data` untouched.
+
+**D76 — Sorting is a view setting.** Due date (default), title, created, updated, any sortable custom field, plus
+Manual (the drag order) so the order the user arranged is not lost. A task without a due date sorts by its last update, after those with one.
+The choice is stored on the device, not synced: two members of a project may sort the same board differently.
+Dragging inside a column reorders only in Manual; in the other sorts a drop in another column moves the task to its
+top. A field sort whose field is deleted falls back to the default and comes back if the field is restored.
+
+**D77 — A task's updates are records of their own.** Asked by the user: a timeline of dated entries per task.
+Considered: a list inside the task's `data` — a per-field merge would then keep only one of two updates added at
+the same time on a shared board. Chosen: the entity `board_task_updates` (protocol 3: `task_id`, `at` in UTC
+milliseconds, `text`, `author`), so adding, editing and deleting an entry never touches the others. The author is
+the account's name, filled in by the app (empty in the local profile); an entry Claude adds through MCP says
+"Claude", so the timeline shows where it came from; `at` is chosen by the user and defaults to now; the timeline shows the
+newest first. Moving a task copies its updates with new ids.
+
+**D78 — The server can be rolled back across the field stamps.** `records` gains `field_hlcs` and
+`field_hlcs_stamp` (the record stamp those field stamps belong to). The previous build ignores both columns, so it
+can still run on the migrated database. A row it writes keeps its old `field_hlcs` but gets a new record stamp; the
+new build then sees the mismatch and treats every field as stamped at the record's stamp, the same as a row from
+before the migration. No stale field stamp outlives a rollback.
+
+**D79 — Custom task fields, per board, as in Notion.** Asked by the user. A board (personal or project) has its
+own fields, so every member of a project sees the same ones. Seven kinds: text, number, select, multi-select, date,
+checkbox, URL. Not offered: person (assignees exist), formula, relation, rollup, files. A field's kind never
+changes; to change it, make a new field. Each task's value of a field is a record of its own (`board_field_values`)
+with a deterministic id (UUID v5 of task and field), so two fields filled in at once are both kept, and the same
+field set on two devices offline merges into one record whose later value wins. Considered: values as keys
+inside the task's `data`. The server would merge them per key, but the client stamps per column, so each value
+would need a column of its own. Deleting a field is soft: its values come back when it is restored. Limits: 50
+fields per board, 100 options per field. Fields are managed in Settings → Board → Fields. A field can be shown
+on cards and used to sort the board.
+
+**D80 — Notifications: a bell for invitations, release notes and due dates.** Asked by the user, modelled on another
+app of theirs; the scope was chosen with them.
+- **Where:** a bell at the top of the sidebar with an unread badge, and a popover with the tabs All / Invitations /
+  Updates / Due. New invitations also raise a toast.
+- **Sources:** project invitations; the app's own release notes (bundled, so they work offline), plus "restart" when
+  an update is downloaded; and tasks that are overdue, due today or due tomorrow on any board.
+- **Read state** is kept on the device only.
+- **Not built:** email (the server sends none), operating-system notifications, and activity from other project
+  members (who changed what, @mentions). Those are team features, outside Workdesk's focus on one person's own work.
+- **Done columns:** a task in a column marked `done` gets no reminder. Columns are the user's own, and on the user's
+  board "Done" is not the last column, so a column's position cannot tell. The flag is synced (protocol 3), the
+  seeded "Done" column has it, and upgraded databases set it on columns named "Done".
+
+**D81 — Each column shows a limited number of tasks and loads more as you scroll.** Asked by the user: a "Tasks
+shown" setting per column, 20 by default, and scrolling near the bottom of a column shows the next batch. Chosen
+with the user: the limit is kept on the device (localStorage, per column id), like the sort (D76), and is not
+synced. Only the rendering is paged. The board still reads every task from the local SQLite file, so search,
+filters, sort and the column counts always cover every task, and no core or protocol change is needed.
+
+**D82 — One Trash for every kind of item, in the sidebar.** Asked by the user. The Board and Notes headers no
+longer have a Trash tab. A "Trash" item sits above Settings and lists, as one list with the newest first, the
+trashed tasks of every board (the personal board and each project; chosen with the user) and the trashed notes.
+Each row shows where the item came from and can be restored or deleted for good. Chips (All, Board, Notes) and a
+text search filter the list; "Empty trash" empties what the filter shows, and its confirmation warns that items of
+shared projects go for every member. Each kind is a trash source registered by its module, so a later kind
+(deleted fields, say) adds a source and gets its chip without changes to the view.
+
+**D83 — No sync indicator in the sidebar.** Asked by the user: the "Synced" line and its cloud are gone. The state
+stays in Settings → Account. A problem the user must act on (the sign-in ended, the app must be updated, sync has
+been failing for a while) becomes an entry in the notification bell that opens Settings → Account (chosen with the
+user), so a failure is not silent.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
