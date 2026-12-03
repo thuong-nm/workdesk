@@ -4,8 +4,8 @@ Contract between the sync server (`crates/server`) and the desktop client (`crat
 `crates/core::sync`). Both sides follow this document exactly; change it first when the protocol changes. The second
 half (*Client rules*) is binding for `crates/core` and the app even though it is not on the wire.
 
-- **Protocol version: 2.** The client sends `Workdesk-Protocol: 2` on every `/v1/*` request; the server answers with
-  its own version in the same header and still serves version 1. See [Versioning](#versioning).
+- **Protocol version: 3.** The client sends `Workdesk-Protocol: 3` on every `/v1/*` request; the server answers with
+  its own version in the same header and still serves version 2. See [Versioning](#versioning).
 - Base URL: `<server>/v1` (default server `https://workdesk.thuongnm.info.vn`; local development
   `http://127.0.0.1:8790`). JSON bodies, UTF-8.
 - **Wire field names are `snake_case`** (the Tauri ↔ UI models are camelCase; see `docs/ipc.md`).
@@ -34,7 +34,7 @@ version behind it.
   - **push**: a record of a newer entity is `400 validation` naming `records[i].entity`, exactly like an unknown
     entity (nothing of the request is stored);
   - **pull**: only records of entities the request's version knows are selected; `limit`, `has_more` and `next_seq`
-    count only those (see [`GET /pull`](#get-pullsinceseqlimitn)). Records of newer entities are never sent to that
+    count only those (see [`GET /pull`](#get-pullsinceseqlimitnworkspaceid)). Records of newer entities are never sent to that
     client, and its cursor can move past them; it gets them by pulling again from 0 once updated (`pull_protocol`,
     see [Local schema](#local-schema)).
   - A rejected push returns the stored version of the pushed record, so its entity is one the request's version
@@ -44,6 +44,7 @@ version behind it.
 |---|---|
 | 1 | First version (Workdesk 0.1.0). |
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
+| 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
 
 ## Errors
 
@@ -58,12 +59,14 @@ an internal error or SQL.
 
 | HTTP | code | when |
 |---|---|---|
-| 400 | `validation` | bad input: malformed JSON, unknown entity (or one newer than the request's version), wrong `workspace_id`, bad HLC, more than 500 records, bad query parameters |
+| 400 | `validation` | bad input: malformed JSON, unknown entity (or one newer than the request's version), a `workspace_id` other than the account's in a version-2 push, bad HLC or field stamp, more than 500 records, bad query parameters, a project request outside the [limits](#limits) |
 | 401 | `unauthorized` | missing / malformed / expired access token, or its session was revoked |
 | 401 | `invalid_token` | unknown, expired or revoked refresh token; unknown / used / expired Google exchange code; PKCE verifier mismatch |
 | 401 | `token_reused` | an already-rotated refresh token was presented; the whole session is revoked |
-| 404 | `not_found` | unknown route; Google endpoints when Google is not configured |
+| 403 | `forbidden` | a project action only the project's owner may take (invite, cancel an invite, remove a member, delete the project) |
+| 404 | `not_found` | unknown route; Google endpoints when Google is not configured; a project that does not exist **or** that the caller is not a member of (the two are not told apart); no invitation for the caller |
 | 405 | `method_not_allowed` | known route, wrong method |
+| 409 | `conflict` | a project id already used by another account (or equal to an account's workspace id); inviting someone who is already a member |
 | 413 | `payload_too_large` | request body over 5 MiB |
 | 426 | `unsupported_protocol` | `Workdesk-Protocol` outside `[N − 1, N]` |
 | 429 | `rate_limited` | too many requests (`Retry-After` header, seconds) |
@@ -72,7 +75,8 @@ an internal error or SQL.
 ## Objects
 
 ```jsonc
-// User. workspace_id is issued by the server when the account is created: one workspace per account.
+// User. workspace_id (the personal workspace) is issued by the server when the account is created: one per account.
+// Projects are further workspaces, see Projects.
 { "id": "uuid", "email": "a@gmail.com", "name": "Ada", "workspace_id": "uuid", "created_at": 1731340800000 }
 
 // Tokens (returned by google/exchange and refresh)
@@ -137,6 +141,70 @@ exists only on the server; the app has no Google client id or secret.
 
 `start`, `callback`, `exchange` and `refresh` are rate limited per client IP (see [Limits](#limits)).
 
+## Projects (`/v1/projects/*`, Bearer)
+
+Since version 3. Every account has its **personal workspace** (`User.workspace_id`): private, never shared, and the
+only one a version-2 client knows. A **project** is another workspace (its own board: columns, types, people,
+tasks, trash) that its owner can share with other accounts. Notes belong to the personal workspace only.
+
+- A project's id **is** its `workspace_id`: a UUID the owner's client creates (so a project can be made offline) and
+  registers with `POST /v1/projects`. Its records are the same entities as a personal board's (`workspaces`,
+  `people`, `board_columns`, `board_task_types`, `board_tasks`; never `notes`), carry `workspace_id` = the project id,
+  and are stored **once per project**, not per member.
+- Roles: `owner` (the account that registered it; exactly one) and `editor` (everyone who joined). Every member may
+  push and pull every record of the project — tasks, columns, types, people, the trash — except the project's own
+  `workspaces` record (its name), which only the owner changes. Only the owner invites, cancels invitations, removes
+  members and deletes the project. An editor may leave.
+- Invitations are by **email address**. The server sends no email: the invitation waits until an account whose
+  current email (the Google account's verified address, updated at each sign-in) equals the invited address asks for
+  its projects; that account then joins or declines. Joining makes the account a member **by its user id**: if the
+  address later passes to someone else, membership does not follow it (only invitations still pending do).
+- Members see each other's name and email, and the pending invitations of their projects.
+
+### Objects
+
+```jsonc
+// Project, as the caller sees it.
+{
+  "id": "uuid",                 // = the project's workspace_id
+  "name": "Website",            // the name of its workspaces record (the name given at registration until then)
+  "role": "owner",              // the caller's role: "owner" | "editor"
+  "owner_id": "uuid",
+  "members": [                  // the owner first, then by joined_at
+    { "user_id": "uuid", "name": "Ada", "email": "ada@example.com", "role": "owner", "joined_at": 1731340800000 }
+  ],
+  "invites": [ { "email": "bo@example.com", "invited_at": 1731340800000 } ],   // pending, oldest first
+  "created_at": 1731340800000
+}
+
+// Invitation addressed to the caller.
+{ "project_id": "uuid", "project_name": "Website",
+  "invited_by": { "name": "Ada", "email": "ada@example.com" }, "invited_at": 1731340800000 }
+```
+
+Email addresses are compared trimmed and lowercased; an invited address is 3–254 characters with one `@` that is
+neither first nor last, and no whitespace or control characters. A project name is 1–100 characters after trimming.
+
+### Endpoints
+
+| Method & path | Who | Input | Response |
+|---|---|---|---|
+| `GET /` | any account | – | `200 {"projects": [Project], "invitations": [Invitation]}`: every project the caller is a member of (oldest first) and every pending invitation to the caller's email for a project it is not a member of. |
+| `POST /` | any account | `{id, name}` | Registers a project owned by the caller. `201 {"project": Project}`; `200` with the same body when the caller already owns that id (idempotent; the name is left as it is); `409 conflict` when the id is another account's project or an account's workspace id; `400 validation` for an id that is not a UUID, a bad name, or more than the owner may own. |
+| `DELETE /{id}` | owner | – | `204`. Deletes the project with its members, invitations and records, for everyone. |
+| `POST /{id}/invites` | owner | `{email}` | `201 {"invite": {email, invited_at}}`; `200` with the existing invite when already invited; `409 conflict` when a member has that email; `400 validation` for a bad address or a full project. |
+| `DELETE /{id}/invites/{email}` | owner | – | `204` (also when there was no such invitation). |
+| `POST /{id}/join` | invited account | – | Joins as `editor` and removes the invitation: `200 {"project": Project}`. `200` when already a member; `404 not_found` when no invitation for the caller's email is pending. |
+| `POST /{id}/decline` | invited account | – | `204`; removes the invitation for the caller's email (also when there was none). |
+| `DELETE /{id}/members/{user_id}` | owner, or the member itself | – | `204`. The owner removes an editor, or an editor leaves. `400 validation` when the owner names itself (the owner deletes the project instead); `404 not_found` when that user is not a member. |
+
+A project the caller is not a member of answers `404 not_found` on every route above except `join` and `decline`,
+which only need a pending invitation; an editor calling an owner's route gets `403 forbidden`. Deleting an account
+deletes the projects it owns and its memberships.
+
+The server keeps the project's name for invitations: it is set at registration and follows every accepted change to
+the project's `workspaces` record.
+
 ## Sync endpoints (`/v1/sync/*`, Bearer)
 
 ### Entities
@@ -167,29 +235,69 @@ records of entities listed before it), with the protocol version that introduced
 {
   "entity": "board_tasks",
   "id": "uuid",                       // ≤ 64 chars
-  "workspace_id": "uuid",             // must be the account's workspace_id
+  "workspace_id": "uuid",             // the account's workspace_id, or (version 3) a project the account is a member of
   "data": { /* fields above */ },     // null = purged (deleted for good)
+  "fields": {                         // version 3: the stamp of each data key and of "deleted" (see below)
+    "title": "001731340800000-00007/0190a5d0-…",
+    "deleted": "001731340700000-00002/0190a5d0-…"
+  },
   "version": 3,                       // integer ≥ 0, informational (edit counter)
-  "hlc": "001731340800000-00000",
+  "hlc": "001731340800000-00007",
   "deleted": false,                   // soft delete (the trash for tasks); true when data is null
   "device_id": "uuid"                 // the device that made this version, ≤ 64 chars
 }
-// As returned by the server (pull, rejected): the same fields plus
+// As returned by the server (pull, merged, rejected): the same fields plus
 { "server_seq": 42, "updated_at": 1731340800000 }   // updated_at = when the server stored it
 ```
 
-The server treats `data` as an opaque JSON object (it only checks that it is an object or `null`, and merges its
-top-level keys into the stored ones on push, see [`POST /push`](#post-push)). JSONB cannot hold
-U+0000: clients send NUL characters inside strings as U+FFFD and the server replaces any that remain. NUL in an
-envelope field is `400 validation`. For entity `workspaces` the `id` must equal the account's `workspace_id`.
+The server treats `data` as an opaque JSON object: it only checks that it is an object or `null`, and merges it key
+by key (top level only, see [Fields and conflicts](#fields-and-conflicts)); a value that is itself an object or
+array is one field. JSONB cannot hold U+0000: clients send NUL characters inside strings as U+FFFD and the server
+replaces any that remain. NUL in an envelope field is `400 validation`. For entity `workspaces` the `id` must equal
+the record's `workspace_id`. Entity `notes` belongs to the personal workspace only: a `notes` record with a project's
+`workspace_id` is `400 validation` (`records[i].entity`).
 
-### HLC and conflicts
+`fields` is sent by version-3 clients and returned to version-3 requests only: a version-2 request never sends it
+and never receives it.
 
-Hybrid logical clock string `"{wall_ms:015}-{counter:05}"` (15-digit zero-padded milliseconds, `-`, 5-digit
+### Fields and conflicts
+
+**HLC.** Hybrid logical clock string `"{wall_ms:015}-{counter:05}"` (15-digit zero-padded milliseconds, `-`, 5-digit
 zero-padded counter), e.g. `001731340800000-00007`. Fixed width ⇒ **string comparison = clock order**. The server
-checks the format (`^\d{15}-\d{5}$`). Two versions of a record are ordered by `hlc`, then by `device_id` (string
-comparison); the greater pair wins (**last writer wins**, per record). A delete (soft or purge) is a version like
-any other and wins or loses the same way.
+checks the format (`^\d{15}-\d{5}$`). A record's **stamp** is its pair `(hlc, device_id)`; two stamps are compared by
+`hlc`, then by `device_id` (string comparison).
+
+**Field stamps.** A field stamp is the string `"<hlc>/<device_id>"`: the HLC of the change that last set that field,
+`/`, the device that made it. The HLC part has a fixed width, so comparing two field stamps as strings (byte-wise)
+compares their `(hlc, device_id)` pairs. `fields` maps keys to field stamps: the keys of `data`, and `"deleted"` for
+the envelope's soft-delete flag (no entity has a `data` key of that name).
+
+- A key of `data` (or `deleted`) that `fields` does not name has the **record's** stamp `"<hlc>/<device_id>"`. A
+  record without `fields` — every version-2 record — therefore has every field at its record stamp.
+- No field stamp is greater than its record's stamp. The server checks each stamp (`^\d{15}-\d{5}/` followed by 1–64
+  characters without NUL; at most the record's stamp; keys only of `data` or `deleted`): `400 validation` naming
+  `records[i].fields.<key>` (or `records[i].fields` when it is not an object of strings) otherwise.
+- Whoever keeps a version whose `fields` lacks keys (the server when it stores one, a client when it writes one)
+  writes those keys' stamps out (the record's stamp) before anything can change the record's stamp. The server
+  stores and returns `fields` complete.
+
+**Merging** two versions *A* and *B* of a record that both have `data` (neither is a purge). For every key of either
+`data`, and for `deleted`:
+
+- the version with the greater stamp for that key wins it: its value and its stamp. A version whose `data` lacks the
+  key has no stamp for it and loses. Equal stamps are the same change: either value (they are equal);
+- the result's `data`, `deleted` and `fields` are the winners'; the result's record stamp is the greater of the two
+  record stamps, its `version` the greater of the two.
+
+This merge is commutative, associative and idempotent: the server and every client, merging the same versions in
+any order, end with the same record. Two people who change different fields of a task at the same time both keep
+their change (one edits the description while the other drags the task to another column); when they change the
+same field, the later change wins (**last writer wins, per field**). A task's `assignees` list is one field; moving a
+task sets `column_id` and `sort_key` in one change, so they stay together.
+
+**Purges** stay whole-record. A purge (`data: null`) and a version with `data` are compared by record stamp and the
+greater wins whole; a version with `data` that beats a stored purge is stored as it is. Of two purges the greater
+stamp wins.
 
 ### `POST /push`
 
@@ -197,33 +305,63 @@ Body `{"records": [Record]}`, at most 500 records (`400 validation` otherwise) a
 are validated before anything is stored; one invalid record rejects the whole request with `400 validation` naming
 it in `fields`. A record of an entity newer than the request's version is invalid like an unknown entity
 (`records[i].entity`).
-For each record, atomically per (user, entity, id):
 
-- no stored record → store it, **accepted**;
-- `(incoming.hlc, incoming.device_id) > (stored.hlc, stored.device_id)` → replace, **accepted** (`data` is merged,
-  see below);
-- equal pair → idempotent retry, **accepted** with the stored `server_seq` (no new seq);
-- otherwise → **rejected**; the stored record is returned (same entity and id as the pushed one).
+A record's `workspace_id` is the account's workspace or, in version 3, a project. Pushes are serialized per
+workspace: a push locks the account (when it holds personal records), then each project it writes to, in project id
+order, before drawing sequence numbers. So a pull of one workspace can never skip a sequence number that becomes
+visible later.
 
-When a version replaces the stored one, every envelope field is replaced, but `data` is **merged key by key**
-(top level only): a key the pushed object contains replaces the stored one (a `null` value included, which is how a
-field is cleared); a stored key the pushed object lacks keeps its stored value; a value that is itself an object or
-array is replaced whole. A purge (`data: null`) replaces the stored `data` with `null`, and the first version pushed
-after a purge (stored `data` is `null`) is stored as pushed. So a client that does not know a field added later
-(one protocol version older, see [Versioning](#versioning)) never erases it. Pulls and rejections return the merged
-`data`.
+For each record, atomically per (workspace, entity, id), the server first decides whether the caller may write it:
 
-Every accepted change gets a new, strictly increasing `server_seq`. Pushes of one user are serialized, so a pull can
-never skip a sequence number that becomes visible later.
+- a `workspace_id` that is neither the account's nor a project the caller is a member of now → **refused**
+  (`reason: "not_member"`); nothing is stored;
+- a project's `workspaces` record pushed by an editor, or one that sets `deleted` or is a purge (whoever pushes it;
+  a project is deleted with `DELETE /v1/projects/{id}`) → **rejected**; nothing is stored. Registration stores that
+  record (see below), so there is always one to return.
+
+Otherwise it stores the pushed version when there is none, else the [merge](#fields-and-conflicts) of the stored and
+the pushed version. Whenever the stored version changes it gets a new, strictly increasing `server_seq`. Then:
+
+- **accepted** `{entity, id, server_seq}`: the stored result has the pushed record stamp and, for every key the push
+  names (in `data`, and `deleted`), the pushed value and stamp — the pushed version won everything it sent. An
+  idempotent retry is accepted with the stored `server_seq` (no new number). Keys the push does not name (fields
+  added by a newer client) keep their stored value and stamp.
+- **merged** `{entity, id, server_record}`: anything else — some or all of the stored version won. The client
+  applies `server_record` like a pulled record (by the same merge), so it ends with the server's result.
+- **rejected** `{entity, id, server_record}`: the change is not allowed (above); `server_record` is the stored
+  version. The client **replaces** its row with it as it is, without merging (its own stamps are newer and would win
+  again).
+- **refused** `{entity, id, workspace_id, reason}`: the client leaves the row as it is and refreshes its projects;
+  when the project is gone it removes it (see [Projects on the client](#projects-on-the-client)).
 
 ```json
 { "accepted": [{"entity": "board_tasks", "id": "…", "server_seq": 43}],
-  "rejected": [{"entity": "board_tasks", "id": "…", "server_record": { "…": "Record with server_seq" }}] }
+  "merged":   [{"entity": "board_tasks", "id": "…", "server_record": { "…": "Record with server_seq" }}],
+  "rejected": [{"entity": "workspaces", "id": "…", "server_record": { "…": "Record with server_seq" }}],
+  "refused":  [{"entity": "board_tasks", "id": "…", "workspace_id": "…", "reason": "not_member"}] }
 ```
 
-### `GET /pull?since=<seq>&limit=<n>`
+`POST /v1/projects` stores the project's `workspaces` record `{name, created_at, updated_at}` with the lowest stamp
+(`000000000000000-00000`, device id `server`, version 0), so every project's pull starts with its name and any
+change by the owner wins over it.
 
-`since` defaults to 0, `limit` defaults to 500 (1–500). Returns the caller's records with `server_seq > since` of
+#### Version-2 requests
+
+A version-2 request pushes and pulls the personal workspace only: a pushed record with any other `workspace_id` is
+`400 validation` (`records[i].workspace_id`), as before. Its records have no `fields` (every field at the record
+stamp) and are merged like any other. Its response has `accepted` and `rejected` only: **accepted** when the result's
+record stamp is the pushed one (it then won every key it sent, as a version-2 client expects), **rejected** with the
+stored result otherwise. A version-2 client applies a rejection by record stamp, and the result's stamp is greater
+than its own, so it takes the result whole. Its pulls return records without `fields`.
+
+### `GET /pull?since=<seq>&limit=<n>&workspace=<id>`
+
+`workspace` (version 3) chooses the stream: absent, or the account's workspace id → the personal workspace; a
+project id → that project's records, `404 not_found` when the caller is not a member of it (or there is no such
+project). A version-2 request always pulls the personal workspace. The client keeps one cursor per workspace;
+`server_seq` comes from one global sequence, so the numbers of one workspace have gaps.
+
+`since` defaults to 0, `limit` defaults to 500 (1–500). Returns the workspace's records with `server_seq > since` of
 the entities the request's version knows (see [Entities](#entities)), ordered by `server_seq` ascending (including
 the caller's own pushes and tombstones):
 
@@ -233,9 +371,9 @@ the caller's own pushes and tombstones):
 
 `next_seq` = `server_seq` of the last returned record, or `since` when none. `has_more` = more records **of those
 entities** follow. Records of newer entities are left out by the query itself: they neither take a place in `limit`
-nor make `has_more` true, and `next_seq` can be greater than some of their `server_seq`s. Version 2 sees every
-entity; version 1 sees all but `notes`. Clients pull until `has_more` is false. Records reference each other across
-pages (a task can come before the column it is in); see *Applying a pull*.
+nor make `has_more` true, and `next_seq` can be greater than some of their `server_seq`s. Version 3 and version 2 see
+every entity. Clients pull until `has_more` is false. Records reference each other across pages (a task can come
+before the column it is in); see *Applying a pull*.
 
 A page also stops at about **4 MiB** of record `data` (counted as the JSON text the server stores), so that a page
 of big notes (each up to 1 MiB) stays about the size of a push batch instead of 500 MiB: it can hold fewer than
@@ -244,9 +382,11 @@ Clients must not take a short page for the end; only `has_more` says that.
 
 ### Isolation
 
-Every record is stored under the user id taken from the access token (primary key `(user_id, entity, id)`). Push
-never reads or changes another user's records, even with the same `id`; pull and every other query filter by that
-user id. No endpoint takes a user id or workspace id that selects whose data is read.
+Personal records are stored under the user id taken from the access token (primary key `(user_id, entity, id)`);
+project records under their project (primary key `(project_id, entity, id)`). A push or pull reaches only the
+caller's personal workspace and the projects it is a member of **at that moment** — membership is checked on every
+request, so a member removed a moment ago is refused at once. The same `id` in two workspaces is two records. No
+endpoint takes a user id that selects whose personal data is read.
 
 ## Limits
 
@@ -254,7 +394,10 @@ user id. No endpoint takes a user id or workspace id that selects whose data is 
 |---|---|
 | Request body | 5 MiB (`413`) |
 | Records per push / per pull page | 500 |
-| Record `data` per pull page | about 4 MiB, at least one record (see [`GET /pull`](#get-pullsinceseqlimitn)) |
+| Record `data` per pull page | about 4 MiB, at least one record (see [`GET /pull`](#get-pullsinceseqlimitnworkspaceid)) |
+| Projects an account owns | 100 (`400 validation` on `POST /v1/projects`) |
+| Members and pending invitations of a project, together | 50 (`400 validation` on `POST /v1/projects/{id}/invites`) |
+| Project name | 1–100 characters after trimming |
 | `GET /v1/auth/google/start`, `GET /v1/auth/google/callback` | 20 per minute per client IP |
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
@@ -265,8 +408,8 @@ Each row is its own bucket (`start` and `callback` are counted separately). `429
 
 ## Other routes
 
-- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":2}` when the database answers, else
-  `503 {"status":"unavailable","protocol":2}` (`protocol` = the server's current version). Not versioned (no `426`).
+- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":3}` when the database answers, else
+  `503 {"status":"unavailable","protocol":3}` (`protocol` = the server's current version). Not versioned (no `426`).
   Used by deploy checks and by clients to probe connectivity.
 
 ---
@@ -305,41 +448,63 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 
 ## Local schema
 
-Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it.
+Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
+`0005_projects.sql` adds field stamps and projects (version 3).
 
-- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have four more
+- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,
-  `device_id TEXT`.
+  `device_id TEXT`, and `field_hlcs TEXT`: a JSON object of [field stamps](#fields-and-conflicts) by wire key
+  (`data` keys and `deleted`; a task's `assignees` included). `''` or a key it lacks = the row's own stamp
+  `"<hlc>/<device_id>"`, exactly as on the wire.
 - `sync_state(key, value)`: per-database bookkeeping — `device_id` (created by the migration),
-  `account_workspace_id` (marks an account database and the workspace it is bound to), `last_pulled_seq` (the pull
-  cursor), `pull_protocol`, `last_sync_at`, `first_pull_done`, `pending_import`.
+  `account_workspace_id` (marks an account database and its **personal** workspace), `last_pulled_seq` (the personal
+  workspace's pull cursor), `pull_protocol`, `last_sync_at`, `first_pull_done`, `pending_import`, `invitations` (the
+  last list of [invitations](#projects-v1projects-bearer) to this account, JSON, so the app shows them offline).
+- `projects(workspace_id, role, owner_id, members, invites, registered, last_pulled_seq)`: one row per project this
+  database holds (account databases only; never synced). `members` and `invites` are the server's lists (JSON,
+  wire field names), `registered` = 1 once `POST /v1/projects` (or `GET /v1/projects`) has confirmed it on the
+  server, `last_pulled_seq` = that project's pull cursor. The project's name is its `workspaces` row.
+- `app_settings` key `board.project`: the project the app shows (a workspace id); missing or unknown = the personal
+  workspace. The MCP server reads it, so Claude works on the board the user is looking at unless told otherwise.
 - `pull_protocol` = the protocol version the pull cursor was built with (missing = 1). Before pulling, a client whose
   `pull_protocol` is lower than its `PROTOCOL_VERSION` sets `last_pulled_seq` to 0 and `pull_protocol` to its
   version in one transaction, then pulls as usual: the full pull is staged page by page like any other, so an
   interrupted one resumes from its staged cursor instead of starting over. A server filters newer entities for an
   older client, so that client's cursor may have moved past records it never received; re-applying known records
-  changes nothing under last-writer-wins. This full pull is not a *first pull*: `first_pull_done` is left as it is.
+  changes nothing (a merge with a version already merged is a no-op). This full pull is not a *first pull*:
+  `first_pull_done` is left as it is.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
-- `sync_inbox(server_seq, entity, id, record)`: pulled records waiting to be applied (see below).
+- `sync_inbox(server_seq, entity, id, record)`: pulled records waiting to be applied (see below). `server_seq` comes
+  from one global sequence, so records of every workspace share it.
 - **Stamping is done by SQLite triggers**, so every writer (app, MCP server, a future one) is synced without code of
   its own:
-  - insert → `hlc = wd_sync_hlc(NULL)`, `dirty = 1`, `device_id` = this database's device id; clears a pending purge
-    of the same id;
+  - insert → `hlc = wd_sync_hlc(NULL)`, `dirty = 1`, `device_id` = this database's device id, `field_hlcs = ''`
+    (every field at the insert's stamp); clears a pending purge of the same id;
   - update (when the statement did not set `hlc` itself) → `hlc = wd_sync_hlc(OLD.hlc)`, `dirty = 1`, `device_id`,
-    `version + 1`;
+    `version + 1`, and in `field_hlcs`: first every key it lacks is written out with the row's **previous** stamp,
+    then every column whose value changed (`OLD.x IS NOT NEW.x`, `deleted` included) gets the new stamp. A field the
+    statement did not change keeps its stamp, so a later merge can tell which fields this device changed;
   - delete → a row in `sync_purged` with `hlc = wd_sync_hlc(OLD.hlc)`;
-  - insert / update / delete on `board_task_assignees` → the task is stamped as updated.
+  - insert / update / delete on `board_task_assignees` → the task is stamped as updated and its `assignees` key gets
+    the new stamp.
   - Nothing is stamped while `wd_sync_suppressed()` returns 1 (the sync engine applying remote data on its own
-    connection).
+    connection, or removing a project).
 - SQL functions every connection registers before migrations run:
   - `wd_sync_hlc(prev)` — the next HLC of a **process-wide** clock, after first observing `prev` (the row's old HLC)
     when it is valid. The new value is therefore always greater than the row's previous one, even when another
     process (the MCP server) wrote it last.
   - `wd_sync_suppressed()` — `1` while this connection's sync engine applies remote data, else `0`.
+  - the function the update triggers use to write `field_hlcs` (previous map, previous row stamp, new row stamp, and
+    a `(key, changed)` pair per column).
 - On open, the clock observes the largest HLC in the database (rows, `sync_purged`).
+- Row ids are unique across all workspaces of a database (the tables' primary key is `id`). A pulled record whose id
+  already belongs to a row of **another** workspace is skipped with a warning, never merged into it.
 
 ## Account databases and the default board
+
+This section is about the **personal** workspace; a project is seeded by the device that creates it (see
+[Projects on the client](#projects-on-the-client)).
 
 - An account database's workspace id is the account's `workspace_id` from the server. When the database is created,
   the workspace row is inserted as a **placeholder** (HLC `000000000000000-00000`, `dirty = 0`), so any version
@@ -381,50 +546,102 @@ right after the first successful pull (so the account's existing names are known
 - the copy is ordinary writes in one transaction (stamped and pushed by the triggers); the local database is not
   changed.
 
+## Projects on the client
+
+A project is a workspace row of the **account** database, beside the personal one, with a row in `projects`. The
+local profile has no projects: creating one needs a signed-in account (a project lives on the server so that it can
+be shared), and the error says so. Notes always belong to the personal workspace.
+
+- **Create** (owner; works offline): one transaction inserts the `workspaces` row (name, stamped as usual), seeds the
+  default columns and types (`DEFAULT_COLUMNS`, `DEFAULT_TYPES`, random ids: only this device creates them) and
+  inserts the `projects` row (`role = 'owner'`, `owner_id` = the account's user id, `members` = the owner alone,
+  `registered = 0`). Its rows are pushed once it is registered.
+- **Refresh** (start of every cycle, see below): `GET /v1/projects`. On success, in one transaction:
+  - every listed project gets its `projects` row (role, owner, members, invites, `registered = 1`); a listed project
+    with no `workspaces` row here (joined on another device, or created on another device of the owner) gets a
+    **placeholder** row like the personal one (the server's name, HLC zero, not dirty) and cursor 0, and the pull
+    of this cycle fetches the rest;
+  - a project with `registered = 1` that is **not** listed (deleted by its owner, or this account left or was
+    removed) is **removed**: all its rows (tasks and their assignees, columns, types, people, the `workspaces` row),
+    its `sync_purged` and `sync_inbox` entries and its `projects` row are deleted with stamping suppressed, so
+    nothing is pushed for them. Unpushed edits in it are lost with it; the app says so before an editor leaves;
+  - `sync_state.invitations` = the listed invitations.
+  
+  A project with `registered = 0` is then registered (`POST /v1/projects {id, name}`; `200`/`201` → `registered = 1`).
+  A failed refresh or registration changes nothing and the cycle goes on with the projects it already knows.
+- **Owner-only changes**: on an editor's device, core refuses to rename or delete the project, to change its
+  `workspaces` row in any other way, and to manage members, with an error that names the owner. The server enforces
+  the same (`rejected`, `403`).
+- **Member actions** (invite, cancel an invite, remove a member, leave, delete the project, join, decline) are API
+  calls made by the app, not records; each is followed by a sync cycle, which refreshes the projects and removes
+  what must go. They need the network; offline they fail with `offline` and change nothing.
+- **Moving a task to another project** (any two workspaces of the database, personal included): a new task with a new
+  id in the target — same title, source, description; the column with the same name (trimmed, case-insensitive),
+  else the target's default column, at the top; the type with the same name, else a new type of that name and colour
+  in the target; assignees by name (unknown names create people, as everywhere) — and the original goes to its
+  board's trash, in one transaction. A new id is used because a row's id is unique across the database.
+- **The current project** (`app_settings` `board.project`) falls back to the personal workspace when it names a
+  project that is gone.
+
 ## Sync cycle
 
 A sync engine is bound to one account database **and** that account's session. It refuses to run (error
-`wrong_account`) when the database's workspace id is not the signed-in user's `workspace_id`, and it is stopped
-before the app switches profile, so one account's rows are never pushed with another account's token.
+`wrong_account`) when the database's personal workspace id is not the signed-in user's `workspace_id`, and it is
+stopped before the app switches profile, so one account's rows are never pushed with another account's token.
 
 One cycle (serialized per database; the engine uses **its own connection** to the active account database):
 
-1. **Push**: re-stamp rows whose `hlc` is not a valid HLC; collect dirty rows and `sync_purged` rows in HLC order;
-   encode (`data` = the columns in the table above; a task's `assignees` read from `board_task_assignees` ordered by
-   `position`); send in batches of ≤ 500 records **and** under 4 MiB of JSON (the request limit is 5 MiB; a note
-   body alone may be up to 1 MiB). Accepted → mark clean only if the row's `hlc` still equals the pushed one (edits
-   made meanwhile stay dirty); accepted purge → delete its `sync_purged` row. Rejected → the returned server record
-   goes through *Applying a pull*.
-2. **Pull**: from `last_pulled_seq` (from 0 when `pull_protocol` is older than the client's version, see
-   [Local schema](#local-schema)), page by page; each page is stored in `sync_inbox` together with the new cursor in
-   one transaction (crash-safe resume).
-3. **Apply** the whole inbox in **one transaction**, with stamping suppressed, sorted by entity dependency order then
-   `server_seq`, using `PRAGMA defer_foreign_keys = ON`. For each record (LWW by `(hlc, device_id)`):
-   - remote greater than the local row → write it (`dirty = 0`, the record's `hlc`, `device_id`, `version`); purge
-     (`data: null`) → delete the row; for a task, replace its assignees (positions 0…n−1, unknown person ids
-     skipped);
-   - equal → mark the local row clean (our own push came back);
-   - smaller → ignore;
-   - no local row, but a `sync_purged` entry: compare with it the same way;
+1. **Projects**: refresh and register (see [Projects on the client](#projects-on-the-client)).
+2. **Push**: re-stamp rows whose `hlc` is not a valid HLC (their `field_hlcs` becomes `''`); collect dirty rows and `sync_purged` rows of the personal
+   workspace and of every registered project (rows of an unregistered project wait), in HLC order; encode (`data` =
+   the columns in the table above; a task's `assignees` read from `board_task_assignees` ordered by `position`;
+   `fields` = the row's `field_hlcs` written out completely); send in batches of ≤ 500 records **and** under 4 MiB of
+   JSON (the request limit is 5 MiB; a note body alone may be up to 1 MiB). Then, per outcome:
+   - accepted → mark clean only if the row's `hlc` still equals the pushed one (edits made meanwhile stay dirty);
+     accepted purge → delete its `sync_purged` row;
+   - merged → the returned server record goes through *Apply* (it is staged in the inbox);
+   - rejected → the row is replaced by the returned server record as it is (fields, stamps, `dirty = 0`), with
+     stamping suppressed;
+   - refused → nothing changes here; the next cycle's refresh removes the project if it is gone (the engine may run
+     the refresh again at once).
+3. **Pull**: the personal workspace from `sync_state.last_pulled_seq` (from 0 when `pull_protocol` is older than the
+   client's version, see [Local schema](#local-schema)), then each registered project from its own
+   `projects.last_pulled_seq` (`workspace=<id>`), page by page; each page is stored in `sync_inbox` together with its
+   workspace's new cursor in one transaction (crash-safe resume). A project pull answered with `404` (no longer a
+   member) is skipped; the next refresh removes the project.
+4. **Apply** the whole inbox in **one transaction**, with stamping suppressed, sorted by entity dependency order then
+   `server_seq`, using `PRAGMA defer_foreign_keys = ON`. For each record:
+   - a record whose `workspace_id` is neither the personal workspace nor a project of this database, or whose id
+     belongs to a row of another workspace, is dropped with a warning;
+   - local row present, both with data → **merge** them ([Fields and conflicts](#fields-and-conflicts)) and write
+     the result (values, `field_hlcs`, the greater record stamp, the greater `version`); for a task, replace its
+     assignees when `assignees` came from the remote version (positions 0…n−1, unknown person ids skipped). The row
+     is clean (`dirty = 0`) when the result equals the remote record (on every key the remote names, and the record
+     stamp), else it stays dirty: it holds a change the server has not seen yet;
+   - a purge, or a local row that is a purge (`sync_purged` entry): compare record stamps; the greater wins whole
+     (remote purge wins → delete the row; remote data wins over a local purge → write it and drop the
+     `sync_purged` entry); equal → mark clean / drop the `sync_purged` entry;
+   - no local row and no pending purge → write the record as it is (clean);
    - a record whose references are missing locally (a task's `column_id`, a non-null `type_id`) stays in the inbox
      for the next cycle instead of failing the transaction; everything else is removed from the inbox;
-   - a record for another `workspace_id` is dropped with a warning;
    - a remote purge of a row that local rows still reference (a column, type, person or workspace — nothing purges
      those today) is applied as a soft delete carrying the purge's version, so it can never fail the transaction.
-4. **Repair**: when no live column is left (two devices deleted the last ones between them, each keeping one), the
-   column deleted last (greatest `hlc`, then greatest id) is restored. Then live tasks whose column is deleted or
-   missing move to the end of the default column. Both are ordinary, stamped writes, so the board always keeps a
-   column and a task created on one device in a column deleted on another is never hidden.
-5. Seed / import when this was the first successful pull (see above), then `last_sync_at` — written to the
-   database only when the cycle changed something, so an idle cycle does not move `data_version` and reload the UI
-   every minute (the published status keeps the time in memory).
+5. **Repair**, for each workspace (personal and every project): when no live column is left (two devices deleted the
+   last ones between them, each keeping one), the column deleted last (greatest `hlc`, then greatest id) is
+   restored. Then live tasks whose column is deleted or missing move to the end of that workspace's default column.
+   Both are ordinary, stamped writes, so every board always keeps a column and a task created on one device in a
+   column deleted on another is never hidden.
+6. Seed / import when this was the first successful pull of the personal workspace (see above), then `last_sync_at`
+   — written to the database only when the cycle changed something, so an idle cycle does not move `data_version`
+   and reload the UI every minute (the published status keeps the time in memory).
 
 When a cycle wrote anything, the app's own connection sees `PRAGMA data_version` change and the existing
 `workdesk://data-changed` event reloads the UI — the same path as changes made by the MCP server.
 
 ## Scheduler
 
-- Runs a cycle at start, a few seconds (**3 s**) after the last local change, every **60 s**, and on "Sync now".
+- Runs a cycle at start, a few seconds (**3 s**) after the last local change, every **60 s** — every **15 s** while
+  the database holds a project with another member, so a teammate's change shows up soon — and on "Sync now".
 - Local changes are noticed by polling `PRAGMA data_version` on the engine's own connection (every second): it moves
   for writes from the app's connection and from the MCP server alike.
 - Network / server errors (`5xx`, timeouts, connection refused): back off exponentially (2 s → 5 min, with jitter),
