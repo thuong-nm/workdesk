@@ -7,8 +7,8 @@ description: >-
   of a real tool. Signature moves: irregular "wobbly" CSS borders picked per item, hard offset ink shadows, a
   20px dot grid behind the board, small rough.js doodles (underlines, checkboxes, icons, empty-state drawings).
 
-# Paper theme ("paper"). Every value is a ROLE; a future "chalkboard" theme redefines the same roles
-# (src/styles/themes.css), so no component may assume a light background.
+# Paper theme ("paper"). Every value is a ROLE; the "night" theme (dark mode) redefines the same roles
+# (src/styles/themes.css, see Colors → Night theme), so no component may assume a light background.
 colors:
   canvas: "#fbf7ee"            # page / board paper (cream)
   surface: "#fffdf8"           # cards, panels, dialogs, inputs' paper
@@ -162,7 +162,7 @@ Key characteristics
 - **Real pen strokes only where they are small.** rough.js (fixed seeds, memoised path data) draws column
   underlines, checkboxes, arrows, icons and empty-state illustrations — never card borders, never filters over text.
 - **Role tokens, themeable.** Components reference roles (`canvas`, `surface`, `ink`, `highlight-*`), wired through
-  CSS variables, so a "chalkboard" theme is just another set of variable values.
+  CSS variables, so dark mode ("night") is just another set of variable values.
 
 ## Colors
 
@@ -236,6 +236,36 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 
 Consequences: placeholders use `ink-muted` (not `ink-faint`, which the brief suggested but measures 2.53:1);
 `status-red` is a stroke/dot colour only and red text uses `danger`.
+
+### Night theme (dark mode)
+
+The same notebook on dark paper, chosen in Settings → Appearance (System / Light / Dark; System follows the
+computer). Values live in `src/styles/themes.css` under `[data-theme='night']`; `<html data-theme>` is `paper` or
+`night`, and any element may carry `data-theme` to show the other theme inside it (the Appearance previews do).
+
+| Token | Night value | Note |
+|---|---|---|
+| `canvas` | `#23201c` | warm near-black paper |
+| `surface` | `#2f2a25` | cards and dialogs sit *lighter* than the page |
+| `surface-sunken` | `#191714` | columns and the spine sit darker |
+| `ink` | `#ece5d8` | chalk-cream, never pure white |
+| `ink-muted` | `#aaa194` | |
+| `ink-faint` | `#5c554c` | dot grid, spine holes, Pending dot |
+| `on-ink` | `#23201c` | the primary button is a cream fill with dark text |
+| `on-highlight` | `#ece5d8` | = ink: highlighters are deep tones, text on them stays light |
+| `highlight-yellow / blue / green / pink / orange / pencil / red` | `#7a5a0a` `#2d5079` `#31603a` `#763a50` `#76491b` `#4a443c` `#7a352c` | deep highlighter tones |
+| `status-red` | `#ee6b5b` | |
+| `danger` | `#ff9384` | |
+| `shadow` | `#050404` | hard shadows stay dark; the lifted surfaces make them visible |
+| `scrim` | `#050404b3` | |
+
+Why deep highlighters instead of bright ones with dark text: a swash often sits behind plain `ink` text that is only
+partly on it (`.mark-under`, a focused field, prose headings, links), so its text colour cannot change with the swash.
+With deep tones, light ink reads on the swash and on the paper around it. On night paper a focused field's swash stays
+below the text (`--wd-field-mark`: 0.4em instead of 0.95em) so the grey placeholder keeps its contrast.
+
+`scripts/check-contrast.mjs` checks every pair above in both themes, plus `ink` on each highlighter. Night minimums:
+ink on canvas 12.95, ink-muted on surface 5.57, ink on highlight-yellow 5.09, danger on surface 6.60.
 
 ## Typography
 
@@ -354,6 +384,11 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   `danger` for the title.
 - **Update banner** — a toast-like card: "Workdesk x.y.z is ready" with "Restart now" (secondary with a yellow
   swash — the screen's primary button stays "New task") and "Later".
+- **Settings** — `module-title` plus a row of tabs (Account, Appearance, one per module with settings, Claude, About)
+  styled like the board's Board / Trash switch: `label` text, the selected tab on a `highlight-yellow` swash; a dashed
+  `ink-faint` rule under the row. Tabs follow the ARIA tabs pattern (arrow keys, Home / End).
+- **Theme picker** (Settings → Appearance) — a radio group of three small boards drawn with the real tokens of each
+  theme (System is split down the middle); the selected one gets an `ink` frame, the hard shadow and the label swash.
 
 ## Do's and Don'ts
 
@@ -400,8 +435,9 @@ Targets: interactive controls are at least 32×32px (icon buttons) / 36px tall (
    `scripts/tokens.py` (`--format css --prefix wd` and `--format tailwind`) and rewrites
    `app/ui/src/styles/tokens.generated.css` / `tokens.generated.cjs`. Both are checked in because the skill is not part
    of the repo. `pnpm --dir app/ui lint` re-checks contrast and the design rules.
-2. A new theme (e.g. "chalkboard": canvas `#2f3a33`, ink chalk white, `on-highlight` stays dark) is a new block of
-   `--wd-color-*` values under `[data-theme="chalkboard"]` in `src/styles/themes.css`; no component changes.
+2. A theme is a block of `--wd-color-*` values under `[data-theme="<name>"]` in `src/styles/themes.css` (night is
+   the example); no component changes. `check-contrast.mjs` picks it up on its own. Offering it to users also needs
+   an entry in `src/stores/theme.ts` and `public/theme-boot.js`.
 3. New component: compose existing tokens; if a new role is needed add it here first with its contrast pair.
 4. New module (Notes …): add an entry to `src/modules/index.ts`; reuse `components/editor`, the states, the
    panel and dialogs. Long text uses the `prose` style.

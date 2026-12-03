@@ -282,6 +282,31 @@ personal details; DEPLOY.md has the operator's SQL (`DELETE FROM users …` casc
 temporary English data set in the mock backend that is not committed; the dev mock keeps its Vietnamese data, which
 exercises the fonts.
 
+## After 0.1.0: Settings tabs and dark mode
+
+**D53 — Dark mode is a second theme ("night"), not inverted colours.** Warm near-black paper, chalk-cream ink, cards
+lighter than the page and columns darker. Highlighters become deep tones with light text (`on-highlight` = ink),
+because swashes sit behind plain ink text in several places (`.mark-under`, a focused field, prose headings, links)
+where the text colour cannot follow the swash. Hard shadows stay near-black; the slightly lifted surfaces keep them
+visible (a light shadow read as a doubled border). `check-contrast.mjs` now checks every theme it finds in
+`themes.css`, plus ink on each highlighter (24 pairs × 2 themes). The paper tokens are emitted for
+`:root, [data-theme='paper']` so an element can show paper inside night (the theme previews).
+
+**D54 — The theme choice belongs to the computer.** It is stored in the webview's localStorage (`workdesk.theme`:
+`light` / `dark`, absent = System), not in the per-account settings table: signing in would otherwise change the
+theme, the table is read too late to avoid a light flash at start, and a theme is a property of the screen, not of
+the board. A blocking `public/theme-boot.js` sets `<html data-theme>` before the first paint (the CSP has no
+`'unsafe-inline'` for scripts); `src/stores/theme.ts` takes over after that and follows the system while the choice
+is System. The native window follows too (`setTheme`, capability `core:window:allow-set-theme`): the Windows title
+bar turns dark, and on Windows the webview's `prefers-color-scheme` follows the window, so System goes back to `null`.
+The choice is not synced.
+
+**D55 — Settings in tabs.** Account, Appearance, one tab per module that contributes settings (Board → Types),
+Claude (MCP server), About. The tabs reuse the board's Board / Trash switch look instead of notebook-divider tabs,
+so the app has one switch pattern. ARIA tabs with automatic activation; the last tab is remembered while the app
+runs (app store, not saved). `view.section` (the sync indicator opens Account) selects the tab holding that id and
+focuses it. A tab with a single section of the same name (Account, About) shows no extra heading.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

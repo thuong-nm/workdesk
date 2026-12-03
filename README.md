@@ -17,7 +17,8 @@ create, move and update tasks for you. Anything you can do in the window, Claude
   and accents, and filter by type and assignee. Deleted tasks go to a trash where you can restore them.
 - **Sync (optional):** sign in with Google in Settings → Account and the board follows you to your other
   computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
-- **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md).
+- **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark
+  page: it follows your computer, or pick one in Settings → Appearance.
 - **Updates:** installed copies update themselves. Updates are signed; see [`RELEASING.md`](RELEASING.md).
 
 ## Download
@@ -39,8 +40,8 @@ The MCP server is the Workdesk app itself, started with `--mcp`. It talks over s
 database as the window, and works whether the window is open or not. While the window is open, changes Claude
 makes show up on the board within about a second.
 
-**Settings → MCP** in the app shows the exact command for your machine, ready to copy. The path stays the same
-across updates. Typical paths:
+**Settings → Claude** (Settings → MCP in 0.1.0) in the app shows the exact command for your machine, ready to copy.
+The path stays the same across updates. Typical paths:
 
 | Platform | Command |
 |---|---|
