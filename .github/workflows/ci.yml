@@ -81,3 +81,25 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+
+  windows:
+    name: Rust on Windows (clippy)
+    runs-on: windows-latest
+    # Code under cfg(windows) (the Microsoft Store package identity in crates/core/src/packaged.rs) is compiled by no
+    # other job. The sync server has no Windows code, so it is left out.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - name: Build the UI (app/ui/dist)
+        run: pnpm ui:build
+      - name: Clippy (core, MCP server, app)
+        run: cargo clippy -p workdesk-core -p workdesk-mcp -p workdesk --all-targets -- -D warnings
