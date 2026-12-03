@@ -51,6 +51,14 @@ describe('board', () => {
     expect(within(column('Done')).getByText('Nothing here yet')).toBeInTheDocument();
   });
 
+  it('a card takes the wash of its column colour; pencil columns keep plain paper', async () => {
+    await renderBoard();
+    const card = (title: string) => screen.getByText(title).closest('[data-task-id]');
+    expect(card('Kéo thả thẻ')).toHaveClass('bg-tint-blue');
+    expect(card('Sửa lỗi tiếng Việt')).toHaveClass('bg-surface');
+    expect(card('Sửa lỗi tiếng Việt')).not.toHaveClass('bg-tint-blue');
+  });
+
   it('shows a loading state, then an error state with retry', async () => {
     mockApi.boardListColumns.mockRejectedValueOnce({ code: 'storage', message: 'The database file is locked.' });
     render(<BoardModule />);

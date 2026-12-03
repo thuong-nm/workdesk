@@ -1,12 +1,14 @@
 import { memo, type HTMLAttributes, type Ref } from 'react';
-import type { Task } from '@/lib/api';
+import type { Color, Task } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { asUrl, sketchRadius } from '@/lib/sketch';
+import { ROLE_CARD, asUrl, sketchRadius } from '@/lib/sketch';
 import { AvatarStack, TypeBadge } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
 
 export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
   task: Task;
+  /** The palette role of the column the card is in: the card takes its wash (DESIGN.md → Task card). */
+  color?: Color;
   /** Drag overlay copy: tilted 2° (unless reduced motion). */
   overlay?: boolean;
   /** Original slot while its overlay is being dragged. */
@@ -21,14 +23,15 @@ function sourceLabel(source: string) {
 }
 
 /** Task card: title, type badge, source, assignee initials. Borders are CSS (one of 4 shapes by id hash). */
-export const TaskCard = memo(function TaskCard({ task, overlay, placeholder, selected, cardRef, className, ...rest }: TaskCardProps) {
+export const TaskCard = memo(function TaskCard({ task, color, overlay, placeholder, selected, cardRef, className, ...rest }: TaskCardProps) {
   const source = task.source.trim() ? sourceLabel(task.source.trim()) : null;
   return (
     <div
       ref={cardRef}
       data-task-id={task.id}
       className={cn(
-        'group relative bg-surface p-3 text-ink',
+        'group relative p-3 text-ink',
+        ROLE_CARD[color ?? 'pencil'],
         sketchRadius(task.id),
         placeholder ? 'border border-dashed border-ink-faint' : overlay ? 'sketchy drag-tilt cursor-grabbing shadow-sketch-lift' : 'sketchy pressable cursor-grab',
         selected && !placeholder && 'shadow-sketch-lift',

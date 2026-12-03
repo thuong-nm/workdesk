@@ -25,6 +25,12 @@ colors:
   highlight-orange: "#ffc98a"  # "orange"
   highlight-pencil: "#e4ded2"  # graphite swash for the "pencil" role (badges)
   highlight-red: "#ffb3a7"     # light red swash for the "red" role (badges) — ink text stays readable
+  tint-yellow: "#fff2c6"       # card wash: a task in a "yellow" column (Waiting confirm) — 40 % highlighter on surface
+  tint-blue: "#ddedfb"         # card wash: "blue" column (Inprocess)
+  tint-green: "#e2f3db"        # card wash: "green" column (Done)
+  tint-pink: "#ffe1e4"         # card wash: "pink" column
+  tint-orange: "#ffe8cc"       # card wash: "orange" column
+  tint-red: "#ffdfd8"          # card wash: "red" column (Blocking); "pencil" columns keep plain surface cards
   status-red: "#d9483b"        # red ink: Blocking dot, destructive icon strokes — never body text
   danger: "#b3372b"            # error and destructive TEXT (darker red ink, ≥ 4.5:1)
   shadow: "#26221f"            # hard offset shadow colour (= ink in paper)
@@ -87,7 +93,7 @@ spacing:
   control: "36px"              # buttons
   sidebar: "212px"
   column: "288px"
-  panel: "460px"
+  panel: "640px"
   dialog: "440px"
   prose: "720px"
 
@@ -188,6 +194,7 @@ All values are paper-theme values. In code they exist only as CSS variables `--w
 | `highlight-orange` | `#ffc98a` | role `orange` | " |
 | `highlight-pencil` | `#e4ded2` | badge swash for role `pencil` (graphite) | " |
 | `highlight-red` | `#ffb3a7` | badge swash for role `red` | " |
+| `tint-yellow / blue / green / pink / orange / red` | `#fff2c6` `#ddedfb` `#e2f3db` `#ffe1e4` `#ffe8cc` `#ffdfd8` | task card background in a column of that role (40 % of the highlighter on `surface`) | swashes, anything but cards |
 | `status-red` | `#d9483b` | Blocking dot, destructive icon strokes | text (3.98:1 on canvas) |
 | `danger` | `#b3372b` | error messages, "Delete" labels | fills |
 | `shadow` | `#26221f` | hard offset shadows | — |
@@ -197,15 +204,15 @@ All values are paper-theme values. In code they exist only as CSS variables `--w
 
 Columns and task types store a palette **role**, never a colour. The UI maps it:
 
-| Role | Swash behind text (badge) | Status dot fill | Default column |
-|---|---|---|---|
-| `pencil` | `highlight-pencil` | `ink-faint` | Pending |
-| `blue` | `highlight-blue` | `highlight-blue` | Inprocess |
-| `yellow` | `highlight-yellow` | `highlight-yellow` | Waiting confirm |
-| `green` | `highlight-green` | `highlight-green` | Done |
-| `pink` | `highlight-pink` | `highlight-pink` | — |
-| `orange` | `highlight-orange` | `highlight-orange` | — |
-| `red` | `highlight-red` | `status-red` | Blocking |
+| Role | Swash behind text (badge) | Status dot fill | Card wash (task in that column) | Default column |
+|---|---|---|---|---|
+| `pencil` | `highlight-pencil` | `ink-faint` | `surface` (uncoloured) | Pending |
+| `blue` | `highlight-blue` | `highlight-blue` | `tint-blue` | Inprocess |
+| `yellow` | `highlight-yellow` | `highlight-yellow` | `tint-yellow` | Waiting confirm |
+| `green` | `highlight-green` | `highlight-green` | `tint-green` | Done |
+| `pink` | `highlight-pink` | `highlight-pink` | `tint-pink` | — |
+| `orange` | `highlight-orange` | `highlight-orange` | `tint-orange` | — |
+| `red` | `highlight-red` | `status-red` | `tint-red` | Blocking |
 
 Every dot also has a 1.5px `ink` outline, so even the pale yellow dot is visible on paper (non-text contrast
 comes from the outline, ≥ 14:1).
@@ -234,6 +241,9 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 | danger | surface | 5.91 |
 | danger | surface-sunken | 5.19 |
 
+Card washes (`tint-*`) carry the card's title in `ink` (≥ 12.6) and its source in `ink-muted` (≥ 4.72); the
+script checks both for every wash.
+
 Consequences: placeholders use `ink-muted` (not `ink-faint`, which the brief suggested but measures 2.53:1);
 `status-red` is a stroke/dot colour only and red text uses `danger`.
 
@@ -254,6 +264,7 @@ computer). Values live in `src/styles/themes.css` under `[data-theme='night']`; 
 | `on-ink` | `#23201c` | the primary button is a cream fill with dark text |
 | `on-highlight` | `#ece5d8` | = ink: highlighters are deep tones, text on them stays light |
 | `highlight-yellow / blue / green / pink / orange / pencil / red` | `#7a5a0a` `#2d5079` `#31603a` `#763a50` `#76491b` `#4a443c` `#7a352c` | deep highlighter tones |
+| `tint-yellow / blue / green / pink / orange / red` | `#42361e` `#2e353e` `#303a2b` `#442f32` `#443322` `#462d27` | card washes: 30 % of the deep highlighter on night `surface` (26 % for yellow), the most that keeps `ink-muted` ≥ 4.5:1 |
 | `status-red` | `#ee6b5b` | |
 | `danger` | `#ff9384` | |
 | `shadow` | `#050404` | hard shadows stay dark; the lifted surfaces make them visible |
@@ -309,7 +320,8 @@ letter-spacing tricks; no rotated text.
   button ("New task") on the right. 16px gutters.
 - **Board**: columns side by side, `spacing.column` = 288px wide, 16px gap, the row scrolls horizontally. Each
   column scrolls vertically on its own. The board area shows a 20px dot grid (`ink-faint`).
-- **Detail panel**: right side sheet, `spacing.panel` = 460px, full height, slides over the board.
+- **Detail panel**: right side sheet, `spacing.panel` = 640px (wide enough for a description to read as prose),
+  full height, slides over the board.
 - **Dialogs**: centred, `spacing.dialog` = 440px wide, scrim behind.
 - **Prose**: max 720px.
 - Spacing scale (4px base): 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, plus widths 128–288 for fields and
@@ -346,7 +358,9 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 
 ## Components
 
-- **Task card** — `surface`, 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content: title
+- **Task card** — the wash of its column's role (`tint-<role>`; plain `surface` in a `pencil` column such as
+  Pending), so a card's colour says where it stands at a glance; while dragged it takes the wash of the column it
+  is over. 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content: title
   (`card-title`, up to 3 lines), then a row: type badge (one swash, the card's only highlighter), source
   (`caption`, `ink-muted`, hostname + link icon when it is a URL), assignee avatars on the right (max 3, then
   "+n"). Hover lifts 1px with `shadow-sketch-lift`; active presses to `shadow-sketch-press`. While dragging, the
@@ -450,7 +464,7 @@ Desktop app; minimum window 900×600.
 
 | Width | Behaviour |
 |---|---|
-| ≥ 1200px | sidebar 212px, panel 460px overlaying the board's right side |
+| ≥ 1200px | sidebar 212px, panel 640px overlaying the board's right side |
 | 900–1199px | same; the board scrolls horizontally under the panel |
 | < 900px | sidebar collapses to icons (labels hidden, still `aria-label`ed); the panel takes the full main area |
 

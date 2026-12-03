@@ -31,6 +31,13 @@
   --wd-color-highlight-orange: #76491b;
   --wd-color-highlight-pencil: #4a443c;
   --wd-color-highlight-red: #7a352c;
+  /* Card washes: 30 % of the deep highlighter on night surface (26 % for yellow), so ink-muted stays ≥ 4.5:1. */
+  --wd-color-tint-yellow: #42361e;
+  --wd-color-tint-blue: #2e353e;
+  --wd-color-tint-green: #303a2b;
+  --wd-color-tint-pink: #442f32;
+  --wd-color-tint-orange: #443322;
+  --wd-color-tint-red: #462d27;
   --wd-color-status-red: #ee6b5b;
   --wd-color-danger: #ff9384;
   --wd-color-shadow: #050404;

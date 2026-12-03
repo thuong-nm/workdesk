@@ -16,6 +16,12 @@
   --wd-color-highlight-orange: #ffc98a;
   --wd-color-highlight-pencil: #e4ded2;
   --wd-color-highlight-red: #ffb3a7;
+  --wd-color-tint-yellow: #fff2c6;
+  --wd-color-tint-blue: #ddedfb;
+  --wd-color-tint-green: #e2f3db;
+  --wd-color-tint-pink: #ffe1e4;
+  --wd-color-tint-orange: #ffe8cc;
+  --wd-color-tint-red: #ffdfd8;
   --wd-color-status-red: #d9483b;
   --wd-color-danger: #b3372b;
   --wd-color-shadow: #26221f;
@@ -53,7 +59,7 @@
   --wd-space-control: 36px;
   --wd-space-sidebar: 212px;
   --wd-space-column: 288px;
-  --wd-space-panel: 460px;
+  --wd-space-panel: 640px;
   --wd-space-dialog: 440px;
   --wd-space-prose: 720px;
 }

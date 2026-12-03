@@ -28,6 +28,18 @@ export const ROLE_MARK: Record<Color, string> = {
   red: 'bg-highlight-red',
 };
 
+/** Task card background for its column's palette role (DESIGN.md → Palette roles): a light wash of the role's
+ *  highlighter; "pencil" (Pending, uncoloured) keeps plain paper. */
+export const ROLE_CARD: Record<Color, string> = {
+  pencil: 'bg-surface',
+  blue: 'bg-tint-blue',
+  yellow: 'bg-tint-yellow',
+  green: 'bg-tint-green',
+  pink: 'bg-tint-pink',
+  orange: 'bg-tint-orange',
+  red: 'bg-tint-red',
+};
+
 /** Status dot fill for a palette role. */
 export const ROLE_DOT: Record<Color, string> = {
   pencil: 'bg-ink-faint',

@@ -19,6 +19,8 @@ for (const m of read('src/styles/themes.css').matchAll(/\[data-theme='([\w-]+)'\
 }
 
 const HIGHLIGHTS = ['yellow', 'blue', 'green', 'pink', 'orange', 'pencil', 'red'];
+/** Card washes by column role ("pencil" columns keep plain `surface` cards). */
+const TINTS = ['yellow', 'blue', 'green', 'pink', 'orange', 'red'];
 /** [text, background] pairs that occur in the UI. */
 const PAIRS = [
   ['ink', 'canvas'], ['ink', 'surface'], ['ink', 'surface-sunken'],
@@ -28,6 +30,8 @@ const PAIRS = [
   // Swashes also sit behind plain ink text: `.mark-under`, a focused field, prose headings and links.
   ...HIGHLIGHTS.map((r) => ['ink', `highlight-${r}`]),
   ['danger', 'canvas'], ['danger', 'surface'], ['danger', 'surface-sunken'],
+  // A task card takes its column's wash: title in ink, source in ink-muted.
+  ...TINTS.flatMap((r) => [['ink', `tint-${r}`], ['ink-muted', `tint-${r}`]]),
 ];
 const MIN = 4.5;
 

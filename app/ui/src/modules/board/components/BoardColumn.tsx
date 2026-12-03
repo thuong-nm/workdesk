@@ -94,7 +94,7 @@ export const BoardColumn = memo(function BoardColumn({ column, taskIds, taskById
             const task = taskById.get(id);
             return task ? (
               <li key={id}>
-                <SortableTask task={task} selected={selectedId === id} />
+                <SortableTask task={task} color={column.color} selected={selectedId === id} />
               </li>
             ) : null;
           })}

@@ -115,6 +115,8 @@ export function Board({ filtered }: { filtered: boolean }) {
   };
 
   const activeTask = active?.type === 'task' ? taskById.get(active.id) : undefined;
+  // While dragged, the card takes the wash of the column it is over (where it would land).
+  const activeTaskColor = activeTask ? columns.find((c) => items[c.id]?.includes(activeTask.id))?.color : undefined;
   const activeColumn = active?.type === 'column' ? columns.find((c) => c.id === active.id) : undefined;
 
   return (
@@ -146,7 +148,7 @@ export function Board({ filtered }: { filtered: boolean }) {
         </div>
         <DragOverlay dropAnimation={null}>
           {activeTask ? (
-            <TaskCard task={activeTask} overlay />
+            <TaskCard task={activeTask} color={activeTaskColor} overlay />
           ) : activeColumn ? (
             <div className="sketchy flex w-column items-center gap-2 rounded-sketch-2 bg-surface-sunken p-3">
               <StatusDot color={activeColumn.color} />
