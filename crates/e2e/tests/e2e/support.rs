@@ -24,6 +24,7 @@ use workdesk_core::account::{
     ApiClient, CancellationToken, CredentialStore, MemoryCredentialStore, User,
 };
 use workdesk_core::board::{self, Column, Person, Task, TaskFilter, TaskType};
+use workdesk_core::notes::{self, Note, NoteFilter};
 use workdesk_core::profile::{DataDir, Profile};
 use workdesk_core::sync::{
     self, BoxFuture, LocalSummary, PullResponse, PushResponse, SyncEngine, SyncRecord, SyncReport,
@@ -167,7 +168,7 @@ struct Account {
     engine: Arc<SyncEngine>,
 }
 
-/// Everything a board shows (the UI's and Claude's view), for comparing two machines.
+/// Everything the app shows (the UI's and Claude's view: the board and the notes), for comparing two machines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     pub columns: Vec<Column>,
@@ -175,6 +176,8 @@ pub struct Board {
     pub people: Vec<Person>,
     pub tasks: Vec<Task>,
     pub trash: Vec<Task>,
+    pub notes: Vec<Note>,
+    pub note_trash: Vec<Note>,
 }
 
 /// One computer running Workdesk.
@@ -437,6 +440,31 @@ impl Machine {
             people: self.people(),
             tasks: self.tasks(),
             trash: self.trash(),
+            notes: self.notes(),
+            note_trash: self.note_trash(),
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- notes views
+
+    pub fn notes(&self) -> Vec<Note> {
+        notes::list_notes(&self.store, &NoteFilter::default()).expect("list notes")
+    }
+
+    pub fn note_trash(&self) -> Vec<Note> {
+        notes::list_note_trash(&self.store).expect("list note trash")
+    }
+
+    pub fn note(&self, id: &str) -> Note {
+        notes::get_note(&self.store, id).unwrap_or_else(|e| panic!("{}: note {id}: {e}", self.name))
+    }
+
+    /// The note with this id, live or in the trash; `None` when it does not exist (purged).
+    pub fn find_note(&self, id: &str) -> Option<Note> {
+        match notes::get_note(&self.store, id) {
+            Ok(n) => Some(n),
+            Err(workdesk_core::Error::NotFound { .. }) => None,
+            Err(e) => panic!("{}: note {id}: {e}", self.name),
         }
     }
 
@@ -491,7 +519,7 @@ pub async fn sync_round(first: &Machine, second: &Machine) {
 }
 
 /// Asserts that two machines show exactly the same board (columns, types, people, tasks in order with every field,
-/// trash) and have nothing left to push.
+/// trash) and the same notes (in order, every field, and their trash), and have nothing left to push.
 pub fn assert_converged(a: &Machine, b: &Machine) {
     let (ba, bb) = (a.board(), b.board());
     if ba != bb {

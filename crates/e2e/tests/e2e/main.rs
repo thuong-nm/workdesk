@@ -19,6 +19,7 @@ mod conflicts;
 mod first_sync;
 mod isolation;
 mod mcp;
+mod notes_sync;
 mod offline;
 mod random;
 mod sign_out;

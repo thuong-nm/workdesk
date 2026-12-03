@@ -28,6 +28,8 @@ workdesk-server = { path = "../server", features = ["test-support"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
 tempfile.workspace = true
 serde_json.workspace = true
+# Only to rewind a database's pull cursor the way an older client left it (notes_sync.rs).
+rusqlite = { version = "0.43", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 url = "2"
