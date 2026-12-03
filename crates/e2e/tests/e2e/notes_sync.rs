@@ -311,7 +311,11 @@ async fn a_cursor_left_by_a_protocol_1_client_is_pulled_again_and_gets_the_notes
     assert_eq!(sync::state::pull_protocol(&b_store(&b)).unwrap(), 1);
 
     let report = b.sync().await;
-    assert_eq!(titles(&b.notes()), ["Second", "First"]);
+    // Sorted: both notes can be created in the same millisecond, and the list's order then depends on their ids.
+    let notes_on_b = b.notes();
+    let mut got = titles(&notes_on_b);
+    got.sort_unstable();
+    assert_eq!(got, ["First", "Second"]);
     assert_eq!(report.rejected, 0, "{report:?}");
     assert_eq!(
         b.pending(),
