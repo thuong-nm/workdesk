@@ -247,12 +247,19 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
             "{key} is Ada's change: {stamps:?}"
         );
     }
-    for key in ["description", "column_id", "sort_key", "updated_at"] {
+    for key in ["description", "column_id", "updated_at"] {
         assert!(
             stamps[key].ends_with(&format!("/{b_device}")),
             "{key} is Bo's change: {stamps:?}"
         );
     }
+    // The task was alone in its column and the target column was empty, so the move kept its sort key. Only the
+    // columns an update really changes are stamped, so the sort key keeps the stamp it got when Ada created the task.
+    assert_eq!(from_b.sort_key, landing.sort_key);
+    assert_eq!(
+        stamps["sort_key"], stamps["created_at"],
+        "an unchanged sort key keeps its stamp: {stamps:?}"
+    );
     assert_eq!(
         on_server.device_id, b_device,
         "the record's stamp is the later change's"

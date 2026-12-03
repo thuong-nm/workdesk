@@ -17,6 +17,21 @@ Entry format:
 
 ---
 
+## 2026-12-03 — An e2e test expected a stamp on a sort key that did not change (fix commit after 04533ef)
+
+- **Symptom:** CI run 47072929070 failed `sharing::a_project_created_offline_is_registered_shared_by_email_and_edited_by_both`
+  (`crates/e2e/tests/e2e/sharing.rs`): "sort_key is Bo's change", but the stamp was still Ada's from the task's
+  creation. It was the first time this test ran (e2e tests are compiled, not run, locally).
+- **Root cause:** the test, not the sync code. The task was alone in its column and Bo moved it to the top of an
+  empty column, so `sortkey::between(None, None)` gave the same key again. The triggers stamp only the columns an
+  update really changes (D69), so the sort key rightly kept its creation stamp.
+- **Fix:** the test asserts that the move kept the sort key and that its stamp is still the creation stamp, and
+  expects Bo's stamp only on `description`, `column_id` and `updated_at`.
+- **Verified by:** the e2e crate compiles (`cargo test -p workdesk-e2e --no-run`), fmt and clippy are clean. The
+  test itself runs only on CI.
+- **Lesson:** a test about per-field stamps must expect a new stamp only on values that really change. A move into
+  an empty column keeps the key of a task that was alone.
+
 ## 2026-12-03 — A sync regression test failed on CI one run in ten (fix commit after bab2d8d)
 
 - **Symptom:** CI run 47071697311 failed `an_orphan_update_stays_parked_without_any_effect`
