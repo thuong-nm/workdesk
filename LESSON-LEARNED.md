@@ -17,6 +17,17 @@ Entry format:
 
 ---
 
+## 2026-12-03 — Protocol 4 made the header "+4" acceptable (36f635c)
+
+- **Symptom:** CI run 47144263461 failed `protocol::tests::supported_range` (`crates/server/src/protocol.rs`):
+  `"+4"`, listed as an invalid `Workdesk-Protocol` value, negotiated as version 4. Server tests are only compiled
+  locally, so CI was the first to run it.
+- **Root cause:** `u32::from_str` accepts a leading `+`. While 3 was the newest version, `+4` parsed to 4 and was out
+  of range anyway; once the server spoke 4, the same parse made it valid.
+- **Fix:** `negotiate` takes ASCII digits only before parsing.
+- **Verified by:** the next CI run of the branch (server unit and API tests with PostgreSQL); clippy and fmt clean.
+- **Lesson:** when a range check hides a lenient parse, raising the range exposes it: validate the text itself.
+
 ## 2026-12-03 — An e2e test expected a stamp on a sort key that did not change (fix commit after 04533ef)
 
 - **Symptom:** CI run 47072929070 failed `sharing::a_project_created_offline_is_registered_shared_by_email_and_edited_by_both`
