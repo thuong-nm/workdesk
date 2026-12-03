@@ -1,6 +1,6 @@
 // All UI text in one place. This is the English source: every translation in lib/i18n/ has exactly its shape (the
 // typecheck says what a new string is missing). Components read `S`, the text in the language in use.
-import type { Color, FieldKind, LocalSummary, Priority, Role } from './api';
+import type { Color, FieldKind, LocalSummary, MemberRole, Priority, Role } from './api';
 import type { BoardSort } from '@/modules/board/sort';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -538,7 +538,15 @@ export const en = {
     projectName: 'Project name',
     renameFailed: 'Could not rename the project',
     members: 'Members',
-    roles: { owner: 'Owner', editor: 'Editor' } satisfies Record<Role, string>,
+    roles: { owner: 'Owner', manager: 'Manager', developer: 'Developer' } satisfies Record<Role, string>,
+    /** What each role an owner gives may do (the role picker). */
+    roleHelp: {
+      manager: 'Every task and the board itself',
+      developer: 'Only the tasks assigned to them',
+    } satisfies Record<MemberRole, string>,
+    role: 'Role',
+    roleOf: (name: string) => `Role of ${name}`,
+    roleFailed: 'Could not change the role',
     you: (name: string) => `${name} (you)`,
     remove: 'Remove',
     removeMember: (name: string) => `Remove ${name}`,
@@ -551,10 +559,24 @@ export const en = {
     invitePlaceholder: 'Their Google email address',
     invite: 'Invite',
     inviteNote:
-      'Workdesk sends no email, so let them know yourself. They see the invitation in Workdesk after signing in with this Google address, and accept it there.',
-    inviteSent: (email: string) => `Invited ${email}. Tell them it is waiting in Workdesk.`,
+      'Workdesk emails them a link that opens the project. They join with this Google address; the invitation also waits in Workdesk once they sign in.',
+    inviteSent: (email: string) => `Invited ${email} and emailed them a link to the project.`,
+    inviteSentNoEmail: (email: string) => `Invited ${email}. No email went out this time, so tell them it is waiting in Workdesk.`,
     notRegistered: "This project hasn't reached the server yet. You can invite people once it has synced, usually in a few seconds.",
-    editorNote: (owner: string) => `You can edit everything on this board. Only ${owner} can rename it or invite and remove people.`,
+    managerNote: (owner: string) => `You can edit everything on this board. Only ${owner} can rename it or invite and remove people.`,
+    developerNote: (owner: string) =>
+      `You're a developer here: you see and work on the tasks assigned to you, and the tasks you create are yours. ${owner} or a manager changes the board and hands out tasks.`,
+    /** Over a developer's board. */
+    developerHint: 'You see the tasks assigned to you',
+    invitedAs: (role: string) => `as ${role}`,
+    // A workdesk:// link (the invitation email's button)
+    linkFailed: 'Could not open the project',
+    linkSignIn: 'Sign in to open the project',
+    linkSignInDetail: 'The link is for a shared project. Sign in with the Google account the invitation was sent to.',
+    linkNotInvited: (email: string) =>
+      `There is no invitation to this project for ${email}. Ask its owner to invite this address, or sign in with the one the email was sent to.`,
+    linkJoining: (project: string) => `Joining “${project}”…`,
+    linkJoiningDetail: 'It opens as soon as it arrives, in a moment.',
     theOwner: 'the owner',
     deleteProject: 'Delete project…',
     deleteTitle: (project: string) => `Delete “${project}” for everyone?`,

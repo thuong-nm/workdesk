@@ -6,7 +6,7 @@ import { asUrl } from '@/lib/sketch';
 import { S } from '@/lib/strings';
 import { toast } from '@/stores/toasts';
 import { useAccount } from '@/stores/account';
-import { useProjects } from '@/stores/projects';
+import { isDeveloper, useProjects } from '@/stores/projects';
 import { Button } from '@/components/ui/Button';
 import { Select, TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
@@ -174,7 +174,10 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   // Another board to move it to: projects need an account, and there must be a board besides the task's own.
   const signedIn = useAccount((s) => s.status?.profile === 'account');
   const otherBoards = useProjects((s) => s.projects.some((p) => p.id !== task.projectId));
-  const canMove = signedIn && otherBoards;
+  // A developer neither deletes tasks nor moves them to another project.
+  const board = useBoard((s) => (s.allBoards ? task.projectId : s.boardId));
+  const developer = useProjects((s) => isDeveloper(s, board ?? undefined));
+  const canMove = signedIn && otherBoards && !developer;
   const [moving, setMoving] = useState(false);
   const title = useDraft(task.title);
   const source = useDraft(task.source);
@@ -308,16 +311,18 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
       {/* Always in sight, whatever the panel is scrolled to. */}
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t-thin border-dashed border-ink-faint px-5 py-3">
         {canMove && <Button onClick={() => setMoving(true)}>{S.projects.moveToProject}</Button>}
-        <Button
-          variant="danger"
-          onClick={() => {
-            void deleteTask(task.id);
-            onClose();
-          }}
-        >
-          <Icon name="trash" className="size-4" />
-          {S.task.delete}
-        </Button>
+        {!developer && (
+          <Button
+            variant="danger"
+            onClick={() => {
+              void deleteTask(task.id);
+              onClose();
+            }}
+          >
+            <Icon name="trash" className="size-4" />
+            {S.task.delete}
+          </Button>
+        )}
       </div>
       {moving && <MoveToProjectDialog task={task} onClose={() => setMoving(false)} />}
     </>

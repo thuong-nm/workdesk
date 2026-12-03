@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn';
 import { S } from '@/lib/strings';
 import { toast } from '@/stores/toasts';
 import { useAccount } from '@/stores/account';
-import { boardName, useProjects } from '@/stores/projects';
+import { boardName, isDeveloper, useProjects } from '@/stores/projects';
 import { StatusDot } from '@/components/ui/Marks';
 import { Icon, type IconName } from '@/components/sketch/Icon';
 import { columnsOf, homeColumnId, useBoard, type TaskMenu } from '../store';
@@ -35,6 +35,9 @@ export function TaskContextMenu() {
 
 function Menu({ menu }: { menu: TaskMenu }) {
   const task = useBoard((s) => s.tasks.find((t) => t.id === menu.taskId) ?? null);
+  // A developer neither deletes tasks nor moves them to another project. The task's board: its own in My Board.
+  const board = useBoard((s) => (s.allBoards ? task?.projectId : s.boardId));
+  const developer = useProjects((s) => isDeveloper(s, board ?? undefined));
   const closeMenu = useBoard((s) => s.closeMenu);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: menu.x, top: menu.y });
@@ -169,19 +172,23 @@ function Menu({ menu }: { menu: TaskMenu }) {
         {S.task.open}
       </Entry>
       <ColumnsEntry task={task} open={sub === 'column'} flip={flip} onOpen={() => setSub('column')} onDone={close} />
-      <ProjectsEntry task={task} open={sub === 'project'} flip={flip} onOpen={() => setSub('project')} onClose={() => setSub(null)} onDone={close} />
-      <div role="separator" className="my-1 border-t-thin border-dashed border-ink-faint" />
-      <Entry
-        icon="trash"
-        danger
-        onHover={() => setSub(null)}
-        onClick={() => {
-          close(false);
-          void useBoard.getState().deleteTask(task.id);
-        }}
-      >
-        {S.task.moveToTrash}
-      </Entry>
+      {!developer && (
+        <>
+          <ProjectsEntry task={task} open={sub === 'project'} flip={flip} onOpen={() => setSub('project')} onClose={() => setSub(null)} onDone={close} />
+          <div role="separator" className="my-1 border-t-thin border-dashed border-ink-faint" />
+          <Entry
+            icon="trash"
+            danger
+            onHover={() => setSub(null)}
+            onClick={() => {
+              close(false);
+              void useBoard.getState().deleteTask(task.id);
+            }}
+          >
+            {S.task.moveToTrash}
+          </Entry>
+        </>
+      )}
     </div>
   );
 }

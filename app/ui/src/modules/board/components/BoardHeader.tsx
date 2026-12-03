@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Person, TaskType } from '@/lib/api';
 import { S } from '@/lib/strings';
-import { boardName, useProjects } from '@/stores/projects';
+import { boardName, currentProject, useProjects } from '@/stores/projects';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/sketch/Icon';
 import { useBoard, type BoardMeta } from '../store';
@@ -47,10 +47,12 @@ export function BoardHeader() {
   const setSort = useBoard((s) => s.setSort);
   const openCreate = useBoard((s) => s.openCreate);
   const ready = useBoard((s) => s.status === 'ready' && s.columns.length > 0);
+  const developer = useProjects((s) => !allBoards && currentProject(s)?.role === 'developer');
 
   return (
     <header className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 pb-3 pt-4">
       <BoardSwitcher />
+      {developer && <p className="wd-text-caption text-ink-muted">{S.projects.developerHint}</p>}
       <div role="search" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3">
         <div className="relative min-w-32 max-w-72 flex-1">
           <Icon name="search" className="pointer-events-none absolute left-0 top-2 size-4 text-ink-muted" />

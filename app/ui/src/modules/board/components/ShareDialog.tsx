@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { Project, ProjectMember } from '@/lib/api';
+import { MEMBER_ROLES, type MemberRole, type Project, type ProjectMember } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { timeAgo, useNow } from '@/lib/syncStatus';
 import { useAccount } from '@/stores/account';
 import { useProjects } from '@/stores/projects';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
-import { FieldRow, TextInput } from '@/components/ui/Field';
+import { FieldRow, Select, TextInput } from '@/components/ui/Field';
 import { Avatar } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
 import { useDraft } from '../hooks/useDraft';
@@ -18,10 +18,10 @@ type Step = { kind: 'main' } | { kind: 'remove'; member: ProjectMember } | { kin
 const memberName = (m: ProjectMember) => m.name || m.email;
 
 /**
- * "Settings…" of a project. The owner renames it, changes its code and icon, invites people by email (no email is sent:
- * they see the invitation in Workdesk), cancels invitations, removes members and deletes the project; an editor sees
- * them and who is in it, and can leave. Each destructive step asks first, in place of the main view. Errors are the
- * commands' own sentences.
+ * "Settings…" of a project. The owner renames it, changes its code and icon, invites people by email as managers or
+ * developers (the server emails them a link to the project), cancels invitations, changes members' roles, removes
+ * members and deletes the project; a manager or developer sees what its role allows and who is in it, and can leave.
+ * Each destructive step asks first, in place of the main view. Errors are the commands' own sentences.
  */
 export function ShareDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const project = useProjects((s) => s.projects.find((p) => p.id === projectId) ?? null);
@@ -50,6 +50,7 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
   const owner = project.role === 'owner';
   const me = useAccount((s) => s.status?.user?.id ?? null);
   const cancelInvite = useProjects((s) => s.cancelInvite);
+  const setRole = useProjects((s) => s.setRole);
   const [listError, setListError] = useState<string | null>(null);
   const now = useNow();
   const ownerMember = project.members.find((m) => m.role === 'owner');
@@ -57,6 +58,10 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
   const cancel = async (email: string) => {
     setListError(await cancelInvite(project.id, email));
   };
+  const changeRole = async (m: ProjectMember, role: MemberRole) => {
+    setListError(await setRole(project.id, m.userId, role));
+  };
+  const ownerName = ownerMember ? memberName(ownerMember) : S.projects.theOwner;
 
   return (
     <Dialog title={S.projects.shareTitle(project.name)} onClose={onClose}>
@@ -76,7 +81,9 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
                 {project.code && <p className="wd-text-caption text-ink-muted">{`${S.projects.code}: ${project.code}`}</p>}
               </div>
             </div>
-            <p className="wd-text-body text-ink-muted">{S.projects.editorNote(ownerMember ? memberName(ownerMember) : S.projects.theOwner)}</p>
+            <p className="wd-text-body text-ink-muted">
+              {project.role === 'developer' ? S.projects.developerNote(ownerName) : S.projects.managerNote(ownerName)}
+            </p>
           </>
         )}
 
@@ -92,7 +99,23 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
                   <p className="wd-text-body-strong truncate text-ink">{m.userId === me ? S.projects.you(memberName(m)) : memberName(m)}</p>
                   {m.name && <p className="wd-text-caption truncate text-ink-muted">{m.email}</p>}
                 </div>
-                <span className="wd-text-pencil-note shrink-0 text-ink-muted">{S.projects.roles[m.role]}</span>
+                {owner && m.role !== 'owner' ? (
+                  <Select
+                    aria-label={S.projects.roleOf(memberName(m))}
+                    className="w-36 shrink-0"
+                    value={m.role}
+                    disabled={!project.registered}
+                    onChange={(e) => void changeRole(m, e.target.value as MemberRole)}
+                  >
+                    {MEMBER_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {S.projects.roles[r]}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <span className="wd-text-pencil-note shrink-0 text-ink-muted">{S.projects.roles[m.role]}</span>
+                )}
                 {owner &&
                   (m.role === 'owner' ? (
                     <span aria-hidden className="w-control-sm shrink-0" />
@@ -119,7 +142,9 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="wd-text-body truncate text-ink">{i.email}</p>
-                    <p className="wd-text-caption text-ink-muted">{S.projects.invitedAt(timeAgo(i.invitedAt, now))}</p>
+                    <p className="wd-text-caption text-ink-muted">
+                      {`${S.projects.invitedAt(timeAgo(i.invitedAt, now))} · ${S.projects.roles[i.role]}`}
+                    </p>
                   </div>
                   {owner && (
                     <button type="button" className="btn-quiet" aria-label={S.projects.cancelInvite(i.email)} onClick={() => void cancel(i.email)}>
@@ -255,8 +280,9 @@ function IconField({ project }: { project: Project }) {
 function InviteForm({ project }: { project: Project }) {
   const invite = useProjects((s) => s.invite);
   const [email, setEmail] = useState('');
+  const [role, setRole] = useState<MemberRole>('manager');
   const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ email: string; emailed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent) => {
@@ -264,11 +290,11 @@ function InviteForm({ project }: { project: Project }) {
     const v = email.trim();
     if (!v || busy) return;
     setBusy(true);
-    const problem = await invite(project.id, v);
+    const result = await invite(project.id, v, role);
     setBusy(false);
-    setError(problem);
-    if (!problem) {
-      setSent(v);
+    setError(result.error);
+    if (!result.error) {
+      setSent({ email: v, emailed: result.emailed });
       setEmail('');
     }
   };
@@ -291,14 +317,28 @@ function InviteForm({ project }: { project: Project }) {
               setSent(null);
             }}
           />
+          <Select
+            aria-label={S.projects.role}
+            className="w-36 shrink-0"
+            value={role}
+            disabled={!project.registered}
+            onChange={(e) => setRole(e.target.value as MemberRole)}
+          >
+            {MEMBER_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {S.projects.roles[r]}
+              </option>
+            ))}
+          </Select>
           <Button type="submit" size="sm" disabled={!project.registered || busy || !email.trim()}>
             {S.projects.invite}
           </Button>
         </div>
       </FieldRow>
+      <p className="wd-text-caption text-ink-muted">{S.projects.roleHelp[role]}</p>
       {sent && (
         <p role="status" className="wd-text-caption text-ink">
-          {S.projects.inviteSent(sent)}
+          {sent.emailed ? S.projects.inviteSent(sent.email) : S.projects.inviteSentNoEmail(sent.email)}
         </p>
       )}
       <p className="wd-text-caption text-ink-muted">{project.registered ? S.projects.inviteNote : S.projects.notRegistered}</p>

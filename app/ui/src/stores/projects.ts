@@ -2,8 +2,11 @@
 // store: the board follows `currentProject` (modules/board/store.ts subscribes), and anything that shows invitations
 // reads them here. `workdesk://projects-changed` arrives through `apply` (App.tsx).
 import { create } from 'zustand';
-import { api, toApiError, type Invitation, type Project, type ProjectChanges, type ProjectsState } from '@/lib/api';
+import { api, toApiError, type Invitation, type MemberRole, type Project, type ProjectChanges, type ProjectsState } from '@/lib/api';
 import { S } from '@/lib/strings';
+import { useAccount } from './account';
+import { useApp } from './app';
+import { useLocale } from './locale';
 import { toast } from './toasts';
 
 type Status = 'idle' | 'loading' | 'ready' | 'error';
@@ -15,8 +18,9 @@ interface ProjectsStore {
   projects: Project[];
   /** Invitations to this account, as of the last sync. */
   invitations: Invitation[];
-  /** Invitations accepted here whose project has not arrived yet (it comes with the next sync). */
-  joining: { id: string; name: string }[];
+  /** Invitations accepted here whose project has not arrived yet (it comes with the next sync). `open`: joined from a
+   * link, so the board opens when it arrives. */
+  joining: { id: string; name: string; open?: boolean }[];
   /** Join / Decline running for these project ids. */
   answering: string[];
   /** Projects deleted or left here, until a sync shows them gone (their own toast already said so). */
@@ -36,7 +40,10 @@ interface ProjectsStore {
   rename: (id: string, name: string) => Promise<string | null>;
   /** Changes the name, code and/or icon (owner only). */
   update: (id: string, changes: ProjectChanges) => Promise<string | null>;
-  invite: (id: string, email: string) => Promise<string | null>;
+  /** `error`: the sentence to show, or null when invited; `emailed`: the server emailed them a link. */
+  invite: (id: string, email: string, role: MemberRole) => Promise<{ error: string | null; emailed: boolean }>;
+  /** Owner only: makes a member a manager or a developer. */
+  setRole: (id: string, userId: string, role: MemberRole) => Promise<string | null>;
   cancelInvite: (id: string, email: string) => Promise<string | null>;
   removeMember: (id: string, userId: string) => Promise<string | null>;
   /** Deletes the project for everyone (owner); this computer goes back to the personal board. */
@@ -47,10 +54,26 @@ interface ProjectsStore {
   /** Accepts an invitation; the project arrives with the next sync, and a toast then offers to open it. */
   join: (invitation: Invitation) => Promise<boolean>;
   decline: (invitation: Invitation) => Promise<boolean>;
+
+  /**
+   * A `workdesk://project/<id>` link (the invitation email's button): shows the board, joining the project first when
+   * this account is invited (the button was the yes). Signed out, it waits for the sign-in.
+   */
+  openFromLink: (id: string) => Promise<void>;
 }
+
+/** A link that arrived signed out: opened after the sign-in (`resetForProfile`). */
+let linkAfterSignIn: string | null = null;
 
 /** The board the `board_*` commands work on (null until loaded). */
 export const currentProject = (s: { projects: Project[] }): Project | null => s.projects.find((p) => p.current) ?? null;
+
+/**
+ * Whether this account is a developer on the board `id`: it sees and changes only the tasks assigned to it, and can't
+ * delete tasks, move them to another project or change the board (Rust refuses those anyway, saying who can).
+ */
+export const isDeveloper = (s: { projects: Project[] }, id: string | undefined): boolean =>
+  !!id && s.projects.find((p) => p.id === id)?.role === 'developer';
 
 /** How a board is called in the UI: the personal board's stored name is not translated. */
 export const boardName = (p: Project): string => (p.personal ? S.projects.personal : p.name);
@@ -145,6 +168,10 @@ export const useProjects = create<ProjectsStore>((set, get) => {
       }
       for (const j of arrived) {
         if (after?.id === j.id) continue;
+        if (j.open) {
+          void get().switchTo(j.id);
+          continue;
+        }
         const p = projects.find((x) => x.id === j.id);
         toast({ title: S.projects.arrived(p?.name ?? j.name), action: { label: S.projects.open, onClick: () => void get().switchTo(j.id) } });
       }
@@ -154,6 +181,11 @@ export const useProjects = create<ProjectsStore>((set, get) => {
       epoch++;
       set(useProjects.getInitialState(), true);
       await get().load();
+      const link = linkAfterSignIn;
+      if (link && useAccount.getState().status?.profile === 'account') {
+        linkAfterSignIn = null;
+        await get().openFromLink(link);
+      }
     },
 
     switchTo: async (id) => {
@@ -203,11 +235,21 @@ export const useProjects = create<ProjectsStore>((set, get) => {
 
     // Membership changes are server calls; the local state follows with the next sync (`apply`). Until then the
     // dialog shows what the server already accepted.
-    invite: async (id, email) => {
+    invite: async (id, email, role) => {
       try {
-        const invite = await api.projectsInvite(id, email);
+        const { emailed, ...invite } = await api.projectsInvite(id, email, role, useLocale.getState().locale);
         const key = invite.email.toLowerCase();
         patch(id, (p) => ({ ...p, invites: [...p.invites.filter((i) => i.email.toLowerCase() !== key), invite] }));
+        return { error: null, emailed };
+      } catch (e) {
+        return { error: projectErrorMessage(e), emailed: false };
+      }
+    },
+
+    setRole: async (id, userId, role) => {
+      try {
+        await api.projectsSetMemberRole(id, userId, role);
+        patch(id, (p) => ({ ...p, members: p.members.map((m) => (m.userId === userId ? { ...m, role } : m)) }));
         return null;
       } catch (e) {
         return projectErrorMessage(e);
@@ -280,6 +322,41 @@ export const useProjects = create<ProjectsStore>((set, get) => {
       const ok = await answer(invitation, () => api.projectsDecline(invitation.projectId), S.projects.declineFailed);
       if (ok) toast({ title: S.projects.declined(invitation.projectName) });
       return ok;
+    },
+
+    openFromLink: async (id) => {
+      if (get().status !== 'ready') await get().load();
+      useApp.getState().setView({ kind: 'module', id: 'board' });
+      if (get().projects.some((p) => p.id === id)) {
+        await get().switchTo(id);
+        return;
+      }
+      const account = useAccount.getState().status;
+      if (account?.profile !== 'account') {
+        linkAfterSignIn = id;
+        toast({
+          title: S.projects.linkSignIn,
+          description: S.projects.linkSignInDetail,
+          action: { label: S.projects.signIn, onClick: () => useApp.getState().setView({ kind: 'settings', section: 'account' }) },
+        });
+        return;
+      }
+      const invitation = get().invitations.find((i) => i.projectId === id);
+      try {
+        await api.projectsJoin(id);
+      } catch (e) {
+        const err = toApiError(e);
+        const email = account.user?.email;
+        const description = err.code === 'not_found' && email ? S.projects.linkNotInvited(email) : projectErrorMessage(e);
+        toast({ title: S.projects.linkFailed, description, variant: 'error' });
+        return;
+      }
+      const name = invitation?.projectName ?? '';
+      set((s) => ({
+        invitations: s.invitations.filter((i) => i.projectId !== id),
+        joining: [...s.joining.filter((j) => j.id !== id), { id, name, open: true }],
+      }));
+      toast({ title: S.projects.linkJoining(name || '…'), description: S.projects.linkJoiningDetail });
     },
   };
 });

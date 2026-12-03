@@ -5,6 +5,7 @@
 mod commands;
 mod error;
 mod keychain;
+mod links;
 mod profiles;
 mod state;
 mod updater;
@@ -46,6 +47,26 @@ fn open_profiles(app: &tauri::AppHandle) -> Profiles {
     ))
 }
 
+/// `workdesk://` links (see [`links`]): the scheme registered where no installer does it, links that arrive while the
+/// app runs, and the one it was started with.
+fn setup_links(app: &tauri::AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    // The AppImage has no installer to register the scheme (the plugin points it at the AppImage file). Development
+    // builds leave the installed copy's registration alone.
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    if let Err(e) = app.deep_link().register_all() {
+        tracing::warn!("can't register workdesk:// links: {e}");
+    }
+    let handle = app.clone();
+    app.deep_link()
+        .on_open_url(move |event| links::received(&handle, &event.urls()));
+    match app.deep_link().get_current() {
+        Ok(Some(urls)) => links::received(app, &urls),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("can't read the link Workdesk was started with: {e}"),
+    }
+}
+
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -55,16 +76,26 @@ pub fn run() {
         )
         .try_init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A second launch (on Windows and Linux, how a workdesk:// link arrives) goes to the running app instead: first
+    // plugin, as the plugin asks. Not in development builds, so one runs next to an installed copy.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        links::focus(app)
+    }));
+    builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         // Open / save dialogs for importing and exporting notes as .md files.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(UpdaterState::default())
+        .manage(links::PendingLink::default())
         .setup(|app| {
             // Local only: the keychain and the database. Sync (if signed in) starts in the background.
             app.manage(AppState::new(open_profiles(app.handle())));
             watcher::spawn(app.handle().clone());
+            setup_links(app.handle());
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Workdesk");
             }
@@ -142,6 +173,7 @@ pub fn run() {
             commands::app::settings_get,
             commands::app::settings_set,
             commands::app::app_info,
+            links::app_take_open_request,
             commands::account::account_status,
             commands::account::account_providers,
             commands::account::account_sign_in_google,

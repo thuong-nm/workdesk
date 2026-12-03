@@ -34,6 +34,8 @@ export let profileChangedHandler: (() => void) | null = null;
 export let syncStatusHandler: ((status: SyncStatus) => void) | null = null;
 /** The handler the App registered for `workdesk://projects-changed`. */
 export let projectsChangedHandler: ((state: ProjectsState) => void) | null = null;
+/** The App's `workdesk://open-project` listener (a link waits in Rust). */
+export let openProjectHandler: (() => void) | null = null;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 let updateSeq = 0;
@@ -50,6 +52,7 @@ export function resetMockApi() {
   profileChangedHandler = null;
   syncStatusHandler = null;
   projectsChangedHandler = null;
+  openProjectHandler = null;
   const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
     boardListColumns: async () => clone(fx.columns),
     boardListTasks: async (filter: TaskFilter) =>
@@ -222,7 +225,8 @@ export function resetMockApi() {
       ...(changes.code ? { code: changes.code.toUpperCase() } : {}),
     }),
     projectsDelete: async () => null,
-    projectsInvite: async (_project: string, email: string) => ({ email, invitedAt: Date.now() }),
+    projectsInvite: async (_project: string, email: string, role: string) => ({ email, invitedAt: Date.now(), role, emailed: true }),
+    projectsSetMemberRole: async () => null,
     projectsCancelInvite: async () => null,
     projectsRemoveMember: async () => null,
     projectsLeave: async () => null,
@@ -233,6 +237,13 @@ export function resetMockApi() {
       projectsChangedHandler = handler;
       return () => {
         projectsChangedHandler = null;
+      };
+    },
+    appTakeOpenRequest: async () => null,
+    onOpenProject: async (handler: () => void) => {
+      openProjectHandler = handler;
+      return () => {
+        openProjectHandler = null;
       };
     },
   };
@@ -253,7 +264,7 @@ export function resetMockApi() {
     'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',
     'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename', 'projectsUpdate',
     'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',
-    'projectsJoin', 'projectsDecline', 'onProjectsChanged',
+    'projectsJoin', 'projectsDecline', 'onProjectsChanged', 'projectsSetMemberRole', 'appTakeOpenRequest', 'onOpenProject',
     'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue',
   ];
   for (const n of names) {

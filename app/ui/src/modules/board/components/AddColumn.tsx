@@ -2,19 +2,22 @@ import { useState } from 'react';
 import { S } from '@/lib/strings';
 import { TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
+import { currentProject, useProjects } from '@/stores/projects';
 import { useBoard } from '../store';
 
-/** "+ Add column" at the end of the row; turns into a name field. */
+/** "+ Add column" at the end of the row; turns into a name field. Not for a developer (it can't change the board). */
 export function AddColumn() {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const createColumn = useBoard((s) => s.createColumn);
+  const developer = useProjects((s) => currentProject(s)?.role === 'developer');
   const commit = () => {
     const v = name.trim();
     if (v) void createColumn(v);
     setName('');
     setEditing(false);
   };
+  if (developer) return null;
   if (!editing) {
     return (
       <button

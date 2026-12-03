@@ -203,6 +203,7 @@ const member = (userId: string, name: string, email: string, role: ProjectMember
   email,
   role,
   joinedAt,
+  personId: `person-${userId}`,
 });
 
 /** The personal board of the local profile (never synced). */
@@ -213,6 +214,7 @@ export const localBoard: Project = {
   icon: '',
   personal: true,
   role: 'owner',
+  personId: '',
   ownerId: '',
   members: [],
   invites: [],
@@ -230,9 +232,10 @@ export const ownedProject: Project = {
   icon: `emoji:${String.fromCodePoint(0x1f680)}`,
   personal: false,
   role: 'owner',
+  personId: 'person-u1',
   ownerId: 'u1',
-  members: [member('u1', user.name, user.email, 'owner'), member('u2', 'Nguyễn Văn An', 'an@example.com', 'editor', 2)],
-  invites: [{ email: 'lan@example.com', invitedAt: Date.now() - 2 * 86_400_000 }],
+  members: [member('u1', user.name, user.email, 'owner'), member('u2', 'Nguyễn Văn An', 'an@example.com', 'manager', 2)],
+  invites: [{ email: 'lan@example.com', invitedAt: Date.now() - 2 * 86_400_000, role: 'manager' }],
   registered: true,
   current: false,
 };
@@ -243,9 +246,10 @@ export const sharedProject: Project = {
   code: 'DSN',
   icon: '',
   personal: false,
-  role: 'editor',
+  role: 'manager',
+  personId: 'person-u1',
   ownerId: 'u9',
-  members: [member('u9', 'Phạm Thu Hà', 'ha@example.com', 'owner'), member('u1', user.name, user.email, 'editor', 3)],
+  members: [member('u9', 'Phạm Thu Hà', 'ha@example.com', 'owner'), member('u1', user.name, user.email, 'manager', 3)],
   invites: [],
   registered: true,
   current: false,
@@ -257,6 +261,7 @@ export const invitation: Invitation = {
   invitedByName: 'Phạm Thu Hà',
   invitedByEmail: 'ha@example.com',
   invitedAt: Date.now() - 3_600_000,
+  role: 'manager',
 };
 
 /** The boards of the signed-in account, `current` on the one with that id. */

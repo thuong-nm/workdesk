@@ -167,26 +167,54 @@ describe('new project', () => {
 describe('share & settings (owner)', () => {
   beforeEach(() => signedIn('w-web'));
 
-  it('lists the members and pending invitations; invites by email and says no email is sent', async () => {
+  it('lists the members with their roles and the pending invitations; invites by email with a role, emailing a link', async () => {
     await renderBoard();
     const dialog = await openShare();
     expect(within(dialog).getByText('Đặng Thuỳ Trâm (you)')).toBeInTheDocument();
     expect(within(dialog).getByText('an@example.com')).toBeInTheDocument();
     expect(within(dialog).getByText('Owner')).toBeInTheDocument();
-    expect(within(dialog).getByText('Editor')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Role of Nguyễn Văn An')).toHaveValue('manager');
     expect(within(dialog).getByText('lan@example.com')).toBeInTheDocument();
-    expect(within(dialog).getByText('invited 2 days ago')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Workdesk sends no email, so let them know yourself/)).toBeInTheDocument();
-    // The owner can't be removed.
+    expect(within(dialog).getByText('invited 2 days ago · Manager')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Workdesk emails them a link that opens the project/)).toBeInTheDocument();
+    // The owner can't be removed, and has no role to change.
     expect(within(dialog).queryByRole('button', { name: 'Remove Đặng Thuỳ Trâm' })).toBeNull();
+    expect(within(dialog).queryByLabelText('Role of Đặng Thuỳ Trâm')).toBeNull();
 
     const email = within(dialog).getByLabelText('Invite by email');
     await userEvent.type(email, 'binh@example.com');
+    const role = within(dialog).getByLabelText('Role');
+    expect(role).toHaveValue('manager');
+    expect(within(dialog).getByText('Every task and the board itself')).toBeInTheDocument();
+    fireEvent.change(role, { target: { value: 'developer' } });
+    expect(within(dialog).getByText('Only the tasks assigned to them')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Invite' }));
-    await waitFor(() => expect(mockApi.projectsInvite).toHaveBeenCalledWith('w-web', 'binh@example.com'));
+    await waitFor(() => expect(mockApi.projectsInvite).toHaveBeenCalledWith('w-web', 'binh@example.com', 'developer', 'en'));
     expect(await within(dialog).findByText('binh@example.com')).toBeInTheDocument();
-    expect(within(dialog).getByRole('status')).toHaveTextContent('Invited binh@example.com. Tell them it is waiting in Workdesk.');
+    expect(within(dialog).getByText(/· Developer$/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Invited binh@example.com and emailed them a link to the project.');
     expect(email).toHaveValue('');
+
+    // A server that sent no email: the owner is told to let them know.
+    mockApi.projectsInvite.mockResolvedValueOnce({ email: 'chi@example.com', invitedAt: Date.now(), role: 'manager', emailed: false });
+    await userEvent.type(email, 'chi@example.com');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Invite' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('status')).toHaveTextContent('Invited chi@example.com. No email went out this time, so tell them it is waiting in Workdesk.'),
+    );
+  });
+
+  it('changes a member’s role', async () => {
+    await renderBoard();
+    const dialog = await openShare();
+    const role = within(dialog).getByLabelText('Role of Nguyễn Văn An');
+    fireEvent.change(role, { target: { value: 'developer' } });
+    await waitFor(() => expect(mockApi.projectsSetMemberRole).toHaveBeenCalledWith('w-web', 'u2', 'developer'));
+    await waitFor(() => expect(within(dialog).getByLabelText('Role of Nguyễn Văn An')).toHaveValue('developer'));
+
+    mockApi.projectsSetMemberRole.mockRejectedValueOnce({ code: 'offline', message: 'Could not connect.' });
+    fireEvent.change(within(dialog).getByLabelText('Role of Nguyễn Văn An'), { target: { value: 'manager' } });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This needs a connection to the Workdesk server.');
   });
 
   it('shows the command’s refusal as it is, and “needs a connection” when offline', async () => {
@@ -291,6 +319,83 @@ describe('share & settings (editor)', () => {
     await waitFor(() => expect(switcher()).toHaveTextContent('My board'));
     expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-me');
     expect(toastTitles()).toEqual(['You left “Nhóm thiết kế”']);
+  });
+});
+
+describe('as a developer', () => {
+  const asDeveloper = () =>
+    fx.accountBoards('w-design').map((p) =>
+      p.id === 'w-design' ? { ...p, role: 'developer' as const, members: p.members.map((m) => (m.userId === 'u1' ? { ...m, role: 'developer' as const } : m)) } : p,
+    );
+
+  it('says what a developer does, and offers no board changes, deleting or moving tasks', async () => {
+    signedIn('w-design', asDeveloper());
+    await renderBoard();
+    expect(screen.getByText('You see the tasks assigned to you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add column/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Actions for / })).toBeNull();
+
+    fireEvent.contextMenu(screen.getByText('Sửa lỗi tiếng Việt'));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Open' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Move to trash' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: /Move to project/ })).toBeNull();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+
+    fireEvent.click(screen.getByText('Sửa lỗi tiếng Việt'));
+    const panel = await screen.findByRole('complementary', { name: 'Task details' });
+    expect(within(panel).queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Move to project…' })).toBeNull();
+
+    const dialog = await openShare();
+    expect(within(dialog).getByText(/You're a developer here: you see and work on the tasks assigned to you/)).toBeInTheDocument();
+  });
+});
+
+describe('a workdesk:// link', () => {
+  it('opens a project this account has', async () => {
+    signedIn('w-me');
+    mockApi.appTakeOpenRequest.mockResolvedValueOnce('w-design');
+    render(<App />);
+    await waitFor(() => expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-design'));
+    await waitFor(() => expect(switcher()).toHaveTextContent('Nhóm thiết kế'));
+  });
+
+  it('joins the project it was invited to, then opens it when it arrives', async () => {
+    signedIn('w-me');
+    mockApi.accountStatus.mockResolvedValue(fx.signedIn);
+    mockApi.projectsInvitations.mockResolvedValue([fx.invitation]);
+    render(<App />);
+    await waitFor(() => expect(mocks.openProjectHandler).toBeTypeOf('function'));
+    await waitFor(() => expect(useProjects.getState().status).toBe('ready'));
+    mockApi.appTakeOpenRequest.mockResolvedValueOnce('w-q1');
+    act(() => mocks.openProjectHandler!());
+    await waitFor(() => expect(mockApi.projectsJoin).toHaveBeenCalledWith('w-q1'));
+    await waitFor(() => expect(toastTitles()).toContain('Joining “Kế hoạch Q1”…'));
+
+    // The sync brings it: it opens.
+    const q1: Project = { ...fx.sharedProject, id: 'w-q1', name: 'Kế hoạch Q1', code: 'Q1' };
+    act(() => mocks.projectsChangedHandler!({ projects: [...fx.accountBoards('w-me'), q1], invitations: [] }));
+    await waitFor(() => expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-q1'));
+  });
+
+  it('says when this account has no invitation to it', async () => {
+    signedIn('w-me');
+    mockApi.accountStatus.mockResolvedValue(fx.signedIn);
+    mockApi.projectsJoin.mockRejectedValueOnce({ code: 'not_found', message: 'There is no pending invitation to this project for your email address any more.' });
+    mockApi.appTakeOpenRequest.mockResolvedValueOnce('w-unknown');
+    render(<App />);
+    await waitFor(() => expect(toastTitles()).toContain('Could not open the project'));
+    const t = useToasts.getState().toasts.find((x) => x.title === 'Could not open the project');
+    expect(t?.description).toContain('There is no invitation to this project for');
+  });
+
+  it('waits for the sign-in when signed out', async () => {
+    mockApi.projectsList.mockResolvedValue([fx.localBoard]);
+    mockApi.appTakeOpenRequest.mockResolvedValueOnce('w-q1');
+    render(<App />);
+    await waitFor(() => expect(toastTitles()).toContain('Sign in to open the project'));
+    expect(mockApi.projectsJoin).not.toHaveBeenCalled();
   });
 });
 

@@ -288,18 +288,33 @@ export type SignInResult =
   | { kind: 'askImport'; user: AccountUser; localSummary: LocalSummary };
 
 // Projects (docs/ipc.md → Projects): shared boards of the account database.
-export type Role = 'owner' | 'editor';
+/**
+ * owner: everything; manager: every task and the board (columns, types, people, fields); developer: sees and changes
+ * only the tasks assigned to them, creates tasks (assigned to them), deletes none, can't change the board.
+ */
+export type Role = 'owner' | 'manager' | 'developer';
+/** The roles an owner gives (`projectsInvite`, `projectsSetMemberRole`). */
+export type MemberRole = Exclude<Role, 'owner'>;
+export const MEMBER_ROLES: MemberRole[] = ['manager', 'developer'];
 export interface ProjectMember {
   userId: string;
   name: string;
   email: string;
   role: Role;
   joinedAt: number;
+  /** The member's person on the board: assigning a task to it assigns the member. */
+  personId: string;
 }
 /** Pending: invited, not joined yet. */
 export interface ProjectInvite {
   email: string;
   invitedAt: number;
+  /** The role joining gives. */
+  role: Role;
+}
+/** `projectsInvite`: the invitation, and whether the server emailed the address a link to the project. */
+export interface SentInvite extends ProjectInvite {
+  emailed: boolean;
 }
 /** A board of this database: the personal one or a project. */
 export interface Project {
@@ -314,6 +329,8 @@ export interface Project {
   personal: boolean;
   /** This account's role ('owner' for the personal board). */
   role: Role;
+  /** This account's person on the board ("" for the personal board): a developer sees only the tasks assigned to it. */
+  personId: string;
   /** "" while unknown (before the first sync, or a project created offline). */
   ownerId: string;
   /** The owner first, then by joining time; [] for the personal board. */
@@ -339,6 +356,8 @@ export interface Invitation {
   invitedByName: string;
   invitedByEmail: string;
   invitedAt: number;
+  /** The role joining gives. */
+  role: Role;
 }
 /** Payload of `workdesk://projects-changed`: what `projects_list` and `projects_invitations` return now. */
 export interface ProjectsState {
@@ -396,6 +415,7 @@ export const DATA_CHANGED_EVENT = 'workdesk://data-changed';
 export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
 export const SYNC_STATUS_EVENT = 'workdesk://sync-status';
 export const PROJECTS_CHANGED_EVENT = 'workdesk://projects-changed';
+export const OPEN_PROJECT_EVENT = 'workdesk://open-project';
 /** Server address offered when nothing else is known (`account_status` normally returns it). */
 export const DEFAULT_SERVER_URL = 'https://workdesk.thuongnm.info.vn';
 
@@ -560,12 +580,20 @@ export const api = {
   projectsUpdate: (project: string, changes: ProjectChanges) => call<Project>('projects_update', { project, changes }),
   /** Owner only; deleted for every member. */
   projectsDelete: (project: string) => call<null>('projects_delete', { project }),
-  /** Owner only. The server sends no email: the person sees it in Workdesk once signed in with that address. */
-  projectsInvite: (project: string, email: string) => call<ProjectInvite>('projects_invite', { project, email }),
+  /**
+   * Owner only. `role`: what joining gives (default manager). The server emails the address a link to the project, in
+   * `locale` (the app's language), when it is set up for it (`emailed`); the person also sees the invitation in
+   * Workdesk once signed in with that address.
+   */
+  projectsInvite: (project: string, email: string, role: MemberRole, locale: string) =>
+    call<SentInvite>('projects_invite', { project, email, role, locale }),
+  /** Owner only. `member`: a user id (the UI), an email address or a name. */
+  projectsSetMemberRole: (project: string, member: string, role: MemberRole) =>
+    call<null>('projects_set_member_role', { project, member, role }),
   projectsCancelInvite: (project: string, email: string) => call<null>('projects_cancel_invite', { project, email }),
   /** `member`: a user id (the UI), an email address or a name. */
   projectsRemoveMember: (project: string, member: string) => call<null>('projects_remove_member', { project, member }),
-  /** Editors only. Changes not synced yet are lost with the project. */
+  /** Managers and developers. Changes not synced yet are lost with the project. */
   projectsLeave: (project: string) => call<null>('projects_leave', { project }),
   /** As of the last sync (works offline); [] in the local profile. */
   projectsInvitations: () => call<Invitation[]>('projects_invitations'),
@@ -655,6 +683,10 @@ export const api = {
   /** `workdesk://projects-changed`: a sync or the MCP server changed the projects or the invitations. Returns an unsubscribe. */
   onProjectsChanged: async (handler: (state: ProjectsState) => void): Promise<() => void> =>
     listen<ProjectsState>(PROJECTS_CHANGED_EVENT, (e) => handler(nfc(e.payload))),
+  /** The project a `workdesk://project/<id>` link asked to open, once (null when none waits). */
+  appTakeOpenRequest: () => call<string | null>('app_take_open_request'),
+  /** `workdesk://open-project`: a link waits (`appTakeOpenRequest`). Returns an unsubscribe. */
+  onOpenProject: async (handler: () => void): Promise<() => void> => listen(OPEN_PROJECT_EVENT, () => handler()),
   /** Opens a URL in the system browser. */
   openUrl: async (url: string) => {
     try {

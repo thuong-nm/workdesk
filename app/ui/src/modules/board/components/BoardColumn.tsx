@@ -8,6 +8,7 @@ import { hashString } from '@/lib/sketch';
 import { S } from '@/lib/strings';
 import { StatusDot } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
+import { currentProject, useProjects } from '@/stores/projects';
 import { RoughArrow, RoughUnderline } from '@/components/sketch/rough';
 import { columnDragId, columnEndId } from '../dnd';
 import { useBoard } from '../store';
@@ -45,6 +46,8 @@ export const BoardColumn = memo(function BoardColumn({ column, taskIds, count, m
     data: { type: 'column', columnId: column.id },
   });
   const [menu, setMenu] = useState(false);
+  // A developer can't change the board's columns.
+  const developer = useProjects((s) => currentProject(s)?.role === 'developer');
   const openCreate = useBoard((s) => s.openCreate);
   const showMore = useBoard((s) => s.showMore);
   const loadMore = useCallback(() => showMore(column.id), [showMore, column.id]);
@@ -90,28 +93,30 @@ export const BoardColumn = memo(function BoardColumn({ column, taskIds, count, m
           <button type="button" className="btn-quiet" aria-label={S.board.addTaskTo(column.name)} onClick={() => openCreate(column.id)}>
             <Icon name="plus" />
           </button>
-          <div className="relative">
-            <button
-              type="button"
-              className="btn-quiet"
-              aria-label={S.board.columnActions(column.name)}
-              aria-expanded={menu}
-              aria-haspopup="dialog"
-              onClick={() => setMenu((v) => !v)}
-            >
-              <Icon name="more" />
-            </button>
-            {menu && (
-              <ColumnMenu
-                column={column}
-                onClose={() => setMenu(false)}
-                onDelete={() => {
-                  setMenu(false);
-                  onDelete(column);
-                }}
-              />
-            )}
-          </div>
+          {!developer && (
+            <div className="relative">
+              <button
+                type="button"
+                className="btn-quiet"
+                aria-label={S.board.columnActions(column.name)}
+                aria-expanded={menu}
+                aria-haspopup="dialog"
+                onClick={() => setMenu((v) => !v)}
+              >
+                <Icon name="more" />
+              </button>
+              {menu && (
+                <ColumnMenu
+                  column={column}
+                  onClose={() => setMenu(false)}
+                  onDelete={() => {
+                    setMenu(false);
+                    onDelete(column);
+                  }}
+                />
+              )}
+            </div>
+          )}
         </div>
         <RoughUnderline seed={(hashString(column.id) % 97) + 1} className="mt-half text-ink" />
       </header>

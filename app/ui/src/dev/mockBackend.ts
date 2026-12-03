@@ -48,6 +48,8 @@ import {
  */
 const scenario = new URLSearchParams(location.search).get('mock');
 const updateReady = new URLSearchParams(location.search).has('update');
+/** `?link=<project id>`: the preview starts as if a workdesk://project link had opened it (`app_take_open_request`). */
+let linkOnce: string | null = new URLSearchParams(location.search).get('link');
 /** The version the preview pretends to be (its release notes show in the notification bell). */
 const VERSION = '0.1.1';
 
@@ -567,19 +569,24 @@ function newBoard(boardId: string, seed?: () => void): BoardData {
   return b;
 }
 
-const member = (m: { userId: string; name: string; email: string }, role: ProjectMember['role'], joinedAt: number): ProjectMember => ({ ...m, role, joinedAt });
+const member = (m: { userId: string; name: string; email: string }, role: ProjectMember['role'], joinedAt: number): ProjectMember => ({
+  ...m,
+  role,
+  joinedAt,
+  personId: `person-${m.userId}`,
+});
 type MockProject = Omit<Project, 'current'>;
 /** The emoji `cp` (by code point: the design check keeps emoji out of the source) as a project icon. */
 const emojiIcon = (cp: number) => `emoji:${String.fromCodePoint(cp)}`;
 const projects: MockProject[] = [
   {
-    id: 'w-web', name: 'Website relaunch', code: 'WEB', icon: emojiIcon(0x1f680), personal: false, role: 'owner', ownerId: ME.id, registered: true,
-    members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now() - 30 * DAY), member(AN, 'editor', now() - 20 * DAY)],
-    invites: [{ email: 'lan@example.com', invitedAt: now() - 2 * DAY }],
+    id: 'w-web', name: 'Website relaunch', code: 'WEB', icon: emojiIcon(0x1f680), personal: false, role: 'owner', personId: `person-${ME.id}`, ownerId: ME.id, registered: true,
+    members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now() - 30 * DAY), member(AN, 'manager', now() - 20 * DAY)],
+    invites: [{ email: 'lan@example.com', invitedAt: now() - 2 * DAY, role: 'developer' }],
   },
   {
-    id: 'w-design', name: 'Nhóm thiết kế', code: 'DSN', icon: '', personal: false, role: 'editor', ownerId: HA.userId, registered: true,
-    members: [member(HA, 'owner', now() - 60 * DAY), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now() - 10 * DAY), member(AN, 'editor', now() - 5 * DAY)],
+    id: 'w-design', name: 'Nhóm thiết kế', code: 'DSN', icon: '', personal: false, role: 'manager', personId: `person-${ME.id}`, ownerId: HA.userId, registered: true,
+    members: [member(HA, 'owner', now() - 60 * DAY), member({ userId: ME.id, name: ME.name, email: ME.email }, 'manager', now() - 10 * DAY), member(AN, 'manager', now() - 5 * DAY)],
     invites: [],
   },
 ];
@@ -598,11 +605,11 @@ newBoard('w-design', () => {
   add('Chọn bảng màu cho chế độ tối', columns[0].id, null, 'DESIGN.md', [], { ago: 2 * DAY });
 });
 let invitations: Invitation[] = [
-  { projectId: 'w-q1', projectName: 'Kế hoạch Q1', invitedByName: HA.name, invitedByEmail: HA.email, invitedAt: now() - 3 * 60 * MIN },
+  { projectId: 'w-q1', projectName: 'Kế hoạch Q1', invitedByName: HA.name, invitedByEmail: HA.email, invitedAt: now() - 3 * 60 * MIN, role: 'developer' },
 ];
 
 const personalProject = (): Project => ({
-  id: PERSONAL, name: 'Personal', code: '', icon: '', personal: true, role: 'owner', ownerId: account.user ? ME.id : '',
+  id: PERSONAL, name: 'Personal', code: '', icon: '', personal: true, role: 'owner', personId: '', ownerId: account.user ? ME.id : '',
   members: [], invites: [], registered: !!account.user, current: currentBoard === PERSONAL,
 });
 const listProjects = (): Project[] => [
@@ -743,7 +750,7 @@ function handleProjects(cmd: string, a: Args): unknown {
       const code = checkProjectCode(a.code);
       const icon = checkProjectIcon(a.icon);
       const p: MockProject = {
-        id: id('w'), name, code, icon, personal: false, role: 'owner', ownerId: ME.id, registered: false,
+        id: id('w'), name, code, icon, personal: false, role: 'owner', personId: `person-${ME.id}`, ownerId: ME.id, registered: false,
         members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now())], invites: [],
       };
       projects.push(p);
@@ -787,9 +794,21 @@ function handleProjects(cmd: string, a: Args): unknown {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err('invalid', `“${a.email}” is not an email address. Use the address they sign in to Google with.`);
       if (p.members.some((m) => m.email.toLowerCase() === email)) throw err('invalid', `${email} is already a member of “${p.name}”.`);
       online();
-      const invite: ProjectInvite = p.invites.find((i) => i.email === email) ?? { email, invitedAt: now() };
+      const role = a.role === 'developer' ? 'developer' : 'manager';
+      const invite: ProjectInvite = { ...(p.invites.find((i) => i.email === email) ?? { email, invitedAt: now() }), role };
       afterSync(() => (p.invites = [...p.invites.filter((i) => i.email !== email), invite]));
-      return invite;
+      return { ...invite, emailed: true };
+    }
+    case 'projects_set_member_role': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      online();
+      const m = p.members.find((x) => x.userId === a.member);
+      if (!m) throw err('not_found', `“${a.member}” is not a member of “${p.name}”.`);
+      if (m.role === 'owner') throw err('invalid', `${m.name} owns “${p.name}”: the owner's role can't change.`);
+      const role = a.role === 'developer' ? 'developer' : 'manager';
+      afterSync(() => (p.members = p.members.map((x) => (x === m ? { ...x, role } : x))));
+      return null;
     }
     case 'projects_cancel_invite': {
       const p = findProject(a.project);
@@ -824,12 +843,14 @@ function handleProjects(cmd: string, a: Args): unknown {
       afterSync(() => {
         invitations = invitations.filter((i) => i !== inv);
         projects.push({
-          id: inv.projectId, name: inv.projectName, code: 'Q1', icon: emojiIcon(0x1f4c8), personal: false, role: 'editor', ownerId: HA.userId, registered: true,
-          members: [member(HA, 'owner', inv.invitedAt), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now())], invites: [],
+          id: inv.projectId, name: inv.projectName, code: 'Q1', icon: emojiIcon(0x1f4c8), personal: false, role: inv.role, personId: `person-${ME.id}`, ownerId: HA.userId, registered: true,
+          members: [member(HA, 'owner', inv.invitedAt), member({ userId: ME.id, name: ME.name, email: ME.email }, inv.role, now())], invites: [],
         });
         newBoard(inv.projectId, () => {
-          add('Chốt mục tiêu quý', columns[0].id, null, 'Họp đầu quý', [], { dueDate: dayFromToday(7) });
-          add('Ngân sách quảng cáo', columns[1].id, null, '', personIds(['Phạm Thu Hà']), { ago: DAY });
+          // A developer sees only the tasks assigned to them.
+          const [me] = personIds([ME.name]);
+          add('Chốt mục tiêu quý', columns[0].id, null, 'Họp đầu quý', [me], { dueDate: dayFromToday(7) });
+          if (inv.role !== 'developer') add('Ngân sách quảng cáo', columns[1].id, null, '', personIds(['Phạm Thu Hà']), { ago: DAY });
         });
       }, 1200);
       return null;
@@ -1250,6 +1271,12 @@ function handle(cmd: string, a: Args): unknown {
     case 'settings_set':
       settings.set(a.key, a.value);
       return null;
+    case 'app_take_open_request': {
+      // `?link=<project id>` in the preview's address: the link the app was started with, taken once.
+      const link = linkOnce;
+      linkOnce = null;
+      return link;
+    }
     case 'app_info':
       return {
         version: VERSION,

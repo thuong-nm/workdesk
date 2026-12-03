@@ -45,6 +45,16 @@ function onDataChanged() {
   void useNotifications.getState().loadDue();
 }
 
+/** A `workdesk://project/<id>` link (the invitation email's button) waiting in Rust: open its project. */
+async function takeLink() {
+  try {
+    const id = await api.appTakeOpenRequest();
+    if (id) await useProjects.getState().openFromLink(id);
+  } catch {
+    // No link to take (the browser preview, or Rust failed): nothing to open.
+  }
+}
+
 /** App shell: sidebar of registered modules + the selected module (or Trash, or Settings). */
 export function App() {
   const view = useApp((s) => s.view);
@@ -62,6 +72,12 @@ export function App() {
   useEffect(() => subscribe(api.onSyncStatus((s) => useAccount.getState().setSync(s))), []);
   // A sync or the MCP server changed the projects or the invitations (the board follows the current project).
   useEffect(() => subscribe(api.onProjectsChanged((state) => useProjects.getState().apply(state))), []);
+  // A link: listen first, then take the one the app may have been started with (taking it twice gets null).
+  useEffect(() => {
+    const off = subscribe(api.onOpenProject(() => void takeLink()));
+    void takeLink();
+    return off;
+  }, []);
 
   const View = view.kind === 'module' ? (findModule(view.id) ?? MODULES[0]).Component : view.kind === 'trash' ? TrashView : SettingsView;
 

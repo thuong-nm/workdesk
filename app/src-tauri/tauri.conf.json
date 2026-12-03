@@ -48,6 +48,11 @@
     }
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["workdesk"]
+      }
+    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM2OUY2NUIzQkU5N0IwODMKUldTRHNKZStzMldmeHFGeFFnMWZybEFyemtNK2YxREE1V0U3SzZOU2dQemNnYTVhMDYvcXlsaG0K",
       "endpoints": [
