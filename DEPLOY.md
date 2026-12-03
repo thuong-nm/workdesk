@@ -1,25 +1,27 @@
-# Deploying the sync server
+# Deploying the sync server and the website
 
-How the public Workdesk sync server (`https://workdesk.thuongnm.info.vn`) runs, and how to update and restore it.
-The host is a Linux VPS (Ubuntu 24.04) that also serves other sites with nginx, certbot and PostgreSQL 16; the
-Workdesk pieces are all named `workdesk` and nothing else on the host is changed. Secrets live only on the host.
+How `https://workdesk.thuongnm.info.vn` runs (the Workdesk sync server under `/v1/` and `/healthz`, the website
+everywhere else), and how to update and restore it. The host is a Linux VPS (Ubuntu 24.04) that also serves other
+sites with nginx, certbot and PostgreSQL 16; the Workdesk pieces are all named `workdesk` and nothing else on the host
+is changed. Secrets live only on the host.
 
-> **Status:** not deployed yet. This file describes the procedure; it is updated with what was actually done once
-> the server is live.
+> **Status:** live since 3 December 2026: sync server 0.1.0 (protocol 1) with Google sign-in on, and the website.
+> What was done, step by step, is in the [deployment record](#deployment-record-2026-12-03).
 
 ## Layout on the host
 
 | What | Where |
 |---|---|
 | Binary | `/opt/workdesk/bin/workdesk-server` (previous one kept as `workdesk-server.previous` during an update) |
-| Configuration and secrets | `/opt/workdesk/.env` — `root:root`, mode `600`, read by systemd only |
+| Configuration and secrets | `/opt/workdesk/.env`: `root:root`, mode `600`, read by systemd only |
 | Service | systemd unit `workdesk-server` (`/etc/systemd/system/workdesk-server.service`), user `workdesk`, sandboxed |
 | Listens on | `127.0.0.1:8790` (loopback only) |
 | Database | PostgreSQL database `workdesk`, owned by role `workdesk` (random password, in `.env`); `CONNECT` revoked from `PUBLIC`; Postgres stays on localhost |
-| Reverse proxy | nginx site `/etc/nginx/sites-available/workdesk` (+ symlink in `sites-enabled`): only `workdesk.thuongnm.info.vn`; proxies `/v1/` and `/healthz`; everything else is 404 |
+| Website | `/var/www/workdesk-site/current`, a symlink to `releases/<stamp>/` (published from `site/`; the three newest releases are kept), `root:root` |
+| Reverse proxy | nginx site `/etc/nginx/sites-available/workdesk` (+ symlink in `sites-enabled`): only `workdesk.thuongnm.info.vn`; `/v1/` and `/healthz` go to the server, everything else is the website (static files, strict CSP); port 80 redirects to HTTPS |
 | Access log | `/var/log/nginx/workdesk.access.log`, paths only (the sign-in URLs carry one-time codes in their query) |
-| Certificate | Let's Encrypt via `certbot certonly --webroot -w /var/www/workdesk-acme`, renewed by certbot's timer, deploy hook `systemctl reload nginx` |
-| Backups | `/etc/cron.d/workdesk-backup`: `pg_dump -Fc workdesk` at 03:20 to `/var/backups/workdesk/workdesk-YYYY-MM-DD.dump`, kept 14 days; plus `workdesk-predeploy-<stamp>.dump` taken by every update. Folder `postgres:postgres` `700`, dumps mode `600` |
+| Certificate | Let's Encrypt via `certbot certonly --webroot -w /var/www/workdesk-acme`, renewed by `certbot.timer`; the deploy hook `systemctl reload nginx` is stored in this certificate's renewal file only |
+| Backups | `/etc/cron.d/workdesk-backup`: `pg_dump -Fc workdesk` at 03:20 to `/var/backups/workdesk/workdesk-YYYY-MM-DD.dump`, kept 14 days; plus `workdesk-predeploy-<stamp>.dump` taken by every server update. Folder `postgres:postgres` `700`, dumps mode `600` |
 
 The files themselves are in [`deploy/`](deploy/): `systemd/workdesk-server.service`, `nginx/workdesk-http.conf`
 (bootstrap, before the certificate exists), `nginx/workdesk.conf`, `cron/workdesk-backup` and `setup-host.sh`.
@@ -32,20 +34,31 @@ Prerequisites: DNS `workdesk.thuongnm.info.vn` points at the host; nginx, certbo
 scp -r deploy <host>:/root/workdesk-deploy
 ssh <host> 'bash /root/workdesk-deploy/setup-host.sh'
 scripts/deploy-server.sh <host>
+scripts/deploy-site.sh <host>
 ```
 
 `setup-host.sh` (idempotent, run as root on the host) first refuses to go on, changing nothing, when another program
 already listens on port 8790 (checked with `ss -ltnp`). It then creates the system user, `/opt/workdesk`, the role and
 database with a random password (the `CREATE ROLE` runs with statement logging switched off for its session, so the
 password never reaches PostgreSQL's log), `/opt/workdesk/.env` with a random `JWT_SECRET` (generated on the host,
-never printed), the systemd unit, the nginx site and certificate (`nginx -t` then `systemctl reload nginx`; if the
-test fails it takes its own files out again) and the backup job. An existing file it would replace is first copied
-next to itself as `<file>.bak.<timestamp>`. Migrations run when the server starts.
+never printed), the systemd unit, `/var/www/workdesk-site`, the nginx site and certificate (`nginx -t` then
+`systemctl reload nginx`; if the test fails it takes its own change out again) and the backup job. An existing file it
+would replace is first copied next to itself as `<file>.bak.<timestamp>` (except its own bootstrap site). Running it
+again after changing `deploy/nginx/workdesk.conf` is how the nginx site is updated. Migrations run when the server
+starts.
 
 ### Google sign-in
 
-In the Google Cloud Console, an OAuth client of type **Web application** with the authorized redirect URI
-`https://workdesk.thuongnm.info.vn/v1/auth/google/callback`. Put its id and secret in `/opt/workdesk/.env`:
+In the Google Cloud Console:
+
+- an OAuth client of type **Web application** with the authorized redirect URI
+  `https://workdesk.thuongnm.info.vn/v1/auth/google/callback`;
+- on the OAuth consent screen (Branding): application home page `https://workdesk.thuongnm.info.vn/`, privacy policy
+  `https://workdesk.thuongnm.info.vn/privacy`, authorized domain `thuongnm.info.vn`. While the app's publishing status
+  is *Testing*, only the listed test users can sign in; *In production* opens it to every Google account (the scopes
+  are only `openid email profile`, which need no Google review).
+
+Put the client's id and secret in `/opt/workdesk/.env` on the host, without printing them:
 
 ```
 GOOGLE_CLIENT_ID=….apps.googleusercontent.com
@@ -56,6 +69,8 @@ then `systemctl restart workdesk-server`. `curl https://workdesk.thuongnm.info.v
 `{"providers":["google"]}` when it is on, `{"providers":[]}` when it is off (the app then shows no sign-in button).
 
 ## Updating
+
+### The sync server
 
 ```bash
 scripts/deploy-server.sh <host>
@@ -90,9 +105,29 @@ from the server (see the note there).
 Checks after an update:
 
 ```bash
-curl -s https://workdesk.thuongnm.info.vn/healthz           # {"status":"ok","protocol":1}
+curl -s https://workdesk.thuongnm.info.vn/healthz           # {"protocol":1,"status":"ok"}
 ssh <host> 'systemctl status workdesk-server --no-pager; journalctl -u workdesk-server -n 50 --no-pager'
 ```
+
+### The website
+
+```bash
+scripts/deploy-site.sh <host>
+```
+
+The site is `site/` as it is in the working tree: plain HTML and CSS, a few lines of JavaScript, self-hosted fonts and
+no build step (preview it with any static server; nginx maps `/privacy` to `privacy.html`). The script replaces the
+`__V__` placeholders with the commit (`<hash>-dirty` when `site/` has uncommitted changes) so browsers fetch the new
+CSS, JS and screenshots at once, uploads to `/var/www/workdesk-site/releases/<stamp>/`, switches `current` to it with a
+rename, keeps the three newest releases, and checks `/`, `/privacy`, an asset, `/healthz`, a 404 and the published
+version over HTTPS. nginx is not touched.
+
+To go back to an earlier release: `cd /var/www/workdesk-site && ls releases`, then
+`ln -sfn releases/<stamp> current.new && mv -Tf current.new current`.
+
+`site/assets/doodles.svg` is generated by `node site/tools/doodles.mjs` (rough.js from `app/ui/node_modules`, fixed
+seeds). The screenshots in `site/assets/img/` come from the UI's browser preview (`pnpm --dir app/ui dev`, mock
+backend) at 1440 px wide and a device scale of 2, with an English demo board.
 
 ## Backups and restore
 
@@ -104,8 +139,8 @@ update takes a pre-deploy dump itself; take one by hand before other risky chang
 ssh <host> 'sudo -u postgres pg_dump -Fc workdesk > /var/backups/workdesk/workdesk-manual-$(date +%F-%H%M).dump'
 ```
 
-Restore (replaces the database: it is dropped and created empty first, so nothing a newer release added — a table
-the dump does not have — survives to break that release's migrations when it is deployed again):
+Restore (replaces the database: it is dropped and created empty first, so nothing a newer release added (a table
+the dump does not have) survives to break that release's migrations when it is deployed again):
 
 ```bash
 systemctl stop workdesk-server
@@ -124,6 +159,20 @@ A restore is for disaster recovery: changes the server received after the dump a
 still hold them locally, but they do not send rows again that the server already accepted once, so such a row
 reaches other devices only when it is edited again.
 
+## Deleting an account (on request)
+
+The [privacy policy](https://workdesk.thuongnm.info.vn/privacy) offers deletion on request (there is no self-service
+delete yet). After confirming through a private channel that the request comes from the account's owner:
+
+```bash
+ssh <host> "sudo -u postgres psql -d workdesk -c \"SELECT id, email, name, created_at FROM users WHERE email = lower('someone@example.com')\""
+ssh <host> "sudo -u postgres psql -d workdesk -c \"DELETE FROM users WHERE id = '<id from above>'\""
+```
+
+Deleting the user removes its Google identity, sessions, refresh tokens, sign-in state and every synced record
+(`ON DELETE CASCADE`). Copies in backups age out within 14 days. The person's computers keep their local copy; if they
+sign in again they get a new, empty account (and the app offers to copy their local data into it).
+
 ## Removing it
 
 ```bash
@@ -132,6 +181,44 @@ rm /etc/nginx/sites-enabled/workdesk /etc/nginx/sites-available/workdesk && ngin
 certbot delete --cert-name workdesk.thuongnm.info.vn
 rm /etc/systemd/system/workdesk-server.service /etc/cron.d/workdesk-backup && systemctl daemon-reload
 sudo -u postgres dropdb workdesk && sudo -u postgres dropuser workdesk
-rm -r /opt/workdesk /var/www/workdesk-acme      # and /var/backups/workdesk once the dumps are no longer needed
+rm -r /opt/workdesk /var/www/workdesk-acme /var/www/workdesk-site   # and /var/backups/workdesk once the dumps are no longer needed
 userdel workdesk
 ```
+
+## Deployment record (2026-12-03)
+
+What was done on the host, in order. Everything ran as root over SSH from the maintainer's machine.
+
+1. **Read-only checks first.** `workdesk.thuongnm.info.vn` resolves to the address of the SSH host used; nothing
+   listened on port 8790; `nginx -t` passed; no `workdesk` user, role, database, unit, site, folder or certificate
+   existed; PostgreSQL 16 listens on localhost:5432 and accepts `scram-sha-256` passwords from 127.0.0.1; Rocketly's
+   `/healthz` answered ok.
+2. **`deploy/setup-host.sh`** (copied to `/root/workdesk-deploy/`): created the system user `workdesk`,
+   `/opt/workdesk/{bin,.env}`, the role and database `workdesk` (`REVOKE CONNECT … FROM PUBLIC`), the unit (enabled),
+   the bootstrap port-80 site, the certificate (`certbot certonly --webroot`, valid until 2027-03-03), the full site
+   (`nginx -t`, `systemctl reload nginx`), `/var/backups/workdesk` and the backup job.
+3. **Google sign-in:** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` were piped from the maintainer's local,
+   git-ignored `.env` into `/opt/workdesk/.env` over SSH (stdin; never printed, the file stays `root:root 600`).
+4. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261203-012115.dump`, binary installed, service
+   started, migrations ran, `/healthz` healthy (log: `google=true trust_proxy=true protocol=1`).
+5. **Website:** `setup-host.sh` ran again with the new nginx site (the previous version of the site file is kept as
+   `/etc/nginx/sites-available/workdesk.bak.20261203-014144`; `nginx -t`, reload), then `scripts/deploy-site.sh`.
+
+Checks afterwards, all passed:
+
+- `https://workdesk.thuongnm.info.vn/healthz` → `{"protocol":1,"status":"ok"}`; `/v1/auth/providers` →
+  `{"providers":["google"]}`; an unknown `/v1/…` path → the server's JSON 404.
+- `/v1/auth/google/start` with valid parameters redirects to `accounts.google.com` with the redirect URI
+  `https://workdesk.thuongnm.info.vn/v1/auth/google/callback` and the scopes `openid email profile`, and Google shows its
+  sign-in page (no `redirect_uri_mismatch` or `invalid_client`).
+- Website: `/`, `/privacy`, assets and `robots.txt` → 200 with the right types, an unknown page → the 404 page;
+  headers HSTS, CSP, `nosniff`, `Referrer-Policy`; gzip on CSS; port 80 redirects to HTTPS (checked on the host).
+- `certbot renew --cert-name workdesk.thuongnm.info.vn --dry-run` succeeded; `renew_hook = systemctl reload nginx`;
+  `certbot.timer` active.
+- Rocketly's `/healthz` still `{"status":"ok"}`; the host's other sites answer as before.
+
+Nothing outside the `workdesk` pieces was edited, restarted or removed: nginx was only tested and reloaded, never
+restarted; no PostgreSQL, firewall or SSH configuration changed; no packages installed or upgraded.
+
+Not verified on the host: a sign-in from the desktop app with a real Google account (needs a person), a restore drill
+from a dump, and the nightly backup job's first run (due 03:20 host time).

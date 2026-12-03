@@ -56,7 +56,8 @@ check /privacy 200
 check /assets/site.css 200
 check /healthz 200
 check /no-such-page 404
-if ! curl -s --max-time 15 "https://$domain/" | grep -q "site.css?v=$version"; then
+home=$(curl -s --max-time 15 "https://$domain/")
+if ! grep -qF "site.css?v=$version" <<<"$home"; then
   echo "check failed: the home page is not the version just published ($version)" >&2
   exit 1
 fi

@@ -1,5 +1,7 @@
 # Workdesk
 
+**Website:** [workdesk.thuongnm.info.vn](https://workdesk.thuongnm.info.vn/)
+
 An offline-first personal workspace for your desktop. Everything lives in a local SQLite file and works without an
 account or a network connection. If you sign in with Google, your board also syncs between your computers through
 a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). The first module is a
@@ -147,7 +149,8 @@ issues tokens and runs the Google sign-in; it keeps no other data and sends no e
 
 [`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
 server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic
-swap, restart, health check, automatic rollback). See [`DEPLOY.md`](DEPLOY.md).
+swap, restart, health check, automatic rollback). See [`DEPLOY.md`](DEPLOY.md). What the public server stores and for
+how long is in its [privacy policy](https://workdesk.thuongnm.info.vn/privacy).
 
 ## Build from source
 
@@ -193,7 +196,8 @@ On WSL2, if the window stays white, start it with
 | `app/ui` | React + TypeScript UI: `src/modules/<module>/`, shared components (`components/editor/` = Markdown editor) |
 | `docs/ipc.md` | The UI ↔ Tauri command contract |
 | `docs/sync-protocol.md` | The sync protocol and the client rules (profiles, merge, scheduler) |
-| `deploy/`, `scripts/deploy-server.sh`, `DEPLOY.md` | Running the sync server on a Linux host |
+| `site/` | The website: static pages in the app's style, published with `scripts/deploy-site.sh` |
+| `deploy/`, `scripts/deploy-server.sh`, `scripts/deploy-site.sh`, `DEPLOY.md` | Running the sync server and the website on a Linux host |
 | `DESIGN.md`, `DECISIONS.md`, `RELEASING.md` | Design system, design decisions, release process |
 
 ## License

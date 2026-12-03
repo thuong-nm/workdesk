@@ -260,6 +260,28 @@ of the same local data).
 (the first device's seed had not reached the server yet) cannot overwrite a rename made elsewhere; two identical
 seeds settle by device id.
 
+**D49 — The website is a static folder behind the same nginx site.** `site/` is plain HTML and CSS with a few lines of
+JavaScript and no build step, served at `/` of `workdesk.thuongnm.info.vn` while `/v1/` and `/healthz` stay with the
+sync server: one name, one certificate, one nginx file. Google's OAuth consent screen needs a home page and a privacy
+policy on the authorized domain anyway. It reuses DESIGN.md's tokens and fonts (self-hosted, so the CSP stays
+`'self'`); the app's sketch radii are restated in percentages for boxes much larger than a card (`--card-1..4`), so
+they keep the shallow wobble instead of bulging. Releases are timestamped folders behind a `current` symlink switched
+with a rename; no nginx reload per publish.
+
+**D50 — Download buttons follow GitHub releases from the browser.** The page asks
+`api.github.com/repos/thuong-nm/workdesk/releases/latest`: with a release, the buttons point at its files and the
+version is shown; with none (today), they read "Not released yet" and a build-from-source note appears; if GitHub
+cannot be reached, they stay links to the releases page. The site never needs a redeploy for a release; the cost is
+one request to GitHub, which the privacy policy states.
+
+**D51 — Account deletion is by request for now.** There is no self-service delete in the app or the server yet. The
+privacy policy offers deletion (and access/correction) through the maintainer, starting from a GitHub issue without
+personal details; DEPLOY.md has the operator's SQL (`DELETE FROM users …` cascades to everything the account owns).
+
+**D52 — Website screenshots show an English demo board.** They are taken from the UI's browser preview with a
+temporary English data set in the mock backend that is not committed; the dev mock keeps its Vietnamese data, which
+exercises the fonts.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

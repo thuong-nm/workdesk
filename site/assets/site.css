@@ -361,7 +361,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.86em; }
 .prose .summary {
   background: var(--surface);
   border: 2px solid var(--ink);
-  border-radius: var(--sketch-2);
+  border-radius: var(--card-2);
   box-shadow: var(--shadow);
   padding: 18px 22px;
   margin: 26px 0 8px;
