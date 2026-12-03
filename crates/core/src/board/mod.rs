@@ -222,7 +222,16 @@ pub struct TaskUpdate {
     pub author: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// [`UPDATE_KIND_MOVE`] for a column change the app recorded (D94), `""` for an update someone wrote.
+    pub kind: String,
+    /// A column change: the name of the column the task left, as it was then; `""` otherwise.
+    pub from_column: String,
+    /// A column change: the name of the column it went to, as it was then; `""` otherwise.
+    pub to_column: String,
 }
+
+/// The `kind` of a task update that records a column change (D94).
+pub const UPDATE_KIND_MOVE: &str = "move";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

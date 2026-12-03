@@ -206,6 +206,11 @@ export const zh: Strings = {
     deleteFailed: '无法删除进展',
     restoreFailed: '无法恢复进展',
   },
+  history: {
+    title: '状态历史',
+    empty: '还没有移到其他列。',
+    moved: (from, to) => `从 ${from} 到 ${to}`,
+  },
   editor: {
     edit: (label) => `编辑${label}`,
     hint: 'Markdown。点击外部即可保存。',

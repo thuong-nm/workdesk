@@ -224,7 +224,7 @@ records of entities listed before it), with the protocol version that introduced
 | 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
 | 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`) |
 | 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
-| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at` |
+| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise) |
 | 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
 | 9 | `board_field_values` | 3 | `task_id`, `field_id` (a `board_fields` id of the same workspace), `value` (see below), `created_at`, `updated_at` |
 
@@ -261,6 +261,11 @@ records of entities listed before it), with the protocol version that introduced
   full pull makes nothing dirty. A project's code is unique among the boards of one database (checked by the client
   that sets it); a project joined from another account may bring a code the database already has. The code and the
   icon are owner-only like the name (they are the project's `workspaces` record).
+- **Column changes on a task's timeline** (Workdesk 1.2, migration `0007_task_update_moves.sql`, same rules as the
+  keys above, so no protocol bump): when a task moves to another column, the client that moves it adds a
+  `board_task_updates` record with `kind` `"move"`, `from_column` and `to_column`, author `""` and the text
+  `Moved from “A” to “B”.`, so a client that does not know the keys shows it as a plain update. Clients that know them
+  show it apart (the task's status history) and never edit or delete it on its own; it goes with its task.
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
@@ -496,7 +501,8 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 
 Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
 `0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
-adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority` (see [Entities](#entities)).
+adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, and migration `0007_task_update_moves.sql`
+adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#entities)).
 
 - Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,

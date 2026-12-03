@@ -150,6 +150,11 @@ static SPECS: [EntitySpec; 9] = [
             f("author", Kind::Text("")),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
+            // Added in 1.2 without a protocol bump (migration 0007, D94): '' = written, 'move' = a column change,
+            // with the columns' names as they were then.
+            f("kind", Kind::Text("")),
+            f("from_column", Kind::Text("")),
+            f("to_column", Kind::Text("")),
         ],
         assignees: false,
     },
@@ -751,6 +756,9 @@ mod tests {
                 "author": "Ada",
                 "created_at": u.created_at,
                 "updated_at": u.updated_at,
+                "kind": "",
+                "from_column": "",
+                "to_column": "",
             }))
         );
         let (column_rec, _) = encoded(&a, "board_columns", &t.column_id);

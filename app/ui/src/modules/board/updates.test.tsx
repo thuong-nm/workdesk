@@ -166,3 +166,48 @@ describe('task updates', () => {
     expect(mockApi.boardAddTaskUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe('status history', () => {
+  const move = (id: string, from: string, to: string, at: number) => ({
+    id,
+    taskId: 'k1',
+    at,
+    text: `Moved from “${from}” to “${to}”.`,
+    author: '',
+    createdAt: at,
+    updatedAt: at,
+    kind: 'move' as const,
+    fromColumn: from,
+    toColumn: to,
+  });
+  const history = () => within(screen.getByRole('complementary', { name: 'Task details' })).getByRole('region', { name: 'Status history' });
+
+  it('shows the column changes at the foot of the panel, apart from the updates, newest first and read-only', async () => {
+    const older = move('m1', 'Inprocess', 'Done', Date.UTC(2026, 10, 20, 8, 0));
+    const newer = move('m2', 'Done', 'Pending', Date.UTC(2026, 11, 3, 7, 5));
+    mockApi.boardListTaskUpdates.mockResolvedValue([newer, ...structuredClone(fx.taskUpdates), older]);
+    const section = await openTask('Sửa lỗi tiếng Việt');
+    await waitFor(() => expect(entries(section)).toHaveLength(2));
+    expect(within(section).queryByText(/Moved from/)).toBeNull();
+
+    const rows = within(history()).getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('[aria-hidden]')!.textContent)).toEqual(['Done → Pending', 'Inprocess → Done']);
+    expect(rows[0]).toHaveTextContent('From Done to Pending');
+    expect(rows[0]).toHaveTextContent(formatMoment(newer.at));
+    expect(within(history()).queryByRole('button')).toBeNull();
+  });
+
+  it('says so when the task never changed column', async () => {
+    await openTask('Viết tài liệu');
+    expect(await within(history()).findByText('Not moved to another column yet.')).toBeInTheDocument();
+  });
+
+  it('a move of the open task to another column shows up at once', async () => {
+    await openTask('Sửa lỗi tiếng Việt');
+    await within(history()).findByText('Not moved to another column yet.');
+    mockApi.boardListTaskUpdates.mockResolvedValue([move('m3', 'Pending', 'Inprocess', Date.now()), ...structuredClone(fx.taskUpdates)]);
+    await act(() => useBoard.getState().moveTaskToColumn('k1', 'c2'));
+    expect(mockApi.boardMoveTask).toHaveBeenCalledWith('k1', 'c2', { kind: 'top' });
+    expect(await within(history()).findByText('From Pending to Inprocess')).toBeInTheDocument();
+  });
+});

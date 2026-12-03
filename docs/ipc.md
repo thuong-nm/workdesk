@@ -64,6 +64,9 @@ interface TaskUpdate { // one entry of a task's Updates timeline
   at: number /* ms epoch UTC: when it happened */; text: string /* plain text */;
   author: string /* the signed-in account's name, filled in by Rust; may be "" */;
   createdAt: number; updatedAt: number;
+  kind: '' | 'move';    // 'move': a column change the app recorded (board_move_task to another column); read-only
+  fromColumn: string;   // a column change: the columns' names as they were then; '' otherwise
+  toColumn: string;
 }
 interface TaskFilter {
   column?: string; assignee?: string; taskType?: string; priority?: Priority; text?: string; limit?: number;
@@ -102,7 +105,7 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `board_get_task` | `{ task, project? }` | `Task` |
 | `board_create_task` | `{ input: NewTask }` | `Task` (default: column "Pending", top) |
 | `board_update_task` | `{ task, patch: TaskPatch, project? }` | `Task` |
-| `board_move_task` | `{ task, column: string \| null, position: Position, project? }` | `Task` |
+| `board_move_task` | `{ task, column: string \| null, position: Position, project? }` | `Task`. A move to another column adds a `TaskUpdate` of kind `'move'` to the task's timeline |
 | `board_delete_task` | `{ task, project? }` | `Task` (now in the trash) |
 | `board_restore_task` | `{ task, project? }` | `Task` |
 | `board_purge_task` | `{ task, project? }` | `null` (only from the trash) |
@@ -130,10 +133,10 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `board_purge_field` | `{ field, project? }` | `null`: a field in the trash and every task's value of it are deleted for good; `invalid` when it is not in the trash |
 | `board_list_field_trash_all` | — | `TrashedField[]`: the trashed fields of every board, see [Trash](#trash) |
 | `board_set_field_value` | `{ task, field, value: FieldValue, project? }` | `FieldValue` (stored value; `null` clears) |
-| `board_list_task_updates` | `{ task, project? }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out) |
+| `board_list_task_updates` | `{ task, project? }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out; column changes included, kind `'move'`) |
 | `board_add_task_update` | `{ task, at?: number /* default now */, text, project? }` | `TaskUpdate` |
-| `board_update_task_update` | `{ update, at?: number, text?: string, project? }` | `TaskUpdate` |
-| `board_delete_task_update` | `{ update, project? }` | `null` (soft delete) |
+| `board_update_task_update` | `{ update, at?: number, text?: string, project? }` | `TaskUpdate`; `invalid` for a column change (kind `'move'`) |
+| `board_delete_task_update` | `{ update, project? }` | `null` (soft delete); `invalid` for a column change |
 | `board_restore_task_update` | `{ update, project? }` | `TaskUpdate` |
 | `board_move_task_to_project` | `{ task, project, from? }` | `Task`: the **new** task in `project` (another board's id, code or name, the personal board included), moved from the board `from` (default: the current one). See [Projects](#projects) |
 | `notes_list` | `{ filter: NoteFilter }` | `Note[]` (live notes: pinned first, then most recently updated) |

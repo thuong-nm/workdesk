@@ -217,6 +217,11 @@ export const en = {
     deleteFailed: 'Could not delete the update',
     restoreFailed: 'Could not bring the update back',
   },
+  history: {
+    title: 'Status history',
+    empty: 'Not moved to another column yet.',
+    moved: (from: string, to: string) => `From ${from} to ${to}`,
+  },
   editor: {
     edit: (label: string) => `Edit ${label.toLowerCase()}`,
     hint: 'Markdown. Click outside to save.',

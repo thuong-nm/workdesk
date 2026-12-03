@@ -116,6 +116,9 @@ export const taskUpdates: TaskUpdate[] = [
     author: 'Đặng Thuỳ Trâm',
     createdAt: Date.UTC(2026, 11, 2, 9, 16),
     updatedAt: Date.UTC(2026, 11, 2, 9, 16),
+    kind: '',
+    fromColumn: '',
+    toColumn: '',
   },
   {
     id: 'u1',
@@ -125,6 +128,9 @@ export const taskUpdates: TaskUpdate[] = [
     author: '',
     createdAt: Date.UTC(2026, 10, 28, 14, 31),
     updatedAt: Date.UTC(2026, 10, 28, 14, 31),
+    kind: '',
+    fromColumn: '',
+    toColumn: '',
   },
 ];
 

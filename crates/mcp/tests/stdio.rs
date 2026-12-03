@@ -731,11 +731,33 @@ fn dates_updates_and_custom_fields_over_stdio() {
     assert_eq!(updates["count"], 2);
     assert_eq!(updates["updates"][0]["text"], "Copy approved");
     assert_eq!(updates["updates"][1]["at"], "2026-03-02T12:00:00Z");
+    assert!(updates["updates"][0].get("column_change").is_none());
+
+    // A move to another column is on the timeline too, recorded by the app (D94); a move within it is not.
+    let moved = server.call_ok(
+        "board_move_task",
+        json!({ "task": id, "column": "Blocking" }),
+    );
+    let from = moved["moved_from"]["name"].as_str().unwrap().to_string();
+    server.call_ok("board_move_task", json!({ "task": id, "position": "top" }));
+    let updates = server.call_ok("board_list_task_updates", json!({ "task": "Launch page" }));
+    assert_eq!(updates["count"], 3);
+    assert_eq!(
+        updates["updates"][0]["column_change"],
+        json!({ "from": from, "to": "Blocking" })
+    );
 
     // The app's database holds what Claude wrote.
     let store = workdesk_core::Store::open(&server.dir().join("workdesk.db")).unwrap();
     let updates = workdesk_core::board::list_task_updates(&store, None, &id).unwrap();
-    assert_eq!(updates[0].author, "Claude");
+    assert_eq!(
+        updates
+            .iter()
+            .map(|u| u.author.as_str())
+            .collect::<Vec<_>>(),
+        ["", "Claude", "Claude"],
+        "the column change is the app's, unsigned"
+    );
     drop(store);
     server.finish();
 }

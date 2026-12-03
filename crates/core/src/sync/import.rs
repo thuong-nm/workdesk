@@ -210,6 +210,9 @@ struct LocalUpdate {
     created_at: i64,
     updated_at: i64,
     deleted: i64,
+    kind: String,
+    from_column: String,
+    to_column: String,
 }
 
 struct LocalData {
@@ -317,7 +320,7 @@ fn read_local(local: &Store) -> Result<LocalData> {
     };
     let updates = {
         let mut stmt = conn.prepare(
-            "SELECT id, task_id, at, text, author, created_at, updated_at, deleted
+            "SELECT id, task_id, at, text, author, created_at, updated_at, deleted, kind, from_column, to_column
              FROM board_task_updates WHERE workspace_id = ?1 ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map([ws], |r| {
@@ -330,6 +333,9 @@ fn read_local(local: &Store) -> Result<LocalData> {
                 created_at: r.get(5)?,
                 updated_at: r.get(6)?,
                 deleted: r.get(7)?,
+                kind: r.get(8)?,
+                from_column: r.get(9)?,
+                to_column: r.get(10)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -633,8 +639,8 @@ fn copy_into(
         }
         conn.execute(
             "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
-                                             deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                             deleted, kind, from_column, to_column)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 u.id,
                 ws,
@@ -644,7 +650,10 @@ fn copy_into(
                 u.author,
                 u.created_at,
                 u.updated_at,
-                u.deleted
+                u.deleted,
+                u.kind,
+                u.from_column,
+                u.to_column
             ],
         )?;
         r.updates_copied += 1;

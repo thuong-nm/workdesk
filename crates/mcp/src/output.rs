@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use workdesk_core::board::{
     Column, DueTask, DueWhen, Field, FieldKind, Person, Task, TaskType, TaskUpdate,
+    UPDATE_KIND_MOVE,
 };
 use workdesk_core::notes::Note;
 use workdesk_core::projects::{Invitation, Member, Project};
@@ -326,6 +327,16 @@ pub(crate) struct UpdateOut {
     pub text: String,
     /// Who wrote it ("Claude" for updates added here; may be empty).
     pub author: String,
+    /// Set when the entry is a column change the app recorded (D94): the columns' names as they were then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_change: Option<ColumnChangeOut>,
+}
+
+/// A recorded column change of a task.
+#[derive(Debug, Serialize)]
+pub(crate) struct ColumnChangeOut {
+    pub from: String,
+    pub to: String,
 }
 
 impl From<&TaskUpdate> for UpdateOut {
@@ -335,6 +346,10 @@ impl From<&TaskUpdate> for UpdateOut {
             at: iso_utc(u.at),
             text: u.text.clone(),
             author: u.author.clone(),
+            column_change: (u.kind == UPDATE_KIND_MOVE).then(|| ColumnChangeOut {
+                from: u.from_column.clone(),
+                to: u.to_column.clone(),
+            }),
         }
     }
 }

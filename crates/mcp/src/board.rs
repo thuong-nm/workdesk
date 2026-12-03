@@ -942,7 +942,9 @@ impl WorkdeskServer {
     #[tool(
         description = "List a task's updates: its timeline of what happened and when, newest first. Each has \
                        an id, `at` (when it happened, UTC), the text and its author (\"Claude\" for updates \
-                       added here). The task can be given by id or exact title (case-insensitive).",
+                       added here). The app also records every move of the task to another column there: those \
+                       entries carry `column_change` ({from, to}: the columns' names then) and cannot be edited. \
+                       The task can be given by id or exact title (case-insensitive).",
         annotations(read_only_hint = true)
     )]
     async fn board_list_task_updates(

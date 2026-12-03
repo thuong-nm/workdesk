@@ -26,6 +26,7 @@ const RELEASED: &[(&str, u64)] = &[
     ("0004_notes.sql", 16911470740242985625),
     ("0005_projects.sql", 2376362002659895855),
     ("0006_project_code_icon_priority.sql", 15033260291826629060),
+    ("0007_task_update_moves.sql", 13436963994910412685),
 ];
 
 #[test]
@@ -585,6 +586,133 @@ fn a_database_from_before_codes_and_priorities_upgrades_and_keeps_its_data() {
             .priority
             .as_deref(),
         Some("high")
+    );
+}
+
+/// Builds a database as a v6-schema build (Workdesk 1.1) leaves it: the v5 one, migrated, with a stamped update on
+/// its task and pull cursors.
+fn v6_database(path: &std::path::Path) {
+    v5_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    workdesk_core::sync::stamp::register_fields_function(&conn).unwrap();
+    Migrations::new(
+        MIGRATION_SOURCES[..6]
+            .iter()
+            .map(|sql| M::up(sql))
+            .collect(),
+    )
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        r#"INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at, hlc,
+                                         dirty, version, device_id, field_hlcs)
+         SELECT 'u1', workspace_id, id, 5, 'Kick-off', 'Ada', 5, 5, '001731340800000-00003', 0, 2, 'dev',
+                '{"text":"001731340800000-00002/dev"}'
+         FROM board_tasks WHERE hlc = '001731340800000-00002';
+         UPDATE sync_state SET value = '23' WHERE key = 'last_pulled_seq';
+         UPDATE projects SET last_pulled_seq = 23;"#,
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 6);
+}
+
+/// Migration 0007 adds a task update's kind and columns (a recorded column change, D94). Their stamps on the rows it
+/// finds are the lowest one, it stamps nothing else and starts every pull cursor again; a move is then recorded.
+#[test]
+fn a_database_from_before_column_history_upgrades_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v6_database(&path);
+    let row = |conn: &Connection| -> (String, i64, i64, String) {
+        conn.query_row(
+            "SELECT hlc, dirty, version, text FROM board_task_updates WHERE id = 'u1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    let before = row(&Connection::open(&path).unwrap());
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        row(&conn),
+        before,
+        "no stamp, version or dirty flag changed"
+    );
+    let fields: String = conn
+        .query_row(
+            "SELECT field_hlcs FROM board_task_updates WHERE id = 'u1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    const UNSET: &str = "000000000000000-00000/server";
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fields).unwrap(),
+        serde_json::json!({
+            "text": "001731340800000-00002/dev",
+            "kind": UNSET,
+            "from_column": UNSET,
+            "to_column": UNSET
+        }),
+        "the stamps it had are kept"
+    );
+    assert_eq!(
+        workdesk_core::sync::state::last_pulled_seq(&store).unwrap(),
+        0
+    );
+    let cursor: i64 = conn
+        .query_row("SELECT last_pulled_seq FROM projects", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cursor, 0);
+
+    let task: String = conn
+        .query_row(
+            "SELECT task_id FROM board_task_updates WHERE id = 'u1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let updates = board::list_task_updates(&store, None, &task).unwrap();
+    assert_eq!(
+        (updates[0].kind.as_str(), updates[0].text.as_str()),
+        ("", "Kick-off")
+    );
+
+    // Moving the task to another column records it on its timeline.
+    let t = board::get_task(&store, None, &task).unwrap();
+    let other = board::list_columns(&store, None)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id != t.column_id)
+        .unwrap();
+    board::move_task(
+        &mut store,
+        None,
+        &task,
+        Some(&other.id),
+        board::Position::Top,
+    )
+    .unwrap();
+    let updates = board::list_task_updates(&store, None, &task).unwrap();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(
+        (
+            updates[0].kind.as_str(),
+            updates[0].from_column.as_str(),
+            updates[0].to_column.as_str()
+        ),
+        ("move", t.column_name.as_str(), other.name.as_str())
     );
 }
 

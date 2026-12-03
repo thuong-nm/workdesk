@@ -384,6 +384,10 @@ export const useBoard = create<BoardState>((set, get) => {
         selected: s.selectedId === t.id ? t : s.selected,
       };
     });
+  /** A move to another column adds to the task's timeline (D94): the panel showing it reloads it, quietly. */
+  const reloadTimelineOf = (taskId: string) => {
+    if (get().updatesFor === taskId) void get().loadUpdates(taskId);
+  };
   /** The task with that id: on the board, or the one open in the panel. */
   const findTask = (id: string) => {
     const s = get();
@@ -649,6 +653,7 @@ export const useBoard = create<BoardState>((set, get) => {
       try {
         const result = await api.boardMoveTask(taskId, target, position, ...on(scope));
         replaceTask(result);
+        reloadTimelineOf(taskId);
       } catch (e) {
         set({ tasks, columns });
         toastError(S.board.moveFailed, e);
@@ -665,6 +670,7 @@ export const useBoard = create<BoardState>((set, get) => {
         if (homeColumnId(get(), task) === columnId) return;
         try {
           replaceTask(await api.boardMoveTask(taskId, columnId, { kind: 'top' }, ...on(scope)));
+          reloadTimelineOf(taskId);
         } catch (e) {
           toastError(S.board.moveFailed, e);
         }
@@ -681,6 +687,7 @@ export const useBoard = create<BoardState>((set, get) => {
       });
       try {
         replaceTask(await api.boardMoveTask(taskId, columnId, position));
+        reloadTimelineOf(taskId);
       } catch (e) {
         set({ tasks, columns, selected });
         toastError(S.board.moveFailed, e);

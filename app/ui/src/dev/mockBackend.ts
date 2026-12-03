@@ -247,14 +247,28 @@ const findUpdate = (key: string) => {
   if (!u) throw err('not_found', 'No update with that id.');
   return u;
 };
-const addUpdate = (taskId: string, text: string, at: number, author = ''): UpdateRow => {
-  const u = { id: id('upd'), taskId, at, text, author, createdAt: now(), updatedAt: now(), deleted: false };
+const addUpdate = (taskId: string, text: string, at: number, author = '', move?: { from: string; to: string }): UpdateRow => {
+  const u: UpdateRow = {
+    id: id('upd'), taskId, at, text, author, createdAt: now(), updatedAt: now(), deleted: false,
+    kind: move ? 'move' : '', fromColumn: move?.from ?? '', toColumn: move?.to ?? '',
+  };
   taskUpdates.push(u);
   return u;
 };
+/** A column change is the app's record: not edited or deleted on its own (as core). */
+const checkWritten = (u: UpdateRow) => {
+  if (u.kind === 'move') {
+    throw err('invalid', `That entry records a column change (from "${u.fromColumn}" to "${u.toColumn}"); the app keeps those as they are. Add an update to say more.`);
+  }
+};
+/** A column change on a task's timeline (as core's `record_move`). */
+const recordMove = (taskId: string, from: string, to: string, at = now()) =>
+  addUpdate(taskId, `Moved from “${from}” to “${to}”.`, at, '', { from, to });
 addUpdate(rows[0].id, 'Tái hiện được lỗi trên Windows với bộ gõ Unikey (NFD).', now() - 26 * 60 * MIN, 'Đặng Thuỳ Trâm');
 addUpdate(rows[0].id, 'Đã gửi bản sửa thử cho An kiểm tra.\nCòn thiếu test cho chuỗi có dấu kép.', now() - 3 * 60 * MIN, 'Đặng Thuỳ Trâm');
 addUpdate(rows[0].id, 'Called the customer: the bug only shows in the search box, not in titles.', now() - 2 * DAY);
+recordMove(rows[0].id, 'Inprocess', 'Waiting confirm', now() - 3 * DAY);
+recordMove(rows[0].id, 'Waiting confirm', 'Pending', now() - 30 * 60 * MIN);
 
 let trash: Row[] = [];
 const settings = new Map<string, string>();
@@ -698,7 +712,7 @@ function moveTaskToProject(taskKey: string, projectKey: string, fromKey?: string
     if (f && g) copy.values[g.id] = v;
   }
   place(rows, copy, { kind: 'top' }, (x) => x.columnId === col.id);
-  updates.forEach((u) => addUpdate(copy.id, u.text, u.at, u.author));
+  updates.forEach((u) => addUpdate(copy.id, u.text, u.at, u.author, u.kind === 'move' ? { from: u.fromColumn, to: u.toColumn } : undefined));
   const result = view(copy);
   showBoard(back);
   // The original goes to this board's trash.
@@ -983,7 +997,11 @@ function handle(cmd: string, a: Args): unknown {
     case 'board_move_task': {
       const r = rows.find((x) => x.id === a.task);
       if (!r) throw err('not_found', 'No task with that id.');
-      if (a.column) r.columnId = findCol(a.column)!.id;
+      if (a.column) {
+        const to = findCol(a.column)!;
+        if (to.id !== r.columnId) recordMove(r.id, columns.find((c) => c.id === r.columnId)?.name ?? '', to.name);
+        r.columnId = to.id;
+      }
       place(rows, r, a.position, (x) => x.columnId === r.columnId && x !== r);
       return view(r);
     }
@@ -1208,14 +1226,18 @@ function handle(cmd: string, a: Args): unknown {
     }
     case 'board_update_task_update': {
       const u = findUpdate(a.update);
+      checkWritten(u);
       const text = a.text === undefined || a.text === null ? u.text : checkUpdateText(a.text);
       const at = a.at === undefined || a.at === null ? u.at : checkAt(a.at);
       Object.assign(u, { text, at, updatedAt: now() });
       return updateView(u);
     }
-    case 'board_delete_task_update':
-      findUpdate(a.update).deleted = true;
+    case 'board_delete_task_update': {
+      const u = findUpdate(a.update);
+      checkWritten(u);
+      u.deleted = true;
       return null;
+    }
     case 'board_restore_task_update': {
       const u = findUpdate(a.update);
       u.deleted = false;

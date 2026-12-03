@@ -111,7 +111,7 @@ export function resetMockApi() {
     boardListTaskUpdates: async (task: string) => clone(fx.taskUpdates).filter((u) => u.taskId === task),
     boardAddTaskUpdate: async (task: string, text: string, at?: number): Promise<TaskUpdate> => {
       const t = Date.now();
-      return { id: `u-new${++updateSeq}`, taskId: task, at: at ?? t, text, author: '', createdAt: t, updatedAt: t };
+      return { id: `u-new${++updateSeq}`, taskId: task, at: at ?? t, text, author: '', createdAt: t, updatedAt: t, kind: '', fromColumn: '', toColumn: '' };
     },
     boardUpdateTaskUpdate: async (update: string, changes: { at?: number; text?: string }) => {
       const u = clone(fx.taskUpdates).find((x) => x.id === update);

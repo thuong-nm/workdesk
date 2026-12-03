@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type TextareaHTMLAttributes } from 'react';
 import type { TaskUpdate } from '@/lib/api';
 import { formatMoment, fromLocalInput, toLocalInput } from '@/lib/dates';
 import { S } from '@/lib/strings';
@@ -51,11 +51,13 @@ function UpdateText({ value, onChange, focusOnMount, ...rest }: UpdateTextProps)
 
 /**
  * The task's Updates: a composer (when + what happened, "Add update" or Ctrl/Cmd+Enter), then the timeline, newest
- * first. An entry is edited in place (click it) and deleted at once with Undo in the toast.
+ * first. An entry is edited in place (click it) and deleted at once with Undo in the toast. The column changes the app
+ * records on the same timeline are shown apart, by `TaskHistory` (D94).
  */
 export function TaskUpdates({ taskId }: { taskId: string }) {
   const mine = useBoard((s) => s.updatesFor === taskId);
-  const updates = useBoard((s) => s.updates);
+  const all = useBoard((s) => s.updates);
+  const updates = useMemo(() => all.filter((u) => u.kind !== 'move'), [all]);
   const status = useBoard((s) => s.updatesStatus);
   const error = useBoard((s) => s.updatesError);
   const loadUpdates = useBoard((s) => s.loadUpdates);

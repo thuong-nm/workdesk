@@ -604,15 +604,22 @@ pub fn move_task(
                 t.title
             )));
         }
-        let column_id = match column.filter(|c| !c.trim().is_empty()) {
-            Some(c) => columns::resolve(tx, &ws, c)?.id,
-            None => t.column_id.clone(),
+        let target = match column.filter(|c| !c.trim().is_empty()) {
+            Some(c) => Some(columns::resolve(tx, &ws, c)?),
+            None => None,
         };
-        let key = key_at(tx, &ws, &column_id, Some(&t.id), &position)?;
+        let column_id = target
+            .as_ref()
+            .map_or(t.column_id.as_str(), |c| c.id.as_str());
+        let key = key_at(tx, &ws, column_id, Some(&t.id), &position)?;
         tx.execute(
             "UPDATE board_tasks SET column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
             params![t.id, column_id, key, now_ms()],
         )?;
+        // Another column: the timeline records it (D94); a new place in the same column does not.
+        if let Some(to) = target.filter(|c| c.id != t.column_id) {
+            super::updates::record_move(tx, &ws, &t.id, &t.column_name, &to.name)?;
+        }
         Ok((ws, t.id))
     })?;
     resolve(store.conn(), &ws, &id)

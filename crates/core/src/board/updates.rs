@@ -1,9 +1,10 @@
 //! A task's updates: its timeline of entries (when it happened, and what), newest first. Each update is its own
-//! synced record (`board_task_updates`), so two people adding updates to one task at once both keep theirs.
+//! synced record (`board_task_updates`), so two people adding updates to one task at once both keep theirs. Besides the
+//! updates people write, the timeline holds the task's column changes, recorded by [`record_move`] (D94).
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{tasks, NewTaskUpdate, TaskUpdate, TaskUpdatePatch};
+use super::{tasks, NewTaskUpdate, TaskUpdate, TaskUpdatePatch, UPDATE_KIND_MOVE};
 use crate::projects::{board_name, scope};
 use crate::{now_ms, Error, Result, Store};
 
@@ -16,7 +17,8 @@ const MIN_AT: i64 = 0;
 const MAX_AT: i64 = 253_402_300_799_999;
 
 const SELECT: &str =
-    "SELECT id, task_id, at, text, author, created_at, updated_at, deleted, workspace_id
+    "SELECT id, task_id, at, text, author, created_at, updated_at, deleted, workspace_id, kind, from_column,
+            to_column
      FROM board_task_updates";
 
 /// An update with its soft-delete flag and workspace.
@@ -36,6 +38,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
             author: r.get(4)?,
             created_at: r.get(5)?,
             updated_at: r.get(6)?,
+            kind: r.get(9)?,
+            from_column: r.get(10)?,
+            to_column: r.get(11)?,
         },
         deleted: r.get::<_, i64>(7)? != 0,
         workspace_id: r.get(8)?,
@@ -139,18 +144,71 @@ fn insert(
 }
 
 /// Copies the live updates of task `from` to task `to` of the board `ws`, each with a new id and the same time, text,
-/// author and creation time (moving a task to another project). Returns how many it copied.
+/// author, creation time and kind (moving a task to another project). Returns how many it copied.
 pub(crate) fn copy_live(conn: &Connection, from: &str, ws: &str, to: &str) -> Result<usize> {
     let now = now_ms();
     let updates = live_updates(conn, from)?;
     for u in &updates {
         conn.execute(
-            "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![crate::new_id(), ws, to, u.at, u.text, u.author, u.created_at, now],
+            "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
+                                             kind, from_column, to_column)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                crate::new_id(),
+                ws,
+                to,
+                u.at,
+                u.text,
+                u.author,
+                u.created_at,
+                now,
+                u.kind,
+                u.from_column,
+                u.to_column
+            ],
         )?;
     }
     Ok(updates.len())
+}
+
+/// Records on the timeline of the task `task_id` (board `ws`) that it went from the column named `from` to the one
+/// named `to` (D94). Its text says so in English, for the versions that show it as a plain update.
+pub(crate) fn record_move(
+    conn: &Connection,
+    ws: &str,
+    task_id: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
+                                         kind, from_column, to_column)
+         VALUES (?1, ?2, ?3, ?4, ?5, '', ?4, ?4, ?6, ?7, ?8)",
+        params![
+            crate::new_id(),
+            ws,
+            task_id,
+            now,
+            format!("Moved from \u{201c}{from}\u{201d} to \u{201c}{to}\u{201d}."),
+            UPDATE_KIND_MOVE,
+            from,
+            to
+        ],
+    )?;
+    Ok(())
+}
+
+/// A column change is the app's record, not someone's update: it is not edited or deleted on its own.
+fn check_written(u: &Row) -> Result<()> {
+    if u.update.kind == UPDATE_KIND_MOVE {
+        return Err(Error::Invalid(format!(
+            "That entry records a column change (from \"{}\" to \"{}\"); the app keeps those as they are. Add an \
+             update to say more.",
+            u.update.from_column, u.update.to_column
+        )));
+    }
+    Ok(())
 }
 
 /// Adds an update to a task of `project` (`at` defaults to now). Not on a task in the trash.
@@ -188,6 +246,7 @@ pub fn update_task_update(
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
         let u = resolve(tx, &ws, update)?;
+        check_written(&u)?;
         if u.deleted {
             return Err(Error::Invalid(
                 "That update was deleted. Restore it first to change it.".into(),
@@ -240,6 +299,7 @@ fn set_deleted(
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
         let u = resolve(tx, &ws, update)?;
+        check_written(&u)?;
         if u.deleted != deleted {
             tx.execute(
                 "UPDATE board_task_updates SET deleted = ?2, updated_at = ?3 WHERE id = ?1",

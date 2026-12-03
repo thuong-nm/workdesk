@@ -620,6 +620,18 @@ D91's word on an orange-to-blue swash. The flag is inked and filled with the col
 both themes (in night, where the highlighters darken, Urgent is the brighter red); the word stays in its tooltip and
 for screen readers. The task panel and the right-click menu keep the words.
 
+**D94 — A task's column changes are recorded on its timeline.** Asked by the user: from which status to which, and
+when, shown at the foot of the task panel. Agreed with the user: each change is a `board_task_updates` record with
+three new keys (`kind` `"move"`, `from_column`, `to_column`: the columns' names as they were then, so a renamed or
+deleted column still reads right), rather than a new entity: new keys of an existing entity need no protocol bump and
+no server deployment (D89's rule; migration 0007 does what 0006 did for the rows it finds), the record syncs and
+merges like any update, and moving the task to another project carries it with the other updates. Its text, "Moved
+from “A” to “B”.", is what Workdesk 1.1 shows (as a plain update). Core's `move_task` records it whenever the column
+changes — a drag, the card menu, My Board, Claude — and not for a new place in the same column, a restore from the
+trash or the sync's repair of a task whose column is gone. It is the app's record: the panel lists it apart (Status
+history, newest first, read-only), the Updates list leaves it out, core refuses to edit or delete it, and MCP shows it
+as `column_change`. Moves made before 1.2 were never recorded, so older tasks start with an empty history.
+
 **D95 — The card's new order.** Asked by the user: a row of marks (project icon, priority pennant, type), the title
 (3 lines), the source (2 lines instead of one line beside the due date), then assignees and due date. Two choices
 were left: the project icon stays on My Board only (D90 — on a project's own board every card would carry the same

@@ -89,6 +89,15 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     assert_eq!(on_b, moved);
     assert_eq!(on_b.column_name, "Done");
     assert_eq!(on_b.type_id, None);
+    // The column change on its timeline (D94) came along.
+    let history = board::list_task_updates(&b.app, None, &t.id).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|u| (u.kind.as_str(), u.to_column.as_str()))
+            .collect::<Vec<_>>(),
+        [("move", "Done")]
+    );
 
     // Delete (trash) on B reaches A …
     board::delete_task(&mut b.app, None, &t.id).unwrap();
@@ -106,12 +115,15 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     // … and a purge on B reaches A.
     board::delete_task(&mut b.app, None, &t.id).unwrap();
     board::purge_task(&mut b.app, None, &t.id).unwrap();
-    assert_eq!(sync::pending_changes(&b.app).unwrap(), 1);
+    // The task's purge and its column change's (each update is a record of its own).
+    assert_eq!(sync::pending_changes(&b.app).unwrap(), 2);
     b.sync().await;
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);
     assert_eq!(server.record("board_tasks", &t.id).unwrap().data, None);
     let rep = a.sync().await;
+    // A removes the column change with its task (docs/sync-protocol.md → Entities).
     assert_eq!(rep.purged, 1);
+    assert!(board::list_task_updates(&a.app, None, &t.id).is_err());
     assert!(matches!(
         board::get_task(&a.app, None, &t.id),
         Err(Error::NotFound { .. })

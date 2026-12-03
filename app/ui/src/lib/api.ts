@@ -149,6 +149,11 @@ export interface TaskUpdate {
   author: string;
   createdAt: number;
   updatedAt: number;
+  /** `'move'`: a column change the app recorded (read-only; DECISIONS D94); `''`: an update someone wrote. */
+  kind: '' | 'move';
+  /** A column change: the columns' names as they were then; `''` otherwise. */
+  fromColumn: string;
+  toColumn: string;
 }
 export interface TaskFilter {
   column?: string;

@@ -213,6 +213,11 @@ export const vi: Strings = {
     deleteFailed: 'Không xóa được cập nhật',
     restoreFailed: 'Không khôi phục được cập nhật',
   },
+  history: {
+    title: 'Lịch sử trạng thái',
+    empty: 'Chưa chuyển sang cột nào khác.',
+    moved: (from, to) => `Từ ${from} sang ${to}`,
+  },
   editor: {
     edit: (label) => `Sửa ${label.toLocaleLowerCase('vi')}`,
     hint: 'Markdown. Bấm ra ngoài để lưu.',

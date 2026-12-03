@@ -14,6 +14,7 @@ import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
 import { sourcesOf, typesOf, useBoard } from '../store';
 import { AssigneesInput } from './AssigneesInput';
+import { TaskHistory } from './TaskHistory';
 import { TaskUpdates } from './TaskUpdates';
 import { DateInput } from './DateInput';
 import { PropertyRow, TaskProperties } from './TaskProperties';
@@ -300,6 +301,8 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
         <p className="wd-text-caption text-ink-muted">
           {S.task.created} {fmt(task.createdAt)} · {S.task.updated} {fmt(task.updatedAt)}
         </p>
+
+        <TaskHistory taskId={task.id} />
       </div>
 
       {/* Always in sight, whatever the panel is scrolled to. */}
