@@ -387,3 +387,14 @@ Windows taskbar. The website uses the same images, now asked for with `?v=<commi
 - `--config src-tauri/tauri.updater.conf.json` with the key produces `Workdesk_0.1.0_amd64.AppImage.sig`, signed
   by key id C69F65B3BE97B083 (the public key in `tauri.conf.json`). The full update path (feed → download →
   verify → install → restart) needs a published release: see RELEASING.md, "Verifying auto-update with v0.1.1".
+
+## Verification of the 0.1.1 release (2026-12-03, WSL2 / Ubuntu, WSLg)
+
+- The Release workflow built and published v0.1.1. `latest.json` lists 0.1.1 with the release notes and the four
+  platforms (`darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, `windows-x86_64`), each with a signature, and every
+  platform URL and the three permanent download links answer 200.
+- **Auto-update on Linux, end to end:** the published v0.1.0 AppImage, started with a temporary data folder, found
+  0.1.1 ten seconds after start, downloaded and verified it (87 MB), and after **Restart now** replaced its own
+  AppImage file and came back as 0.1.1: the database migrated to version 4 (notes), the sidebar has Notes, Settings
+  → About shows "Workdesk 0.1.1 is up to date". Its window icon is the new one.
+- Not verified here: the update on Windows and macOS (the same feed and signatures; to check on a real machine).
