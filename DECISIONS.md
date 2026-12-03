@@ -520,6 +520,55 @@ stays in Settings → Account. A problem the user must act on (the sign-in ended
 been failing for a while) becomes an entry in the notification bell that opens Settings → Account (chosen with the
 user), so a failure is not silent.
 
+## Microsoft Store
+
+**D84 — The Microsoft Store gets an MSIX package; the GitHub installers stay.** Considered:
+
+1. *MSI/EXE submission* (the route Tauri documents): the installer and every executable in it must be signed with a
+   certificate from a CA in Microsoft's Trusted Root Program (the Store does not re-sign them), it must be an
+   offline installer (WebView2 included, not the download bootstrapper), install silently and stay at a versioned
+   URL that never changes; the app keeps updating itself.
+2. *MSIX*: the uploaded package needs no signature (the Store signs it), so SmartScreen no longer warns, and the
+   Store updates the app.
+
+Chose 2: Workdesk has no code-signing certificate. Its costs are D85–D87 plus a packaging step: Tauri bundles only
+NSIS and MSI, so the package is built with `makeappx` and `makepri` from the Windows SDK, in CI as a workflow
+artifact, never as a release asset (it is unsigned, so nobody could install it outside the Store). The Store name is
+**Work Desk** (chosen by the user); the window, the website and the docs keep "Workdesk". Category Productivity,
+secondary category Developer tools. The Store copy never runs our updater (`updater::support` gives the Store as the
+reason, which Settings → About already shows): the NSIS installer it would download installs a second copy next to
+the Store one. This brings back the Store detection D16 left out, when there was no Store copy. The NSIS installer
+stays on GitHub for computers without the Store, and keeps updating itself.
+
+**D85 — The Store copy keeps its data in the package's `LocalState` folder.** On Windows 10 1903 and later, the new
+files a packaged app creates under `%APPDATA%` go to a private per-package copy that only the app sees, while files
+that already exist there are changed in place. With the usual `%APPDATA%\io.github.thuongnm.workdesk`, Settings →
+About would show a path File Explorer doesn't have, and on a computer that had the NSIS copy, its `workdesk.db`
+would be changed in place while the SQLite `-wal`/`-shm` files, `profile.json` (written to a temporary file and
+renamed) and new account folders went to the private copy. `%LOCALAPPDATA%\Packages\<package family name>\LocalState`
+is a real folder, the same for the app and for the MCP server. `core::packaged` reads the package identity
+(`GetCurrentPackageFamilyName`, once per process) and `store::os_data_dir` uses it, so both processes follow it;
+`$WORKDESK_DB` still wins. Costs: Windows deletes the folder when the app is uninstalled, and the Store and NSIS
+copies don't share data (signing in syncs it; otherwise copy `workdesk.db` with both closed). Considered: turning
+the redirection off (`FileSystemWriteVirtualization`, `ExcludedDirectories`), which needs the restricted capability
+`unvirtualizedResources` that Microsoft reserves for games and external-location packages. Not built yet: importing
+the NSIS copy's data on first start.
+
+**D86 — Claude starts the Store copy through the execution alias `workdesk.exe`.** A packaged executable lives in
+`C:\Program Files\WindowsApps\<package full name>\`, whose name changes with every version and which users can't
+browse. The manifest declares the alias `workdesk.exe` (`uap3:AppExecutionAlias`), an entry in
+`%LOCALAPPDATA%\Microsoft\WindowsApps` (on PATH) that passes its arguments on and starts the app as the package, and
+`mcp_launch` gives that path when packaged, so the MCP configuration survives Store updates (D14 for the other
+installs). Not verified yet, to try on Windows before the first submission: that a process started through the alias
+has the package identity (and so opens `LocalState`), and that Claude Desktop and Claude Code get stdin/stdout
+through the alias into the GUI-subsystem executable, as they do with the NSIS copy.
+
+**D87 — The first Store version is 1.0.0.** An MSIX version has four parts: the first may not be 0 and the fourth is
+reserved for the Store and must be 0. So 0.1.1 could not be submitted. The user chose to move to 1.0.0 rather than
+map 0.x.y to another number, so the app and its package show the same version: Cargo `x.y.z` is package `x.y.z.0`.
+Pre-releases never go to the Store. The release commit for 1.0.0 made the bump; the `v1.0.0` tag comes after the
+Store changes (D84–D86), so the GitHub release 1.0.0 and the Store package 1.0.0.0 are the same code.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
