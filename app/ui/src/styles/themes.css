@@ -1,16 +1,41 @@
 /*
- * Themes = sets of --wd-color-* values (DESIGN.md → Iteration Guide).
- * The paper theme is the default and comes from tokens.generated.css (:root). A future "chalkboard" theme is one
- * more block here, e.g.
+ * Themes = sets of --wd-color-* values (DESIGN.md → Colors → Night theme, → Iteration Guide).
  *
- *   :root[data-theme='chalkboard'] {
- *     --wd-color-canvas: …; --wd-color-surface: …; --wd-color-ink: …; --wd-color-on-highlight: …; …
- *     color-scheme: dark;
- *   }
+ * paper — the default, generated from DESIGN.md into tokens.generated.css (`:root, [data-theme='paper']`).
+ * night — dark mode: the same notebook on dark paper. Ink becomes chalk-cream; highlighters become deep tones that
+ *         keep ink (light) text readable on top of them, because swashes sit behind ink text in several places
+ *         (`.mark-under`, a focused field, prose headings), so `on-highlight` is ink here too.
  *
- * Components never assume a light background; they only use role tokens.
+ * <html data-theme> is set before the first paint by public/theme-boot.js and kept up to date by src/stores/theme.ts.
+ * Any element can carry data-theme to show the other theme inside it (Settings → Appearance previews).
+ * Components never assume a light background; they only use role tokens. scripts/check-contrast.mjs checks both.
  */
 :root,
-:root[data-theme='paper'] {
+[data-theme='paper'] {
   color-scheme: light;
+}
+
+[data-theme='night'] {
+  --wd-color-canvas: #23201c;
+  --wd-color-surface: #2f2a25;
+  --wd-color-surface-sunken: #191714;
+  --wd-color-ink: #ece5d8;
+  --wd-color-ink-muted: #aaa194;
+  --wd-color-ink-faint: #5c554c;
+  --wd-color-on-ink: #23201c;
+  --wd-color-on-highlight: #ece5d8;
+  --wd-color-highlight-yellow: #7a5a0a;
+  --wd-color-highlight-blue: #2d5079;
+  --wd-color-highlight-green: #31603a;
+  --wd-color-highlight-pink: #763a50;
+  --wd-color-highlight-orange: #76491b;
+  --wd-color-highlight-pencil: #4a443c;
+  --wd-color-highlight-red: #7a352c;
+  --wd-color-status-red: #ee6b5b;
+  --wd-color-danger: #ff9384;
+  --wd-color-shadow: #050404;
+  --wd-color-scrim: #050404b3;
+  /* A focused field's swash stays below the text: a dark tone behind the grey placeholder would be hard to read. */
+  --wd-field-mark: 0.4em;
+  color-scheme: dark;
 }

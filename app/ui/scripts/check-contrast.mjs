@@ -1,21 +1,32 @@
 #!/usr/bin/env node
-// WCAG contrast check for every text/background pair the UI uses (DESIGN.md → Colors → Contrast).
-// Reads the generated paper-theme values from src/styles/tokens.generated.css. Fails below 4.5:1.
-// Run: node scripts/check-contrast.mjs   (part of `pnpm lint`)
+// WCAG contrast check for every text/background pair the UI uses (DESIGN.md → Colors → Contrast), in every theme:
+// paper from src/styles/tokens.generated.css, the others from their `[data-theme='…']` blocks in
+// src/styles/themes.css (on top of paper, so a theme that leaves a role alone inherits it). Fails below 4.5:1.
+// Run: node scripts/check-contrast.mjs [--verbose]   (part of `pnpm lint`)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const css = fs.readFileSync(path.join(root, 'src/styles/tokens.generated.css'), 'utf8');
-const colors = Object.fromEntries([...css.matchAll(/--wd-color-([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => [m[1], m[2]]));
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const colorsIn = (css) => Object.fromEntries([...css.matchAll(/--wd-color-([\w-]+):\s*(#[0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?\s*;/g)].map((m) => [m[1], m[2]]));
 
+const paper = colorsIn(read('src/styles/tokens.generated.css'));
+const themes = { paper };
+for (const m of read('src/styles/themes.css').matchAll(/\[data-theme='([\w-]+)'\]\s*\{([^}]*)\}/g)) {
+  const own = colorsIn(m[2]);
+  if (Object.keys(own).length) themes[m[1]] = { ...paper, ...own };
+}
+
+const HIGHLIGHTS = ['yellow', 'blue', 'green', 'pink', 'orange', 'pencil', 'red'];
 /** [text, background] pairs that occur in the UI. */
 const PAIRS = [
   ['ink', 'canvas'], ['ink', 'surface'], ['ink', 'surface-sunken'],
   ['ink-muted', 'canvas'], ['ink-muted', 'surface'], ['ink-muted', 'surface-sunken'],
   ['on-ink', 'ink'],
-  ...['yellow', 'blue', 'green', 'pink', 'orange', 'pencil', 'red'].map((r) => ['on-highlight', `highlight-${r}`]),
+  ...HIGHLIGHTS.map((r) => ['on-highlight', `highlight-${r}`]),
+  // Swashes also sit behind plain ink text: `.mark-under`, a focused field, prose headings and links.
+  ...HIGHLIGHTS.map((r) => ['ink', `highlight-${r}`]),
   ['danger', 'canvas'], ['danger', 'surface'], ['danger', 'surface-sunken'],
 ];
 const MIN = 4.5;
@@ -31,19 +42,22 @@ const ratio = (a, b) => {
 
 let failed = 0;
 const rows = [];
-for (const [fg, bg] of PAIRS) {
-  if (!colors[fg] || !colors[bg]) {
-    rows.push(`MISSING  ${fg} on ${bg}`);
-    failed++;
-    continue;
+for (const [name, colors] of Object.entries(themes)) {
+  for (const [fg, bg] of PAIRS) {
+    if (!colors[fg] || !colors[bg]) {
+      rows.push(`MISSING  ${name}: ${fg} on ${bg}`);
+      failed++;
+      continue;
+    }
+    const r = ratio(colors[fg], colors[bg]);
+    if (r < MIN) failed++;
+    rows.push(`${r < MIN ? 'FAIL' : 'ok  '}  ${r.toFixed(2).padStart(5)}  ${name}: ${fg} on ${bg}`);
   }
-  const r = ratio(colors[fg], colors[bg]);
-  if (r < MIN) failed++;
-  rows.push(`${r < MIN ? 'FAIL' : 'ok  '}  ${r.toFixed(2).padStart(5)}  ${fg} on ${bg}`);
 }
 if (process.argv.includes('--verbose') || failed) console.log(rows.join('\n'));
 if (failed) {
   console.error(`check-contrast: ${failed} pair(s) below ${MIN}:1`);
   process.exit(1);
 }
-console.log(`check-contrast: ok (${PAIRS.length} pairs ≥ ${MIN}:1)`);
+const names = Object.keys(themes);
+console.log(`check-contrast: ok (${PAIRS.length} pairs × ${names.length} themes: ${names.join(', ')}; all ≥ ${MIN}:1)`);

@@ -1,5 +1,6 @@
 /* GENERATED from DESIGN.md by scripts/tokens.mjs (design-md-library tokens.py) — do not edit by hand. */
-:root {
+:root,
+[data-theme='paper'] {
   --wd-color-canvas: #fbf7ee;
   --wd-color-surface: #fffdf8;
   --wd-color-surface-sunken: #f3eee2;

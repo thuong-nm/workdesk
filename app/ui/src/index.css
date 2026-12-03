@@ -169,7 +169,8 @@
   }
   .field:focus {
     border-bottom: 2px solid var(--wd-color-ink);
-    box-shadow: inset 0 -0.95em 0 var(--wd-color-highlight-yellow);
+    /* --wd-field-mark: how high the swash reaches (themes.css; lower on night paper, where it is a dark tone). */
+    box-shadow: inset 0 calc(-1 * var(--wd-field-mark, 0.95em)) 0 var(--wd-color-highlight-yellow);
   }
   .field-title {
     font-size: 15px;

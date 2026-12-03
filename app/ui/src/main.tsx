@@ -9,8 +9,10 @@ import './styles/tokens.generated.css';
 import './styles/themes.css';
 import './index.css';
 import { App } from './App';
+import { initTheme } from './stores/theme';
 
 async function boot() {
+  initTheme();
   // Browser-only preview (`pnpm dev` opened in a normal browser): fake the Rust side with in-memory data.
   // Dead code in production builds and never active inside Tauri.
   if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
