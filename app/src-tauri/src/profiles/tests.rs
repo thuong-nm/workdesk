@@ -1266,7 +1266,9 @@ async fn the_local_profile_has_only_its_board_and_no_project_actions() {
         p.db()
             .with_account(|s| projects::invitations(s))
             .unwrap_err(),
-        p.invite("Personal", "bo@example.com").await.unwrap_err(),
+        p.invite("Personal", "bo@example.com", None, None)
+            .await
+            .unwrap_err(),
         p.cancel_invite("Personal", "bo@example.com")
             .await
             .unwrap_err(),
@@ -1304,7 +1306,10 @@ async fn without_a_session_projects_are_local_and_the_ui_hears_of_outside_writes
     assert_eq!(event_count(&env), from + 1, "nothing new, no event");
 
     // Membership needs the server; the server doesn't know this project yet, and there is no session.
-    let e = p.invite("draft", "ben@example.com").await.unwrap_err();
+    let e = p
+        .invite("draft", "ben@example.com", None, None)
+        .await
+        .unwrap_err();
     assert_eq!(e.code, "invalid");
     assert!(e.message.contains("isn't on the sync server yet"), "{e:?}");
     assert_eq!(p.join_project(SITE).await.unwrap_err().code, "auth");
@@ -1352,12 +1357,15 @@ async fn an_invitation_shows_up_and_joining_brings_the_project() {
     let state = projects_changed(&env, &p, from, |s| s.projects.len() == 2).await;
     assert!(state.invitations.is_empty());
     let site = &state.projects[1];
-    assert_eq!((site.id.as_str(), site.role), (SITE, Role::Editor));
+    assert_eq!((site.id.as_str(), site.role), (SITE, Role::Manager));
     assert!(site.registered && !site.current);
     assert_eq!(site.members.len(), 2);
 
     // An editor can't manage members: the owner is named.
-    let e = p.invite(SITE, "chi@example.com").await.unwrap_err();
+    let e = p
+        .invite(SITE, "chi@example.com", None, None)
+        .await
+        .unwrap_err();
     assert_eq!(e.code, "not_owner");
     assert!(e.message.contains("Ben (ben@example.com)"), "{e:?}");
     let e = p.delete_project(SITE).await.unwrap_err();
@@ -1407,8 +1415,12 @@ async fn the_owner_shares_a_project_and_deletes_it() {
     );
 
     // Invite, then cancel.
-    let invite = p.invite("launch", " ben@example.com ").await.unwrap();
-    assert_eq!(invite.email, "ben@example.com");
+    let invite = p
+        .invite("launch", " ben@example.com ", None, None)
+        .await
+        .unwrap();
+    assert_eq!(invite.invite.email, "ben@example.com");
+    assert!(!invite.emailed, "the mock server sends no email");
     assert_eq!(env.mock.project(&id).unwrap().invites, ["ben@example.com"]);
     let from = event_count(&env);
     projects_changed(&env, &p, from, |s| {

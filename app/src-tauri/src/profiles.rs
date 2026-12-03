@@ -1189,7 +1189,7 @@ fn new_client(
 }
 
 mod projects;
-pub use projects::ProjectsState;
+pub use projects::{ProjectsState, SentInvite};
 
 #[cfg(test)]
 mod tests;

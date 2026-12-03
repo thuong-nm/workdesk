@@ -18,6 +18,27 @@ use workdesk_core::Store;
 use super::{needs_account, AppEvent, Profiles};
 use crate::error::{CmdError, CmdResult};
 
+/// What `projects_invite` answers: the invitation, and whether an email with a link to the project went out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentInvite {
+    #[serde(flatten)]
+    pub invite: Invite,
+    pub emailed: bool,
+}
+
+/// A role an owner gives: `manager` (the default) or `developer`.
+fn given_role(role: Option<&str>) -> CmdResult<Role> {
+    match role.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("manager") => Ok(Role::Manager),
+        Some("developer") => Ok(Role::Developer),
+        Some(other) => Err(invalid(format!(
+            "\"{other}\" is not a role a member can have. Use \"manager\" (every task and the board) or \"developer\" \
+             (only the tasks assigned to them)."
+        ))),
+    }
+}
+
 /// Payload of `workdesk://projects-changed`: every board of the database (as `projects_list` returns them) and the
 /// invitations to this account (as `projects_invitations` returns them).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -255,8 +276,17 @@ impl Profiles {
         Ok(())
     }
 
-    /// `projects_invite`: invites an email address to a project this account owns. The server sends no email.
-    pub async fn invite(&self, project: &str, email: &str) -> CmdResult<Invite> {
+    /// `projects_invite`: invites an email address to a project this account owns, as a manager (the default) or a
+    /// developer. A server set up for email sends the address a link to the project, in `locale` (the app's
+    /// language); the answer says whether one went out.
+    pub async fn invite(
+        &self,
+        project: &str,
+        email: &str,
+        role: Option<&str>,
+        locale: Option<&str>,
+    ) -> CmdResult<SentInvite> {
+        let role = given_role(role)?;
         let email = email.trim();
         if email.is_empty() {
             return Err(invalid(
@@ -269,9 +299,43 @@ impl Profiles {
             return Err(self.not_registered_yet(&p).await);
         }
         let client = self.project_client().await?;
-        let invite = client.invite(&p.id, email).await.map_err(project_error)?;
+        let sent = client
+            .invite(&p.id, email, role, locale)
+            .await
+            .map_err(project_error)?;
         self.sync_now().await;
-        Ok(Invite::from(invite))
+        Ok(SentInvite {
+            invite: Invite::from(sent.invite),
+            emailed: sent.emailed,
+        })
+    }
+
+    /// `projects_set_member_role`: makes a member (by user id, email or name) of a project this account owns a
+    /// manager or a developer. The sync that follows brings the new role here.
+    pub async fn set_member_role(&self, project: &str, member: &str, role: &str) -> CmdResult<()> {
+        let role = given_role(Some(role))?;
+        let p = self.local_project(project, Some("change roles"))?;
+        not_personal(&p)?;
+        let m = find_member(&p, member)?;
+        if m.role == Role::Owner || m.user_id == p.owner_id {
+            return Err(invalid(format!(
+                "{} owns \"{}\": the owner's role can't change.",
+                member_label(m),
+                p.name
+            )));
+        }
+        if !p.registered {
+            return Err(self.not_registered_yet(&p).await);
+        }
+        let user_id = m.user_id.clone();
+        let client = self.project_client().await?;
+        client
+            .set_member_role(&p.id, &user_id, role)
+            .await
+            .map_err(project_error)?;
+        tracing::info!(project = %p.id, role = role.as_str(), "changed a member's role");
+        self.sync_now().await;
+        Ok(())
     }
 
     /// `projects_cancel_invite`: cancels a pending invitation of a project this account owns (also when there is
@@ -295,7 +359,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// `projects_remove_member`: removes an editor (by user id, email or name) from a project this account owns.
+    /// `projects_remove_member`: removes a member (by user id, email or name) from a project this account owns.
     pub async fn remove_member(&self, project: &str, member: &str) -> CmdResult<()> {
         let p = self.local_project(project, Some("remove members"))?;
         not_personal(&p)?;
@@ -320,7 +384,7 @@ impl Profiles {
         Ok(())
     }
 
-    /// `projects_leave`: leaves a project this account is an editor of. The sync that follows removes it here, with
+    /// `projects_leave`: leaves a project this account is a manager or a developer of. The sync that follows removes it here, with
     /// any of its changes not synced yet.
     pub async fn leave_project(&self, project: &str) -> CmdResult<()> {
         let p = self.local_project(project, None)?;
@@ -383,6 +447,7 @@ mod tests {
             email: email.into(),
             role,
             joined_at: 1,
+            person_id: String::new(),
         }
     }
 
@@ -394,11 +459,12 @@ mod tests {
             icon: String::new(),
             personal: false,
             role: Role::Owner,
+            person_id: String::new(),
             owner_id: "u-ada".into(),
             members: vec![
                 member("u-ada", "Ada", "ada@example.com", Role::Owner),
-                member("u-bo", "Bo", "Bo@Example.com", Role::Editor),
-                member("u-bo2", "Bo", "bo2@example.com", Role::Editor),
+                member("u-bo", "Bo", "Bo@Example.com", Role::Manager),
+                member("u-bo2", "Bo", "bo2@example.com", Role::Manager),
             ],
             invites: vec![],
             registered: true,
@@ -433,6 +499,7 @@ mod tests {
             invited_by_name: "Ada".into(),
             invited_by_email: "ada@example.com".into(),
             invited_at: 1,
+            role: Role::Manager,
         }];
         assert_eq!(invited_project(&invitations, "p1"), "p1");
         assert_eq!(invited_project(&invitations, " website "), "p1");

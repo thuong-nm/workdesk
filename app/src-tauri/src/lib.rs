@@ -121,6 +121,7 @@ pub fn run() {
             commands::projects::projects_invite,
             commands::projects::projects_cancel_invite,
             commands::projects::projects_remove_member,
+            commands::projects::projects_set_member_role,
             commands::projects::projects_leave,
             commands::projects::projects_invitations,
             commands::projects::projects_join,

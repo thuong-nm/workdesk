@@ -5,9 +5,10 @@
 //! (always empty there) fails with `needs_account`.
 
 use tauri::State;
-use workdesk_core::projects::{self, Invitation, Invite, Project, ProjectPatch};
+use workdesk_core::projects::{self, Invitation, Project, ProjectPatch};
 
 use crate::error::CmdResult;
+use crate::profiles::SentInvite;
 use crate::state::AppState;
 
 #[tauri::command]
@@ -72,8 +73,26 @@ pub async fn projects_invite(
     state: State<'_, AppState>,
     project: String,
     email: String,
-) -> CmdResult<Invite> {
-    state.profiles.invite(&project, &email).await
+    role: Option<String>,
+    locale: Option<String>,
+) -> CmdResult<SentInvite> {
+    state
+        .profiles
+        .invite(&project, &email, role.as_deref(), locale.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn projects_set_member_role(
+    state: State<'_, AppState>,
+    project: String,
+    member: String,
+    role: String,
+) -> CmdResult<()> {
+    state
+        .profiles
+        .set_member_role(&project, &member, &role)
+        .await
 }
 
 #[tauri::command]
