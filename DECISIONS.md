@@ -397,4 +397,6 @@ Windows taskbar. The website uses the same images, now asked for with `?v=<commi
   0.1.1 ten seconds after start, downloaded and verified it (87 MB), and after **Restart now** replaced its own
   AppImage file and came back as 0.1.1: the database migrated to version 4 (notes), the sidebar has Notes, Settings
   → About shows "Workdesk 0.1.1 is up to date". Its window icon is the new one.
-- Not verified here: the update on Windows and macOS (the same feed and signatures; to check on a real machine).
+- **Auto-update on Windows** (reported by the user, on their own computer): an installed 0.1.0 updated itself to
+  0.1.1.
+- Not verified: the update on macOS (the same feed and signatures; to check on a real Mac).
