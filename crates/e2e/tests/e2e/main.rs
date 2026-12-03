@@ -1,6 +1,7 @@
 //! End-to-end sync tests: the real client (`workdesk-core`: account client, sync engine, SQLite store; and the MCP
-//! server as a child process) on several simulated machines, against the real sync server (`workdesk-server`,
-//! in-process on a real port, with a real PostgreSQL database and a fake Google).
+//! server as a child process) on several simulated machines — of one account, or of several accounts sharing projects
+//! — against the real sync server (`workdesk-server`, in-process on a real port, with a real PostgreSQL database and a
+//! fake Google).
 //!
 //! Every test starts with `let Some(cloud) = Cloud::start().await else { return };`: without PostgreSQL
 //! (`TEST_DATABASE_URL`, else Docker) it prints `SKIPPED: …` and passes, unless `WORKDESK_TEST_REQUIRE_DB=1`.
@@ -19,7 +20,11 @@ mod conflicts;
 mod first_sync;
 mod isolation;
 mod mcp;
+mod membership;
+mod move_to_project;
 mod notes_sync;
 mod offline;
 mod random;
+mod sharing;
 mod sign_out;
+mod task_details;

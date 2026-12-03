@@ -5,7 +5,10 @@
 //! - [`Machine`]: one computer running Workdesk: its own data folder (local `workdesk.db`, `accounts/<user id>/…`,
 //!   `profile.json`), its own credential store and [`ApiClient`], and the steps the desktop app takes per the
 //!   contract (`docs/sync-protocol.md` → Client rules): sign in (Google through the fake, the account database
-//!   created before `profile.json` names it, the import question), sync, sign out;
+//!   created before `profile.json` names it, the import question), sync, sign out; and what it shows of one
+//!   project ([`ProjectBoard`]);
+//! - [`two_people`] and [`share_project`]: two accounts on two machines, and a board one of them shares with the
+//!   other (create, register, invite by email, join);
 //! - [`Mcp`]: the real MCP server as a child process on a machine's data folder;
 //! - [`Gate`]: holds a machine's pushes so a test can interleave two machines' sync cycles exactly.
 
@@ -23,9 +26,10 @@ use tokio::sync::watch;
 use workdesk_core::account::{
     ApiClient, CancellationToken, CredentialStore, MemoryCredentialStore, User,
 };
-use workdesk_core::board::{self, Column, Person, Task, TaskFilter, TaskType};
+use workdesk_core::board::{self, Column, Field, Person, Task, TaskFilter, TaskType, TaskUpdate};
 use workdesk_core::notes::{self, Note, NoteFilter};
 use workdesk_core::profile::{DataDir, Profile};
+use workdesk_core::projects::{self, Invitation, Invite, Member, Project};
 use workdesk_core::sync::{
     self, BoxFuture, LocalSummary, PullResponse, PushResponse, SyncEngine, SyncRecord, SyncReport,
     SyncTransport, TransportError,
@@ -116,10 +120,19 @@ impl Cloud {
 
 /// Every record the server holds for the client's account (`GET /v1/sync/pull` from 0, all pages).
 pub async fn pull_all(client: &ApiClient) -> Vec<SyncRecord> {
+    pull_all_in(client, None).await
+}
+
+/// Every record the server holds for one workspace the client's account can read (`GET /v1/sync/pull?workspace=`
+/// from 0, all pages): `None` = its personal workspace, else a project it is a member of.
+pub async fn pull_all_in(client: &ApiClient, workspace: Option<&str>) -> Vec<SyncRecord> {
     let mut since = 0;
     let mut out = Vec::new();
     loop {
-        let page = client.pull_records(since, 500).await.expect("pull");
+        let page = client
+            .pull_workspace(workspace, since, 500)
+            .await
+            .unwrap_or_else(|e| panic!("pull {workspace:?}: {e}"));
         out.extend(page.records);
         if !page.has_more {
             break;
@@ -128,6 +141,11 @@ pub async fn pull_all(client: &ApiClient) -> Vec<SyncRecord> {
         since = page.next_seq;
     }
     out
+}
+
+/// The server's record of `entity` with this id, if any.
+pub fn record<'a>(records: &'a [SyncRecord], entity: &str, id: &str) -> Option<&'a SyncRecord> {
+    records.iter().find(|r| r.entity == entity && r.id == id)
 }
 
 /// Ids of the server's live (not purged, not trashed) records of `entity`, sorted.
@@ -178,6 +196,24 @@ pub struct Board {
     pub trash: Vec<Task>,
     pub notes: Vec<Note>,
     pub note_trash: Vec<Note>,
+}
+
+/// One project's board as a member's app shows it (the board API with that project named), for comparing two
+/// machines: its name, members and pending invitations, columns, types, people, tasks, trash, custom fields (deleted
+/// ones included) and every task's updates (trash included).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectBoard {
+    pub name: String,
+    pub members: Vec<Member>,
+    pub invites: Vec<Invite>,
+    pub columns: Vec<Column>,
+    pub types: Vec<TaskType>,
+    pub people: Vec<Person>,
+    pub tasks: Vec<Task>,
+    pub trash: Vec<Task>,
+    pub fields: Vec<Field>,
+    /// `(task id, its live updates, newest first)` for every task of `tasks`, then of `trash`.
+    pub updates: Vec<(String, Vec<TaskUpdate>)>,
 }
 
 /// One computer running Workdesk.
@@ -397,15 +433,15 @@ impl Machine {
     // ------------------------------------------------------------------------------------------- board views
 
     pub fn tasks(&self) -> Vec<Task> {
-        board::list_tasks(&self.store, &TaskFilter::default()).expect("list tasks")
+        board::list_tasks(&self.store, None, &TaskFilter::default()).expect("list tasks")
     }
 
     pub fn trash(&self) -> Vec<Task> {
-        board::list_trash(&self.store).expect("list trash")
+        board::list_trash(&self.store, None).expect("list trash")
     }
 
     pub fn columns(&self) -> Vec<Column> {
-        board::list_columns(&self.store).expect("list columns")
+        board::list_columns(&self.store, None).expect("list columns")
     }
 
     pub fn column_names(&self) -> Vec<String> {
@@ -413,20 +449,21 @@ impl Machine {
     }
 
     pub fn types(&self) -> Vec<TaskType> {
-        board::list_types(&self.store).expect("list types")
+        board::list_types(&self.store, None).expect("list types")
     }
 
     pub fn people(&self) -> Vec<Person> {
-        board::list_people(&self.store).expect("list people")
+        board::list_people(&self.store, None).expect("list people")
     }
 
     pub fn task(&self, id: &str) -> Task {
-        board::get_task(&self.store, id).unwrap_or_else(|e| panic!("{}: task {id}: {e}", self.name))
+        board::get_task(&self.store, None, id)
+            .unwrap_or_else(|e| panic!("{}: task {id}: {e}", self.name))
     }
 
     /// The task with this id, live or in the trash; `None` when it does not exist (purged).
     pub fn find_task(&self, id: &str) -> Option<Task> {
-        match board::get_task(&self.store, id) {
+        match board::get_task(&self.store, None, id) {
             Ok(t) => Some(t),
             Err(workdesk_core::Error::NotFound { .. }) => None,
             Err(e) => panic!("{}: task {id}: {e}", self.name),
@@ -465,6 +502,89 @@ impl Machine {
             Ok(n) => Some(n),
             Err(workdesk_core::Error::NotFound { .. }) => None,
             Err(e) => panic!("{}: note {id}: {e}", self.name),
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- projects
+
+    /// The boards of this database: the personal one first, then the projects (`projects::list_projects`).
+    pub fn projects(&self) -> Vec<Project> {
+        projects::list_projects(&self.store).expect("list projects")
+    }
+
+    /// The project with this id, `None` when this database does not hold it.
+    pub fn project(&self, id: &str) -> Option<Project> {
+        self.projects().into_iter().find(|p| p.id == id)
+    }
+
+    /// The invitations to this account as of the last sync.
+    pub fn invitations(&self) -> Vec<Invitation> {
+        projects::invitations(&self.store).expect("invitations")
+    }
+
+    /// The live tasks of one board (`project`: its id or name).
+    pub fn tasks_in(&self, project: &str) -> Vec<Task> {
+        board::list_tasks(&self.store, Some(project), &TaskFilter::default())
+            .unwrap_or_else(|e| panic!("{}: tasks of {project}: {e}", self.name))
+    }
+
+    /// The trash of one board.
+    pub fn trash_in(&self, project: &str) -> Vec<Task> {
+        board::list_trash(&self.store, Some(project))
+            .unwrap_or_else(|e| panic!("{}: trash of {project}: {e}", self.name))
+    }
+
+    /// A task of one board by id (live or in the trash).
+    pub fn task_in(&self, project: &str, id: &str) -> Task {
+        board::get_task(&self.store, Some(project), id)
+            .unwrap_or_else(|e| panic!("{}: task {id} of {project}: {e}", self.name))
+    }
+
+    /// The custom fields of one board, deleted ones included (last).
+    pub fn fields_in(&self, project: &str) -> Vec<Field> {
+        board::list_fields(&self.store, Some(project), true)
+            .unwrap_or_else(|e| panic!("{}: fields of {project}: {e}", self.name))
+    }
+
+    /// The live updates of a task of one board, newest first.
+    pub fn updates_of(&self, project: &str, task: &str) -> Vec<TaskUpdate> {
+        board::list_task_updates(&self.store, Some(project), task)
+            .unwrap_or_else(|e| panic!("{}: updates of {task} in {project}: {e}", self.name))
+    }
+
+    /// Whether any board of this database holds a task with this id (live or in the trash). A task id is unique
+    /// across the database, and naming it on another board is an error that names that board.
+    pub fn holds_task(&self, id: &str) -> bool {
+        match board::get_task(&self.store, None, id) {
+            Ok(_) => true,
+            Err(workdesk_core::Error::NotFound { .. }) => false,
+            Err(workdesk_core::Error::Invalid(m)) if m.contains("is in the project") => true,
+            Err(e) => panic!("{}: task {id}: {e}", self.name),
+        }
+    }
+
+    /// One project's board, everything a member sees of it (see [`ProjectBoard`]).
+    pub fn project_board(&self, project: &str) -> ProjectBoard {
+        let p = projects::resolve_project(&self.store, project)
+            .unwrap_or_else(|e| panic!("{}: project {project}: {e}", self.name));
+        let tasks = self.tasks_in(&p.id);
+        let trash = self.trash_in(&p.id);
+        let updates = tasks
+            .iter()
+            .chain(&trash)
+            .map(|t| (t.id.clone(), self.updates_of(&p.id, &t.id)))
+            .collect();
+        ProjectBoard {
+            name: p.name,
+            members: p.members,
+            invites: p.invites,
+            columns: board::list_columns(&self.store, Some(&p.id)).expect("list columns"),
+            types: board::list_types(&self.store, Some(&p.id)).expect("list types"),
+            people: board::list_people(&self.store, Some(&p.id)).expect("list people"),
+            tasks,
+            trash,
+            fields: self.fields_in(&p.id),
+            updates,
         }
     }
 
@@ -511,6 +631,53 @@ pub async fn two_machines(cloud: &Cloud, who: &GoogleUser) -> (Machine, Machine)
     (a, b)
 }
 
+/// Two people on a computer each: Ada on `A` and Bo on `B`, two accounts, both signed in and synced (each account
+/// has its personal default board). Returns the machines and the Google accounts.
+pub async fn two_people(cloud: &Cloud) -> (Machine, Machine, GoogleUser, GoogleUser) {
+    let (ada, bo) = (GoogleUser::new("ada"), GoogleUser::new("bo"));
+    let mut a = Machine::new("A", cloud);
+    let mut b = Machine::new("B", cloud);
+    a.sign_in(cloud, &ada, Import::No).await;
+    b.sign_in(cloud, &bo, Import::No).await;
+    assert!(a.sync().await.seeded);
+    assert!(b.sync().await.seeded);
+    assert_ne!(a.user().workspace_id, b.user().workspace_id);
+    (a, b, ada, bo)
+}
+
+/// The steps the app takes to share a board (`docs/sync-protocol.md` → Projects, Projects on the client): `owner`
+/// creates the project `name` and syncs (registered, its board pushed), invites `member`'s email address; `member`
+/// syncs (sees the invitation), joins and syncs (gets the board); `owner` syncs (sees the member). Returns the
+/// project's id.
+pub async fn share_project(owner: &mut Machine, member: &mut Machine, name: &str) -> String {
+    let p = projects::create_project(owner.store(), name).expect("create a project");
+    let report = owner.sync().await;
+    assert_eq!(report.projects_registered, 1, "{report:?}");
+    let email = member.user().email.clone();
+    owner
+        .client
+        .invite(&p.id, &email)
+        .await
+        .unwrap_or_else(|e| panic!("invite {email}: {e}"));
+    member.sync().await;
+    assert!(
+        member.invitations().iter().any(|i| i.project_id == p.id),
+        "{}: {:?}",
+        member.name,
+        member.invitations()
+    );
+    member
+        .client
+        .join_project(&p.id)
+        .await
+        .unwrap_or_else(|e| panic!("join {}: {e}", p.id));
+    let report = member.sync().await;
+    assert_eq!(report.projects_added, 1, "{report:?}");
+    owner.sync().await;
+    assert_project_converged(owner, member, &p.id);
+    p.id
+}
+
 /// `first` syncs, then `second`, then `first` again: enough for each to see the other's changes.
 pub async fn sync_round(first: &Machine, second: &Machine) {
     first.sync().await;
@@ -525,6 +692,20 @@ pub fn assert_converged(a: &Machine, b: &Machine) {
     if ba != bb {
         panic!(
             "{} and {} differ:\n{}: {ba:#?}\n{}: {bb:#?}",
+            a.name, b.name, a.name, b.name
+        );
+    }
+    assert_eq!(a.pending(), 0, "{} has unpushed changes", a.name);
+    assert_eq!(b.pending(), 0, "{} has unpushed changes", b.name);
+}
+
+/// Asserts that two machines (of the same or of different accounts) show exactly the same board of `project` (see
+/// [`ProjectBoard`]) and have nothing left to push.
+pub fn assert_project_converged(a: &Machine, b: &Machine, project: &str) {
+    let (pa, pb) = (a.project_board(project), b.project_board(project));
+    if pa != pb {
+        panic!(
+            "{} and {} show the project {project} differently:\n{}: {pa:#?}\n{}: {pb:#?}",
             a.name, b.name, a.name, b.name
         );
     }
@@ -600,12 +781,29 @@ impl SyncTransport for Gated {
         })
     }
 
-    fn pull(
-        &self,
+    fn pull<'a>(
+        &'a self,
+        workspace: Option<&'a str>,
         since: i64,
         limit: usize,
-    ) -> BoxFuture<'_, Result<PullResponse, TransportError>> {
-        self.inner.pull(since, limit)
+    ) -> BoxFuture<'a, Result<PullResponse, TransportError>> {
+        self.inner.pull(workspace, since, limit)
+    }
+
+    fn projects(&self) -> BoxFuture<'_, Result<workdesk_core::sync::ProjectList, TransportError>> {
+        self.inner.projects()
+    }
+
+    fn register_project<'a>(
+        &'a self,
+        id: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<workdesk_core::sync::ServerProject, TransportError>> {
+        self.inner.register_project(id, name)
+    }
+
+    fn user(&self) -> Option<workdesk_core::account::User> {
+        self.inner.user()
     }
 }
 

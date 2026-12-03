@@ -37,7 +37,7 @@ async fn a_task_created_through_the_mcp_server_reaches_the_other_machine() {
         "the MCP server's write is stamped for sync"
     );
     let local = Store::open(&a.local_db()).unwrap();
-    assert!(board::get_task(&local, &id).is_err());
+    assert!(board::get_task(&local, None, &id).is_err());
     drop(local);
 
     a.sync().await;
@@ -59,6 +59,7 @@ async fn a_task_created_through_the_mcp_server_reaches_the_other_machine() {
     // B edits it; after A syncs, Claude reads B's version.
     board::update_task(
         b.store(),
+        None,
         &id,
         TaskPatch {
             title: Some("Checked on B".into()),

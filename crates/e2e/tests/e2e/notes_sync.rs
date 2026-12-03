@@ -1,7 +1,8 @@
 //! Notes (protocol version 2) between two machines on one account: created, edited, pinned, trashed, restored and
-//! purged on one shows the same on the other; a big note syncs whole; offline edits of one note converge on the
-//! later one; Claude's edits through the MCP server reach the other machine; and a database whose pull cursor was
-//! built by a protocol-1 client (which the server served without notes) gets the notes it never received.
+//! purged on one shows the same on the other; a big note syncs whole; offline edits of one note converge field by
+//! field (the later edit of each field wins, the trash flag included); Claude's edits through the MCP server reach
+//! the other machine; and a database whose pull cursor was built by a protocol-1 client (which the server served
+//! without notes) gets the notes it never received.
 
 use serde_json::json;
 use workdesk_core::notes::{self, NewNote, NotePatch};
@@ -156,7 +157,7 @@ async fn a_note_of_almost_1_mib_syncs_whole() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn offline_edits_of_one_note_converge_and_the_later_one_wins() {
+async fn offline_edits_of_one_note_converge_field_by_field() {
     let Some(cloud) = Cloud::start().await else {
         return;
     };
@@ -197,9 +198,10 @@ async fn offline_edits_of_one_note_converge_and_the_later_one_wins() {
     assert_converged(&a, &b);
     assert_eq!(a.note(&id), later, "B's later version wins");
 
-    // A trash on one side against a later edit on the other: the edit (later) wins, the note stays live.
+    // A trash on one side against a later edit of the title on the other: different fields, so both are kept. The
+    // note stays in the trash, with B's title (and B's later `updated_at`).
     notes::delete_note(a.store(), &id).unwrap();
-    notes::update_note(
+    let edited = notes::update_note(
         b.store(),
         &id,
         NotePatch {
@@ -211,8 +213,17 @@ async fn offline_edits_of_one_note_converge_and_the_later_one_wins() {
     sync_round(&a, &b).await;
     assert_converged(&a, &b);
     let note = a.note(&id);
-    assert!(!note.deleted);
+    assert_eq!(
+        note,
+        notes::Note {
+            deleted: true,
+            ..edited
+        }
+    );
+    assert!(note.deleted);
     assert_eq!(note.title, "Edited after the trash");
+    assert!(a.notes().is_empty() && b.notes().is_empty());
+    assert_eq!(b.note_trash(), vec![note]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -265,8 +276,8 @@ async fn notes_written_by_claude_through_mcp_reach_the_other_machine() {
 }
 
 /// A machine that ran a protocol-1 Workdesk while another machine already wrote notes: the server served it without
-/// notes and its pull cursor moved past them. Once it runs protocol 2, its first cycle pulls again from 0 and gets
-/// every note, without conflicts or anything to push.
+/// notes and its pull cursor moved past them. Once it runs a newer protocol (now 3), its first cycle pulls again from 0
+/// and gets every note, without conflicts or anything to push.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cursor_left_by_a_protocol_1_client_is_pulled_again_and_gets_the_notes() {
     let Some(cloud) = Cloud::start().await else {
@@ -316,7 +327,11 @@ async fn a_cursor_left_by_a_protocol_1_client_is_pulled_again_and_gets_the_notes
     let mut got = titles(&notes_on_b);
     got.sort_unstable();
     assert_eq!(got, ["First", "Second"]);
-    assert_eq!(report.rejected, 0, "{report:?}");
+    assert_eq!(
+        (report.pushed, report.merged, report.rejected),
+        (0, 0, 0),
+        "{report:?}"
+    );
     assert_eq!(
         b.pending(),
         0,

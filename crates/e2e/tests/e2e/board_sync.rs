@@ -25,6 +25,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
     // Created on A.
     let t = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Write the e2e tests".into(),
             column: Some("Inprocess".into()),
@@ -54,6 +55,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
     // Edited on A: every field.
     board::update_task(
         a.store(),
+        None,
         &t.id,
         TaskPatch {
             title: Some("Write the end-to-end tests".into()),
@@ -61,6 +63,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
             source: Some("Review".into()),
             description: Some("Done when **every** scenario passes.".into()),
             assignees: Some(vec!["Ada".into(), "Grace".into()]),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -77,6 +80,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
     // Moved on A: to another column, then reordered inside it.
     let first = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Already done".into(),
             column: Some("Done".into()),
@@ -84,7 +88,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
         },
     )
     .unwrap();
-    board::move_task(a.store(), &t.id, Some("Done"), Position::Bottom).unwrap();
+    board::move_task(a.store(), None, &t.id, Some("Done"), Position::Bottom).unwrap();
     a.sync().await;
     b.sync().await;
     let done = |m: &Machine| {
@@ -95,7 +99,14 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
     };
     assert_eq!(ids(&done(&b)), [first.id.as_str(), t.id.as_str()]);
     assert_converged(&a, &b);
-    board::move_task(a.store(), &t.id, None, Position::Before(first.id.clone())).unwrap();
+    board::move_task(
+        a.store(),
+        None,
+        &t.id,
+        None,
+        Position::Before(first.id.clone()),
+    )
+    .unwrap();
     a.sync().await;
     b.sync().await;
     assert_eq!(ids(&done(&b)), [t.id.as_str(), first.id.as_str()]);
@@ -104,6 +115,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
     // And the other way round: edited and moved on B.
     board::update_task(
         b.store(),
+        None,
         &first.id,
         TaskPatch {
             title: Some("Done on B".into()),
@@ -111,7 +123,7 @@ async fn a_task_created_edited_and_moved_on_a_shows_the_same_on_b() {
         },
     )
     .unwrap();
-    board::move_task(b.store(), &first.id, Some("Blocking"), Position::Top).unwrap();
+    board::move_task(b.store(), None, &first.id, Some("Blocking"), Position::Top).unwrap();
     b.sync().await;
     a.sync().await;
     let on_a = a.task(&first.id);
@@ -134,6 +146,7 @@ async fn assignee_order_travels_with_the_task() {
     let (mut a, mut b) = two_machines(&cloud, &GoogleUser::new("ada")).await;
     let t = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Pair on the sync engine".into(),
             ..Default::default()
@@ -146,6 +159,7 @@ async fn assignee_order_travels_with_the_task() {
     // [B-person, A-person] on A: the order is kept on B.
     let on_a = board::update_task(
         a.store(),
+        None,
         &t.id,
         TaskPatch {
             assignees: Some(vec!["Bao".into(), "An".into()]),
@@ -164,6 +178,7 @@ async fn assignee_order_travels_with_the_task() {
     // Reordered on B: A follows.
     board::update_task(
         b.store(),
+        None,
         &t.id,
         TaskPatch {
             assignees: Some(vec!["An".into(), "Bao".into()]),
@@ -179,6 +194,7 @@ async fn assignee_order_travels_with_the_task() {
     // A person created on B goes first, one is removed: A follows, and knows the new person.
     board::update_task(
         b.store(),
+        None,
         &t.id,
         TaskPatch {
             assignees: Some(vec!["Chi".into(), "Bao".into()]),
@@ -195,6 +211,7 @@ async fn assignee_order_travels_with_the_task() {
     // Cleared on A.
     board::update_task(
         a.store(),
+        None,
         &t.id,
         TaskPatch {
             assignees: Some(Vec::new()),
@@ -217,6 +234,7 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
     let create = |m: &mut Machine, title: &str| {
         board::create_task(
             m.store(),
+            None,
             NewTask {
                 title: title.into(),
                 description: format!("{title} description"),
@@ -233,7 +251,7 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
     assert_eq!(b.tasks().len(), 2);
 
     // Deleted on A: gone from B's board, in B's trash.
-    board::delete_task(a.store(), &t1).unwrap();
+    board::delete_task(a.store(), None, &t1).unwrap();
     a.sync().await;
     b.sync().await;
     assert_eq!(ids(&b.tasks()), [t2.as_str()]);
@@ -243,7 +261,7 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
     assert_converged(&a, &b);
 
     // Restored on A: back on B's board.
-    board::restore_task(a.store(), &t1).unwrap();
+    board::restore_task(a.store(), None, &t1).unwrap();
     a.sync().await;
     b.sync().await;
     assert!(b.trash().is_empty());
@@ -251,9 +269,12 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
     assert_eq!(b.tasks().len(), 2);
     assert_converged(&a, &b);
 
-    // B edits it offline (an older change), then A trashes and purges it (newer): the purge wins everywhere.
+    // B edits it offline (an older change), then A trashes and purges it (newer): the purge wins everywhere. A purge
+    // is whole-record: compared by record stamp with B's version, it beats B's edit, so the server answers B's push
+    // with the stored purge (`merged`) and B deletes the task.
     board::update_task(
         b.store(),
+        None,
         &t1,
         TaskPatch {
             description: Some("edited on B before the purge".into()),
@@ -261,13 +282,19 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
         },
     )
     .unwrap();
-    board::delete_task(a.store(), &t1).unwrap();
-    board::purge_task(a.store(), &t1).unwrap();
+    board::delete_task(a.store(), None, &t1).unwrap();
+    board::purge_task(a.store(), None, &t1).unwrap();
     assert!(a.find_task(&t1).is_none());
     a.sync().await;
     let report = b.sync().await;
     assert_eq!(
-        report.rejected, 1,
+        (
+            report.accepted,
+            report.merged,
+            report.rejected,
+            report.purged
+        ),
+        (0, 1, 0, 1),
         "B's older edit loses to the purge: {report:?}"
     );
     assert!(b.find_task(&t1).is_none(), "purged on B too");
@@ -294,8 +321,8 @@ async fn trash_restore_and_purge_propagate_and_a_purge_stays_purged() {
     );
 
     // Emptying the trash on B purges on A.
-    board::delete_task(b.store(), &t2).unwrap();
-    assert_eq!(board::empty_trash(b.store()).unwrap(), 1);
+    board::delete_task(b.store(), None, &t2).unwrap();
+    assert_eq!(board::empty_trash(b.store(), None).unwrap(), 1);
     b.sync().await;
     a.sync().await;
     assert!(a.find_task(&t2).is_none());

@@ -5,9 +5,11 @@ use reqwest::{redirect, StatusCode};
 use serde_json::{json, Value};
 use workdesk_core::account::ApiError;
 use workdesk_core::board::{self, NewTask};
-use workdesk_core::sync::{SyncEngine, SyncRecord};
+use workdesk_core::sync::{PushRefused, PushResponse, SyncEngine, SyncRecord, PROTOCOL_VERSION};
 
-use crate::support::{pull_all, Cloud, GoogleUser, Import, Machine};
+use crate::support::{
+    assert_converged, pull_all, two_machines, Cloud, GoogleUser, Import, Machine,
+};
 
 const VERIFIER: &str = "e2e-raw-verifier-0123456789-0123456789-0123456789";
 
@@ -48,7 +50,7 @@ async fn raw_tokens(cloud: &Cloud, who: &GoogleUser) -> Value {
         .unwrap_or_else(|| panic!("no code in {to_app}"));
     let resp = http()
         .post(format!("{}/v1/auth/google/exchange", cloud.url))
-        .header("workdesk-protocol", "1")
+        .header("workdesk-protocol", PROTOCOL_VERSION.to_string())
         .json(&json!({ "code": code, "code_verifier": VERIFIER, "device_id": "raw", "device_name": "raw" }))
         .send()
         .await
@@ -60,7 +62,7 @@ async fn raw_tokens(cloud: &Cloud, who: &GoogleUser) -> Value {
 async fn get(cloud: &Cloud, path: &str, bearer: &str) -> (StatusCode, Value) {
     let resp = http()
         .get(format!("{}{path}", cloud.url))
-        .header("workdesk-protocol", "1")
+        .header("workdesk-protocol", PROTOCOL_VERSION.to_string())
         .bearer_auth(bearer)
         .send()
         .await
@@ -83,6 +85,7 @@ fn task_record(id: &str, workspace_id: &str, column_id: &str, title: &str) -> Sy
             "column_id": column_id, "title": title, "type_id": null, "source": "", "description": "",
             "sort_key": "V", "assignees": [], "created_at": 1, "updated_at": 1
         })),
+        fields: None,
         version: 99,
         // Newer than every version written so far (all machines of this process share one clock), so it would beat
         // X's versions in a last-writer-wins comparison. Not a far-future value: Y pulls this record and the shared
@@ -112,6 +115,7 @@ async fn accounts_are_isolated() {
     y.sync().await;
     let x_task = board::create_task(
         x.store(),
+        None,
         NewTask {
             title: "X's secret".into(),
             assignees: vec!["Xavier".into()],
@@ -121,6 +125,7 @@ async fn accounts_are_isolated() {
     .unwrap();
     let y_task = board::create_task(
         y.store(),
+        None,
         NewTask {
             title: "Y's own".into(),
             ..Default::default()
@@ -145,9 +150,10 @@ async fn accounts_are_isolated() {
     assert!(y.people().is_empty());
     assert!(x_records.iter().all(|r| r.workspace_id == xs.workspace_id));
 
-    // Y pushes records naming X's workspace: refused as a whole, nothing stored.
-    let y_pending = board::resolve_column(y.store(), "Pending").unwrap();
-    let x_pending = board::resolve_column(x.store(), "Pending").unwrap();
+    // Y pushes records naming X's workspace (neither Y's own nor a project Y is a member of): each is refused as
+    // `not_member`, and nothing is stored.
+    let y_pending = board::resolve_column(y.store(), None, "Pending").unwrap();
+    let x_pending = board::resolve_column(x.store(), None, "Pending").unwrap();
     for bad in [
         task_record(&x_task.id, &xs.workspace_id, &x_pending.id, "Hijacked"),
         SyncRecord {
@@ -157,20 +163,48 @@ async fn accounts_are_isolated() {
             data: Some(json!({ "name": "Hijacked", "created_at": 1, "updated_at": 1 })),
             ..task_record("", "", "", "")
         },
-        SyncRecord {
+    ] {
+        let resp = y
+            .client
+            .push_records(std::slice::from_ref(&bad))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp,
+            PushResponse {
+                refused: vec![PushRefused {
+                    entity: bad.entity.clone(),
+                    id: bad.id.clone(),
+                    workspace_id: xs.workspace_id.clone(),
+                    reason: "not_member".into(),
+                }],
+                ..Default::default()
+            }
+        );
+    }
+    // A workspaces record whose id is another workspace than its own is malformed: the whole push is refused.
+    let err = y
+        .client
+        .push_records(&[SyncRecord {
             entity: "workspaces".into(),
             id: xs.workspace_id.clone(),
             workspace_id: ys.workspace_id.clone(),
             data: Some(json!({ "name": "Hijacked", "created_at": 1, "updated_at": 1 })),
             ..task_record("", "", "", "")
-        },
-    ] {
-        let err = y.client.push_records(&[bad]).await.unwrap_err();
-        assert!(
-            matches!(err, ApiError::Validation { .. }),
-            "expected a validation error, got {err:?}"
-        );
-    }
+        }])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, ApiError::Validation { fields, .. } if fields.contains_key("records[0].id")),
+        "expected a validation error naming records[0].id, got {err:?}"
+    );
+    // Nor can Y pull X's workspace by naming it: it is no project of Y's.
+    let err = y
+        .client
+        .pull_workspace(Some(&xs.workspace_id), 0, 500)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "not_found", "{err:?}");
 
     // Y pushes X's task id (and a purge of X's person) under Y's own workspace: stored for Y only.
     let x_person = &x_task.assignees[0];
@@ -202,6 +236,7 @@ async fn accounts_are_isolated() {
     // An engine bound to X's database but given Y's session refuses to run and pushes nothing.
     let unsynced = board::create_task(
         x.store(),
+        None,
         NewTask {
             title: "X's unsynced secret".into(),
             ..Default::default()
@@ -214,10 +249,8 @@ async fn accounts_are_isolated() {
     let wrong = SyncEngine::new(&x.account_db(), &ys.workspace_id, y.client.clone()).unwrap();
     let err = wrong.sync_once().await.unwrap_err();
     assert_eq!(err.code(), "wrong_account", "{err}");
-    // Even when told X's workspace id, Y's session can't push X's rows: the server refuses them.
-    let lying = SyncEngine::new(&x.account_db(), &xs.workspace_id, y.client.clone()).unwrap();
-    let err = lying.sync_once().await.unwrap_err();
-    assert_eq!(err.code(), "server", "{err}");
+    // (An engine told X's workspace id but given Y's session: see
+    // `an_engine_given_another_accounts_session_refuses_to_run`.)
     assert_eq!(
         pull_all(&y.client).await,
         y_before,
@@ -253,6 +286,19 @@ async fn accounts_are_isolated() {
         "/v1/sync/pull?since=0&limit=500&user_id={}&workspace_id={}",
         ys.id, ys.workspace_id
     );
+    // Naming Y's workspace as the stream to pull: it is no project of X's, so `404`, and nothing of Y's.
+    let (status, body) = get(
+        &cloud,
+        &format!(
+            "/v1/sync/pull?since=0&limit=500&workspace={}",
+            ys.workspace_id
+        ),
+        access,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "not_found", "{body}");
+    assert!(body.get("records").is_none(), "{body}");
     for path in ["/v1/sync/pull?since=0&limit=500", y_query.as_str()] {
         let (status, body) = get(&cloud, path, access).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
@@ -273,7 +319,7 @@ async fn accounts_are_isolated() {
     // Refreshing X's session gives X's session again.
     let resp = http()
         .post(format!("{}/v1/auth/refresh", cloud.url))
-        .header("workdesk-protocol", "1")
+        .header("workdesk-protocol", PROTOCOL_VERSION.to_string())
         .json(&json!({ "refresh_token": refresh }))
         .send()
         .await
@@ -294,4 +340,68 @@ async fn accounts_are_isolated() {
 
     // Y's data is still Y's.
     assert_eq!(y.task(&y_task.id).title, "Y's own");
+}
+
+/// `docs/sync-protocol.md` → Sync cycle: an engine is bound to one account database **and** that account's session,
+/// and refuses to run (`wrong_account`) when the database's personal workspace is not the signed-in user's. Here it is
+/// told X's workspace id but holds Y's session. The engine checks the session's user against the database before
+/// any request, so nothing is pushed or pulled and X's pull cursor stays where it was. (Before that check, protocol 3
+/// only `refused` X's rows, and the pull read Y's stream and moved X's cursor past X's own records from another
+/// device; see LESSON-LEARNED.md.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_engine_given_another_accounts_session_refuses_to_run() {
+    let Some(cloud) = Cloud::start().await else {
+        return;
+    };
+    let (xu, yu) = (GoogleUser::new("xavier"), GoogleUser::new("yen"));
+    let mut y = Machine::new("Y", &cloud);
+    y.sign_in(&cloud, &yu, Import::No).await;
+    y.sync().await;
+    let (mut x1, mut x2) = two_machines(&cloud, &xu).await;
+    let xs = x1.user().clone();
+    let new_task = |m: &mut Machine, title: &str| {
+        board::create_task(
+            m.store(),
+            None,
+            NewTask {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    // X1 has a change waiting; then X2 and Y each push a task, in that order (Y's gets the greater server_seq).
+    let unsynced = new_task(&mut x1, "X1's unsynced change");
+    let from_x2 = new_task(&mut x2, "From X2");
+    x2.sync().await;
+    let from_y = new_task(&mut y, "From Y");
+    y.sync().await;
+    let x1_pending = x1.pending();
+    assert!(x1_pending > 0);
+    let y_before = pull_all(&y.client).await;
+
+    let lying = SyncEngine::new(&x1.account_db(), &xs.workspace_id, y.client.clone()).unwrap();
+    let result = lying.sync_once().await;
+    assert_eq!(
+        result.as_ref().err().map(|e| e.code()),
+        Some("wrong_account"),
+        "{result:?}"
+    );
+    assert_eq!(
+        pull_all(&y.client).await,
+        y_before,
+        "nothing reached Y's account"
+    );
+    assert_eq!(x1.pending(), x1_pending, "X1's change is still waiting");
+
+    // X1's own session afterwards: X1 gets every record of X's, its own change goes out, and nothing of Y's is here.
+    x1.sync().await;
+    x2.sync().await;
+    assert!(
+        x1.find_task(&from_x2.id).is_some(),
+        "X1 never pulled X2's task: its pull cursor was moved past it"
+    );
+    assert!(x2.find_task(&unsynced.id).is_some());
+    assert!(x1.find_task(&from_y.id).is_none());
+    assert_converged(&x1, &x2);
 }

@@ -38,6 +38,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     let (mut a, mut b) = two_machines(&cloud, &ada).await;
     let t1 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Synced one".into(),
             assignees: vec!["An".into()],
@@ -48,6 +49,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     .id;
     let t2 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Synced two".into(),
             column: Some("Done".into()),
@@ -62,6 +64,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     // Changes on A that are not synced yet when the user signs out.
     let t3 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Made just before signing out".into(),
             ..Default::default()
@@ -71,6 +74,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     .id;
     board::update_task(
         a.store(),
+        None,
         &t1,
         TaskPatch {
             title: Some("Renamed just before signing out".into()),
@@ -78,7 +82,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
         },
     )
     .unwrap();
-    board::delete_task(a.store(), &t2).unwrap();
+    board::delete_task(a.store(), None, &t2).unwrap();
     let pending = a.pending();
     assert!(pending >= 3, "{pending}");
     let account_board = a.board();
@@ -98,6 +102,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     // Something written to the local profile while signed out: it stays local.
     let local_only = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Local, while signed out".into(),
             ..Default::default()
@@ -146,6 +151,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     a.sign_out().await;
     board::update_task(
         b.store(),
+        None,
         &t3,
         TaskPatch {
             description: Some("Changed on B while A was signed out".into()),
@@ -155,6 +161,7 @@ async fn signing_out_and_in_again_loses_nothing_and_duplicates_nothing() {
     .unwrap();
     let t4 = board::create_task(
         b.store(),
+        None,
         NewTask {
             title: "Made on B while A was signed out".into(),
             ..Default::default()
@@ -197,6 +204,7 @@ async fn copying_local_data_again_never_brings_back_a_task_purged_in_the_account
     for title in ["Keep me", "Delete me for good"] {
         let t = board::create_task(
             a.store(),
+            None,
             NewTask {
                 title: title.into(),
                 ..Default::default()
@@ -211,8 +219,8 @@ async fn copying_local_data_again_never_brings_back_a_task_purged_in_the_account
     assert!(a.sign_in(&cloud, &ada, Import::Yes).await.asked_to_import);
     assert_eq!(a.sync().await.imported.expect("copied").tasks_copied, 2);
     // In the account, the task goes to the trash and is then deleted for good.
-    board::delete_task(a.store(), &purged).unwrap();
-    board::purge_task(a.store(), &purged).unwrap();
+    board::delete_task(a.store(), None, &purged).unwrap();
+    board::purge_task(a.store(), None, &purged).unwrap();
     a.sync().await;
     assert!(a.find_task(&purged).is_none());
 
@@ -260,10 +268,11 @@ async fn copying_the_same_local_data_again_never_duplicates_anything() {
     };
     let ada = GoogleUser::new("ada");
     let mut a = Machine::new("A", &cloud);
-    board::create_column(a.store(), "Review", None, None).unwrap();
+    board::create_column(a.store(), None, "Review", None, None).unwrap();
     for (title, column) in [("Local one", "Pending"), ("Local two", "Review")] {
         board::create_task(
             a.store(),
+            None,
             NewTask {
                 title: title.into(),
                 column: Some(column.into()),
@@ -275,13 +284,14 @@ async fn copying_the_same_local_data_again_never_duplicates_anything() {
     }
     let trashed = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Local trash".into(),
             ..Default::default()
         },
     )
     .unwrap();
-    board::delete_task(a.store(), &trashed.id).unwrap();
+    board::delete_task(a.store(), None, &trashed.id).unwrap();
     let local_ids = a.all_task_ids();
     assert_eq!(local_ids.len(), 3);
 

@@ -16,6 +16,7 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
     for title in ["Rename me", "Trash me", "B renames me"] {
         let t = board::create_task(
             a.store(),
+            None,
             NewTask {
                 title: title.into(),
                 ..Default::default()
@@ -33,6 +34,7 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
     // Local work goes on while the server is down.
     let t3 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Written offline".into(),
             assignees: vec!["An".into()],
@@ -43,6 +45,7 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
     .id;
     board::update_task(
         a.store(),
+        None,
         &t1,
         TaskPatch {
             title: Some("Renamed offline".into()),
@@ -50,9 +53,10 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
         },
     )
     .unwrap();
-    board::delete_task(a.store(), &t2).unwrap();
+    board::delete_task(a.store(), None, &t2).unwrap();
     board::update_task(
         b.store(),
+        None,
         &t4,
         TaskPatch {
             title: Some("Renamed offline on B".into()),
@@ -90,6 +94,7 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
     cloud.start_again(false).await;
     board::update_task(
         a.store(),
+        None,
         &t3,
         TaskPatch {
             description: Some("After the key change".into()),
@@ -106,6 +111,7 @@ async fn edits_made_while_the_server_is_down_sync_once_it_is_back() {
     cloud.stop().await;
     board::update_task(
         b.store(),
+        None,
         &t3,
         TaskPatch {
             title: Some("Edited on B just before an offline sign-out".into()),

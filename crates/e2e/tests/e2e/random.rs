@@ -79,13 +79,14 @@ fn random_change(m: &mut Machine, rng: &mut Rng, label: &str) -> Option<&'static
     let in_trash = (!trashed.is_empty()).then(|| rng.pick(&trashed));
     let s = m.store();
     let edit = |s: &mut workdesk_core::Store, t: &Task, patch: TaskPatch| {
-        made(board::update_task(s, &t.id, patch))
+        made(board::update_task(s, None, &t.id, patch))
     };
     match rng.below(18) {
         0 | 1 => {
             let n = rng.below(3);
             made(board::create_task(
                 s,
+                None,
                 NewTask {
                     title: format!("Task {label}"),
                     column: Some(rng.pick(&columns)),
@@ -129,18 +130,26 @@ fn random_change(m: &mut Machine, rng: &mut Rng, label: &str) -> Option<&'static
         7 => {
             let t = task.filter(|t| !t.deleted)?;
             let column = rng.pick(&columns);
-            made(board::move_task(s, &t.id, Some(&column), rng.position())).then_some("move task")
+            made(board::move_task(
+                s,
+                None,
+                &t.id,
+                Some(&column),
+                rng.position(),
+            ))
+            .then_some("move task")
         }
         8 => {
             let t = task.filter(|t| !t.deleted)?;
-            made(board::delete_task(s, &t.id)).then_some("trash task")
+            made(board::delete_task(s, None, &t.id)).then_some("trash task")
         }
-        9 => made(board::restore_task(s, &in_trash?.id)).then_some("restore task"),
-        10 => made(board::purge_task(s, &in_trash?.id)).then_some("purge task"),
+        9 => made(board::restore_task(s, None, &in_trash?.id)).then_some("restore task"),
+        10 => made(board::purge_task(s, None, &in_trash?.id)).then_some("purge task"),
         11 => {
             let (name, color) = (rng.pick(COLUMN_NAMES), rng.pick(COLORS));
             made(board::create_column(
                 s,
+                None,
                 name,
                 Some(color),
                 Some(rng.position()),
@@ -149,34 +158,35 @@ fn random_change(m: &mut Machine, rng: &mut Rng, label: &str) -> Option<&'static
         }
         12 => {
             let (column, name) = (rng.pick(&columns), rng.pick(COLUMN_NAMES));
-            made(board::rename_column(s, &column, name)).then_some("rename column")
+            made(board::rename_column(s, None, &column, name)).then_some("rename column")
         }
         13 => {
             let column = rng.pick(&columns);
-            made(board::move_column(s, &column, rng.position())).then_some("move column")
+            made(board::move_column(s, None, &column, rng.position())).then_some("move column")
         }
         14 => {
             let (gone, target) = (rng.pick(&columns), rng.pick(&columns));
-            (gone != target && made(board::delete_column(s, &gone, Some(&target))))
+            (gone != target && made(board::delete_column(s, None, &gone, Some(&target))))
                 .then_some("delete column")
         }
         15 => {
             let (column, color) = (rng.pick(&columns), rng.pick(COLORS));
-            made(board::set_column_color(s, &column, color)).then_some("recolour column")
+            made(board::set_column_color(s, None, &column, color)).then_some("recolour column")
         }
         16 => {
             let name = format!("Kind {}", rng.below(3));
-            made(board::create_type(s, &name, Some(rng.pick(COLORS)))).then_some("create type")
+            made(board::create_type(s, None, &name, Some(rng.pick(COLORS))))
+                .then_some("create type")
         }
         _ => {
             let ty = rng.pick(&types);
             if ty.is_empty() {
                 None
             } else if rng.below(2) == 0 {
-                made(board::delete_type(s, &ty)).then_some("delete type")
+                made(board::delete_type(s, None, &ty)).then_some("delete type")
             } else {
                 let name = format!("Kind {label}");
-                made(board::update_type(s, &ty, Some(&name), None)).then_some("rename type")
+                made(board::update_type(s, None, &ty, Some(&name), None)).then_some("rename type")
             }
         }
     }
@@ -226,6 +236,7 @@ async fn random_offline_changes_on_both_machines_converge_every_round() {
     for i in 0..4 {
         board::create_task(
             a.store(),
+            None,
             NewTask {
                 title: format!("Seed task {i}"),
                 assignees: names(&["An", "Bao"]),

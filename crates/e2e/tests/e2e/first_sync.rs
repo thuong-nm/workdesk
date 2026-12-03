@@ -110,22 +110,31 @@ async fn racing_first_syncs(b_pushes_first: bool) {
         "both machines saw an empty account: {report_a:?} {report_b:?}"
     );
     // The two seeds (workspace, 5 columns, 4 types) tie on the HLC: the server keeps the copy of the device with
-    // the greater id, whichever pushed first, and sends it back to the other one.
+    // the greater id, whichever pushed first. The first push is stored as it is. The second one wins every field
+    // when its device id is the greater (accepted), else none (the server answers with the stored copy: merged).
     let (first, second) = if b_pushes_first {
         ((&b, &report_b), (&a, &report_a))
     } else {
         ((&a, &report_a), (&b, &report_b))
     };
-    assert_eq!(first.1.rejected, 0, "{}: {:?}", first.0.name, first.1);
+    assert_eq!(
+        (first.1.accepted, first.1.merged, first.1.rejected),
+        (10, 0, 0),
+        "{}: {:?}",
+        first.0.name,
+        first.1
+    );
     let expected = if second.0.device_id() > first.0.device_id() {
-        0
+        (10, 0)
     } else {
-        10
+        (0, 10)
     };
     assert_eq!(
-        second.1.rejected, expected,
+        (second.1.accepted, second.1.merged, second.1.rejected),
+        (expected.0, expected.1, 0),
         "{}: {:?}",
-        second.0.name, second.1
+        second.0.name,
+        second.1
     );
 
     // A, B (then once more each): one board everywhere.
@@ -150,6 +159,7 @@ async fn racing_first_syncs(b_pushes_first: bool) {
     // And the board works: a task created on B lands in A's (same) Pending column.
     let t = board::create_task(
         b.store(),
+        None,
         NewTask {
             title: "After the race".into(),
             ..Default::default()
@@ -173,12 +183,29 @@ impl SyncTransport for PushesFail {
         Box::pin(async { Err(TransportError::Offline("the network dropped".into())) })
     }
 
-    fn pull(
-        &self,
+    fn pull<'a>(
+        &'a self,
+        workspace: Option<&'a str>,
         since: i64,
         limit: usize,
-    ) -> BoxFuture<'_, Result<PullResponse, TransportError>> {
-        self.0.pull(since, limit)
+    ) -> BoxFuture<'a, Result<PullResponse, TransportError>> {
+        self.0.pull(workspace, since, limit)
+    }
+
+    fn projects(&self) -> BoxFuture<'_, Result<workdesk_core::sync::ProjectList, TransportError>> {
+        self.0.projects()
+    }
+
+    fn register_project<'a>(
+        &'a self,
+        id: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<workdesk_core::sync::ServerProject, TransportError>> {
+        self.0.register_project(id, name)
+    }
+
+    fn user(&self) -> Option<workdesk_core::account::User> {
+        self.0.user()
     }
 }
 
@@ -197,7 +224,7 @@ async fn a_default_seeded_later_never_beats_an_edit_made_earlier() {
     assert_eq!(err.code(), "offline", "{err}");
     assert_default_board(&a);
     // Still offline, A renames a default column.
-    board::rename_column(a.store(), "Pending", "Inbox").unwrap();
+    board::rename_column(a.store(), None, "Pending", "Inbox").unwrap();
 
     // Later, B signs in to the still empty account and seeds it too: its defaults reach the server first.
     b.sign_in(&cloud, &ada, Import::No).await;
@@ -255,9 +282,10 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
     let mut b = Machine::new("B", &cloud);
     b.sign_in(&cloud, &ada, Import::No).await;
     assert!(b.sync().await.seeded);
-    let review = board::create_column(b.store(), "review", Some("orange"), None).unwrap();
+    let review = board::create_column(b.store(), None, "review", Some("orange"), None).unwrap();
     let from_b = board::create_task(
         b.store(),
+        None,
         NewTask {
             title: "From B".into(),
             column: Some("review".into()),
@@ -270,11 +298,12 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
     // A has used Workdesk without an account: "PENDING" (renamed), a "Review" column, a "Chore" type, people,
     // tasks (one in the trash).
     let mut a = Machine::new("A", &cloud);
-    board::rename_column(a.store(), "Pending", "PENDING").unwrap();
-    board::create_column(a.store(), "Review", None, None).unwrap();
-    board::create_type(a.store(), "Chore", Some("orange")).unwrap();
+    board::rename_column(a.store(), None, "Pending", "PENDING").unwrap();
+    board::create_column(a.store(), None, "Review", None, None).unwrap();
+    board::create_type(a.store(), None, "Chore", Some("orange")).unwrap();
     let l1 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Local one".into(),
             column: Some("PENDING".into()),
@@ -287,6 +316,7 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
     .unwrap();
     let l2 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Local two".into(),
             column: Some("Review".into()),
@@ -297,6 +327,7 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
     .unwrap();
     let l3 = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Local trash".into(),
             column: Some("Done".into()),
@@ -304,7 +335,7 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
         },
     )
     .unwrap();
-    board::delete_task(a.store(), &l3.id).unwrap();
+    board::delete_task(a.store(), None, &l3.id).unwrap();
     let local_before = a.board();
 
     let signed_in = a.sign_in(&cloud, &ada, Import::Yes).await;
@@ -357,10 +388,10 @@ async fn first_sign_in_copies_local_tasks_and_merges_columns_by_name() {
     // The local profile itself is untouched.
     let local = Store::open(&a.local_db()).unwrap();
     assert_eq!(
-        board::list_tasks(&local, &Default::default()).unwrap(),
+        board::list_tasks(&local, None, &Default::default()).unwrap(),
         local_before.tasks
     );
-    assert_eq!(board::list_trash(&local).unwrap(), local_before.trash);
+    assert_eq!(board::list_trash(&local, None).unwrap(), local_before.trash);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -370,10 +401,11 @@ async fn importing_into_a_new_account_merges_with_the_seeded_board() {
     };
     let ada = GoogleUser::new("ada");
     let mut a = Machine::new("A", &cloud);
-    let local_pending = board::resolve_column(a.store(), "Pending").unwrap();
-    board::create_column(a.store(), "Later", None, None).unwrap();
+    let local_pending = board::resolve_column(a.store(), None, "Pending").unwrap();
+    board::create_column(a.store(), None, "Later", None, None).unwrap();
     let t = board::create_task(
         a.store(),
+        None,
         NewTask {
             title: "Before the account".into(),
             ..Default::default()
