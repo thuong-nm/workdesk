@@ -50,7 +50,8 @@ The path stays the same across updates. Typical paths:
 
 | Platform | Command |
 |---|---|
-| Windows | `%LOCALAPPDATA%\Workdesk\workdesk.exe` |
+| Windows (installer) | `%LOCALAPPDATA%\Workdesk\workdesk.exe` |
+| Windows (Microsoft Store) | `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe`, the app's execution alias |
 | macOS | `/Applications/Workdesk.app/Contents/MacOS/workdesk` |
 | Linux | the AppImage file, e.g. `~/Applications/Workdesk-linux-x86_64.AppImage` |
 
@@ -115,7 +116,10 @@ The database is a single SQLite file in WAL mode:
 
 - Linux: `~/.local/share/io.github.thuongnm.workdesk/workdesk.db`
 - macOS: `~/Library/Application Support/io.github.thuongnm.workdesk/workdesk.db`
-- Windows: `%APPDATA%\io.github.thuongnm.workdesk\workdesk.db`
+- Windows (installer): `%APPDATA%\io.github.thuongnm.workdesk\workdesk.db`
+- Windows (Microsoft Store): `%LOCALAPPDATA%\Packages\<package family name>\LocalState\workdesk.db`. Windows
+  deletes this folder when you uninstall the app, and it is not shared with the installer copy: sign in to sync, or
+  close both and copy `workdesk.db`, to move your data.
 
 That file is the **local profile**, used while nobody is signed in; it is never synced. Each Google account that
 signs in on the computer gets its own database next to it, `accounts/<user id>/workdesk.db`, and `profile.json`

@@ -40,14 +40,20 @@ pub struct AppInfo {
 }
 
 /// How Claude starts the MCP server: this app's own executable with `--mcp`. Inside an AppImage the
-/// executable lives in a temporary mount, so the stable path is the AppImage file itself (`$APPIMAGE`).
+/// executable lives in a temporary mount, so the stable path is the AppImage file itself (`$APPIMAGE`). The
+/// Microsoft Store copy lives in a folder named after its version, so Claude starts it through the package's
+/// execution alias (`alias`, DECISIONS D86).
 pub fn mcp_launch(
+    alias: Option<std::path::PathBuf>,
     appimage: Option<std::ffi::OsString>,
     exe: Option<std::path::PathBuf>,
 ) -> McpLaunch {
-    let command = appimage
-        .filter(|p| !p.is_empty())
-        .map(std::path::PathBuf::from)
+    let command = alias
+        .or_else(|| {
+            appimage
+                .filter(|p| !p.is_empty())
+                .map(std::path::PathBuf::from)
+        })
         .or(exe)
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "workdesk".into());
@@ -77,7 +83,11 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         db_path: state.db_path().map(|p| p.display().to_string()),
-        mcp: mcp_launch(appimage, std::env::current_exe().ok()),
+        mcp: mcp_launch(
+            workdesk_core::packaged::execution_alias(),
+            appimage,
+            std::env::current_exe().ok(),
+        ),
         platform: platform(),
     }
 }
@@ -89,6 +99,7 @@ mod tests {
     #[test]
     fn appimage_path_wins_over_the_temporary_mount() {
         let l = mcp_launch(
+            None,
             Some("/home/me/Apps/Workdesk.AppImage".into()),
             Some("/tmp/.mount_WorkdXYZ/usr/bin/workdesk".into()),
         );
@@ -96,13 +107,32 @@ mod tests {
         assert_eq!(l.args, ["--mcp"]);
         let l = mcp_launch(
             None,
+            None,
             Some("/Applications/Workdesk.app/Contents/MacOS/workdesk".into()),
         );
         assert_eq!(
             l.command,
             "/Applications/Workdesk.app/Contents/MacOS/workdesk"
         );
-        let l = mcp_launch(Some("".into()), Some("C:\\Workdesk\\workdesk.exe".into()));
+        let l = mcp_launch(
+            None,
+            Some("".into()),
+            Some("C:\\Workdesk\\workdesk.exe".into()),
+        );
         assert_eq!(l.command, "C:\\Workdesk\\workdesk.exe");
+    }
+
+    #[test]
+    fn the_store_copy_is_started_through_its_execution_alias() {
+        let l = mcp_launch(
+            Some("C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\workdesk.exe".into()),
+            None,
+            Some("C:\\Program Files\\WindowsApps\\Workdesk_1.0.0.0_x64__abc\\workdesk.exe".into()),
+        );
+        assert_eq!(
+            l.command,
+            "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\workdesk.exe"
+        );
+        assert_eq!(l.args, ["--mcp"]);
     }
 }

@@ -8,6 +8,7 @@ pub mod account;
 pub mod board;
 mod error;
 pub mod notes;
+pub mod packaged;
 pub mod profile;
 pub mod projects;
 pub mod search;

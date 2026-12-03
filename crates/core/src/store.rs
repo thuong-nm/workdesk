@@ -9,7 +9,8 @@ use rusqlite_migration::{Migrations, M};
 use crate::sync::Suppression;
 use crate::{Error, Result};
 
-/// The app identifier: names the data folder (the same one Tauri's `app_data_dir` uses).
+/// The app identifier: names the data folder (the same one Tauri's `app_data_dir` uses), except in the Microsoft
+/// Store copy (see `os_data_dir`).
 pub const APP_ID: &str = "io.github.thuongnm.workdesk";
 /// File name of the database inside the data folder.
 pub const DB_FILE_NAME: &str = "workdesk.db";
@@ -38,15 +39,20 @@ pub const MIGRATION_SOURCES: &[&str] = &[
 
 /// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
 /// That is `accounts/<user id>/workdesk.db` in the data folder when `profile.json` names a signed-in account, else
-/// the local database: `$WORKDESK_DB` if set, else `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db`
-/// (Linux `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`). The data folder is
-/// the parent of `$WORKDESK_DB` when that is set.
+/// the local database: `$WORKDESK_DB` if set, else `workdesk.db` in the data folder (`os_data_dir`). The data folder
+/// is the parent of `$WORKDESK_DB` when that is set.
 pub fn default_db_path() -> Result<PathBuf> {
     crate::profile::active_db_path()
 }
 
-/// `<OS data dir>/io.github.thuongnm.workdesk`: the data folder when `$WORKDESK_DB` is not set.
+/// The data folder when `$WORKDESK_DB` is not set: `<OS data dir>/io.github.thuongnm.workdesk` (Linux
+/// `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`), except in the Microsoft
+/// Store copy, which uses its package's `LocalState` folder because Windows hides the files a packaged app creates
+/// under `%APPDATA%` ([`crate::packaged`], DECISIONS D85).
 pub(crate) fn os_data_dir() -> Result<PathBuf> {
+    if let Some(dir) = crate::packaged::local_state_dir() {
+        return Ok(dir);
+    }
     let base = dirs::data_dir().ok_or_else(|| {
         Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,

@@ -1,7 +1,8 @@
 //! Profiles and files (`docs/sync-protocol.md` → Client rules → Profiles and files).
 //!
 //! Everything lives in the **data folder**: the parent folder of `$WORKDESK_DB` when that is set, else
-//! `<OS data dir>/io.github.thuongnm.workdesk/`.
+//! `<OS data dir>/io.github.thuongnm.workdesk/` (the package's `LocalState` folder in the Microsoft Store copy,
+//! DECISIONS D85).
 //!
 //! - `workdesk.db` (or `$WORKDESK_DB`): the **local** profile, used when nobody is signed in. Never synced.
 //! - `accounts/<user id>/workdesk.db`: one database per account that signed in on this device.

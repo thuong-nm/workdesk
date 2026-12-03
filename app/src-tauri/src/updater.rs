@@ -2,8 +2,9 @@
 //! background (minisign, public key in `tauri.conf.json`, `requireSignedVersion`), install it when the user
 //! agrees, then restart.
 //!
-//! Only installed builds can replace themselves (Windows NSIS, macOS .app, Linux AppImage); development builds
-//! and a bare binary report `supported: false` and never touch the network.
+//! Only installed builds can replace themselves (Windows NSIS, macOS .app, Linux AppImage); development builds,
+//! a bare binary and the Microsoft Store copy (which the Store updates, DECISIONS D84) report `supported: false` and
+//! never touch the network.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -126,9 +127,18 @@ fn friendly(e: tauri_plugin_updater::Error) -> UpdateError {
     UpdateError(msg)
 }
 
-/// Whether this build can update itself. `bundled` = an installer type was baked in by the bundler.
-pub fn support_for(current_version: String, debug: bool, bundled: bool) -> UpdateSupport {
-    let reason = if debug {
+/// Whether this build can update itself. `store` = runs from the Microsoft Store package; `bundled` = an installer
+/// type was baked in by the bundler. The Store copy never runs our updater: the NSIS installer it downloads would
+/// install a second copy next to the Store one.
+pub fn support_for(
+    current_version: String,
+    debug: bool,
+    store: bool,
+    bundled: bool,
+) -> UpdateSupport {
+    let reason = if store {
+        Some("Workdesk from the Microsoft Store is updated by the Store.".to_string())
+    } else if debug {
         Some("Development builds don't update themselves.".to_string())
     } else if !bundled {
         Some(
@@ -150,6 +160,7 @@ pub fn support<R: Runtime>(app: &AppHandle<R>) -> UpdateSupport {
     support_for(
         app.package_info().version.to_string(),
         cfg!(debug_assertions),
+        workdesk_core::packaged::is_packaged(),
         tauri::utils::platform::bundle_type().is_some(),
     )
 }
@@ -307,11 +318,19 @@ mod tests {
 
     #[test]
     fn only_installed_release_builds_update() {
-        assert!(support_for("0.1.0".into(), false, true).supported);
-        let dev = support_for("0.1.0".into(), true, true);
+        assert!(support_for("0.1.0".into(), false, false, true).supported);
+        let dev = support_for("0.1.0".into(), true, false, true);
         assert!(!dev.supported && dev.reason.unwrap().contains("Development"));
-        let bare = support_for("0.1.0".into(), false, false);
+        let bare = support_for("0.1.0".into(), false, false, false);
         assert!(!bare.supported && bare.reason.unwrap().contains("installer"));
+    }
+
+    #[test]
+    fn the_store_copy_is_updated_by_the_store() {
+        for (debug, bundled) in [(false, true), (false, false), (true, true)] {
+            let s = support_for("1.0.0".into(), debug, true, bundled);
+            assert!(!s.supported && s.reason.unwrap().contains("Microsoft Store"));
+        }
     }
 
     #[test]
