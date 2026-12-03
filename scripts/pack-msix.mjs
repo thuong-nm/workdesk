@@ -60,6 +60,10 @@ const packageVersion = `${parts.join('.')}.0`;
 // --- 2. Layout ---
 const template = fs.readFileSync(path.join(root, 'app', 'msix', 'AppxManifest.xml'), 'utf8');
 if (!template.includes('{{VERSION}}')) fail('app/msix/AppxManifest.xml has no {{VERSION}} placeholder.');
+// makepri only says "Appx manifest not found or is invalid" for a malformed manifest; this is the easy mistake.
+for (const [, comment] of template.matchAll(/<!--([\s\S]*?)-->/g)) {
+  if (comment.includes('--')) fail('app/msix/AppxManifest.xml: an XML comment cannot contain "--".');
+}
 const manifest = template.replaceAll('{{VERSION}}', packageVersion);
 if (manifest.includes('Publisher="CN=Workdesk Development"')) {
   const msg =
@@ -146,7 +150,15 @@ function sdkTool(name) {
   return fail(`${name}.exe not found: install the Windows SDK, or set WINDOWS_SDK_BIN to the folder that holds it.`);
 }
 
-const run = (tool, args) => execFileSync(tool, args, { stdio: 'inherit' });
+// Quiet unless a tool fails; makepri writes UTF-16.
+function run(tool, args) {
+  try {
+    execFileSync(tool, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    const text = (b) => (b?.includes(0) ? b.toString('utf16le') : (b?.toString() ?? ''));
+    fail(`${path.basename(tool)} ${args[0]} failed:\n${text(e.stdout)}${text(e.stderr)}`);
+  }
+}
 const makepri = sdkTool('makepri');
 const makeappx = sdkTool('makeappx');
 const priconfig = path.join(out, 'priconfig.xml');

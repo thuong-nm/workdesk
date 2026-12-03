@@ -7,8 +7,8 @@
   Product management → Product identity; DisplayName must be the name reserved there. Until they are filled in,
   the development identity below builds a package that installs for testing only (the Store rejects it).
 
-  The alias "workdesk.exe" is how Claude starts the MCP server (`workdesk.exe --mcp`); it must match
-  workdesk_core::msix::EXECUTION_ALIAS.
+  The alias "workdesk.exe" is how Claude starts the MCP server (the alias with the mcp flag); it must match
+  workdesk_core::msix::EXECUTION_ALIAS. No double hyphen may appear in an XML comment.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
