@@ -17,6 +17,18 @@ Entry format:
 
 ---
 
+## 2026-12-03 — The Store manifest's protocol used an attribute makeappx refuses (fix after a4b0c1e)
+
+- **Symptom:** MSIX run 47147790221 (started by hand on the branch, before any release) failed in makeappx: "The
+  attribute 'Parameters' on the element '{…/uap/windows10}Protocol' is not defined in the DTD/Schema".
+- **Root cause:** a packaged desktop app passes the link on its command line with `Parameters`, which exists on
+  `uap3:Protocol`, not on `uap:Protocol`.
+- **Fix:** `packaging/msix/AppxManifest.xml` declares `<uap3:Extension Category="windows.protocol">` with
+  `<uap3:Protocol Name="workdesk" Parameters="&quot;%1&quot;" />`.
+- **Verified by:** MSIX run 47152276904 packed the package. Installing it and opening a `workdesk://` link on Windows
+  was not tried.
+- **Lesson:** a manifest change can only be checked by makeappx: run the MSIX workflow on the branch before tagging.
+
 ## 2026-12-03 — Protocol 4 made the header "+4" acceptable (36f635c)
 
 - **Symptom:** CI run 47144263461 failed `protocol::tests::supported_range` (`crates/server/src/protocol.rs`):
