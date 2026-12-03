@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Microsoft Store package of Workdesk (DECISIONS D84-D87). scripts/package-msix.ps1 fills in @VERSION@ (the
+  Cargo version + ".0") and packs this with workdesk.exe and Assets\ (made by scripts/msix-assets.mjs).
+  Identity Name, Publisher and PublisherDisplayName must be copied exactly from Partner Center → Product
+  management → Product identity; they are public (every package carries them), not secrets.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop rescap">
+
+  <Identity
+    Name="ThuongNguyenManh.WorkDesk"
+    Publisher="CN=21097BA7-A63F-4C11-A095-9EC2D614F484"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Work Desk</DisplayName>
+    <PublisherDisplayName>Thuong Nguyen Manh</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <!-- Windows 10 2004 and later: every supported Windows 10 (22H2) and Windows 11. WebView2 must be installed
+       (it is on Windows 11 and on up-to-date Windows 10); a package can't run its bootstrapper. -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <!-- One language, so the Store needs one listing (English). The interface still follows the system language. -->
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Workdesk" Executable="workdesk.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Work Desk"
+        Description="Offline kanban board and Markdown notes"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png"
+          ShortName="Work Desk" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- `workdesk.exe` on PATH (%LOCALAPPDATA%\Microsoft\WindowsApps): the path Claude starts the MCP server
+             with, which survives Store updates (D86). -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="workdesk.exe"
+                        EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="workdesk.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <!-- A Win32 (Tauri) app runs at medium integrity, which needs this restricted capability. -->
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

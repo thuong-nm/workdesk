@@ -1,0 +1,68 @@
+name: MSIX
+
+# Builds the Microsoft Store package of Workdesk (DECISIONS D84) on Windows, as a workflow artifact
+# `workdesk-msix-<version>`, never as release assets:
+#   Workdesk_<version>_x64.msix       unsigned: the file to upload to Partner Center (the Store signs it)
+#   Workdesk_<version>_x64.test.msix  the same, signed with a throwaway self-signed certificate, to try it first
+#   workdesk-test.cer                 that certificate: import it into Cert:\LocalMachine\TrustedPeople, then open
+#                                     the .test.msix
+# Runs for every release tag, and by hand (Actions → MSIX → Run workflow) on any branch, tag or commit. Needs no
+# secret. Steps and checks: RELEASING.md → Microsoft Store.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag, branch or commit to package (empty = the branch selected above)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  msix:
+    name: Build the MSIX
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # pnpm version: "packageManager" in package.json (the action refuses a different `version` input).
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msix
+      - run: pnpm install --frozen-lockfile
+      # The bare executable: no installer and no updater artifacts, so no signing key. tauri.conf.json's
+      # beforeBuildCommand builds the UI first.
+      - name: Build workdesk.exe
+        working-directory: app
+        run: pnpm tauri build --no-bundle
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package-msix.ps1 -TestCopy
+      - name: Read the package version
+        id: version
+        shell: pwsh
+        run: |
+          $name = (Get-ChildItem target\msix\Workdesk_*_x64.msix).Name
+          "version=$($name -replace '^Workdesk_(.+)_x64\.msix$', '$1')" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workdesk-msix-${{ steps.version.outputs.version }}
+          path: |
+            target/msix/*.msix
+            target/msix/workdesk-test.cer
+          if-no-files-found: error
+          retention-days: 30

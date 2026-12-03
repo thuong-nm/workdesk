@@ -176,6 +176,41 @@ the installed binary. On Windows the NSIS updater closes running Workdesk proces
 the files can be replaced; Claude reconnects to the MCP server when it is restarted (or restart Claude). On macOS
 and Linux the running MCP process keeps the old binary until it is restarted.
 
+## Microsoft Store
+
+Windows users can also get Workdesk from the Microsoft Store ("Work Desk"), as an MSIX package (DECISIONS
+D84–D87). The Store signs and updates that copy, so its own updater is off. The NSIS installer above stays for
+computers without the Store.
+
+| File | Purpose |
+|---|---|
+| `packaging/msix/AppxManifest.xml` | The package manifest. `Name`, `Publisher` and `PublisherDisplayName` are copied exactly from Partner Center → Product management → Product identity; `@VERSION@` is filled in by the script |
+| `packaging/msix/Assets/` | Package images, made from `app-icon.svg` by `node scripts/msix-assets.mjs` (run it again after changing the icon) |
+| `packaging/msix/listing/app-tile-300.png` | The 1:1 Store logo, uploaded by hand in the Store listing |
+| `scripts/package-msix.ps1` | Lays out the package, runs `makepri` and `makeappx` (Windows SDK) |
+| `.github/workflows/msix.yml` | Builds the package on Windows for every `v*` tag, and by hand (Actions → MSIX → Run workflow) |
+
+The workflow's artifact `workdesk-msix-<version>` holds the unsigned `Workdesk_<version>_x64.msix` to upload, and
+`Workdesk_<version>_x64.test.msix` with `workdesk-test.cer` to try first. On a Windows machine with the Windows SDK
+the same is `pnpm --dir app tauri build --no-bundle`, then `./scripts/package-msix.ps1 -TestCopy` (output in
+`target\msix\`). The package version is the Cargo version followed by `.0`; it must be higher than the version
+already in the Store, and pre-releases can't be packaged.
+
+Before each submission, try the test copy:
+
+1. As administrator: `Import-Certificate -FilePath workdesk-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`,
+   then open `Workdesk_<version>_x64.test.msix`.
+2. Settings → About says the Store updates Workdesk and shows the database under
+   `%LOCALAPPDATA%\Packages\<package family name>\LocalState\`, which File Explorer opens.
+3. Settings → Claude shows `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe --mcp`; Claude Code or Claude Desktop
+   configured with it lists the board, and a task Claude creates shows up in the window.
+4. Signing in with Google survives a restart of the app.
+5. Uninstall the test copy before installing from the Store: both have the same identity but different signatures.
+
+To submit: Partner Center → Work Desk → **Update** (a new submission copied from the last one) → Packages: upload
+the unsigned `.msix` and remove the old one → Store listings: **What's new** from the release notes, as plain text
+of at most 1,500 characters → Submit. Certification takes up to three business days.
+
 ## Notes
 
 - Installers are not code-signed with an OS certificate yet: Windows SmartScreen ("More info → Run anyway") and
