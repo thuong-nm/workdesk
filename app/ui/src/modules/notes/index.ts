@@ -13,5 +13,5 @@ export const notesModule: ModuleDef = {
   Component: NotesModule,
   onDataChanged: () => void useNotes.getState().reload(),
   onProfileChanged: () => useNotes.getState().resetForProfile(),
-  trash: notesTrash,
+  trash: [notesTrash],
 };

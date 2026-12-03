@@ -108,6 +108,8 @@ pub fn run() {
             commands::board::board_move_field,
             commands::board::board_delete_field,
             commands::board::board_restore_field,
+            commands::board::board_purge_field,
+            commands::board::board_list_field_trash_all,
             commands::board::board_set_field_value,
             commands::projects::projects_list,
             commands::projects::projects_current,

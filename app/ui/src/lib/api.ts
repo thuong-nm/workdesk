@@ -356,6 +356,14 @@ export interface TrashedTask {
   /** ms epoch: when it went to the trash (on whichever device did it). */
   trashedAt: number;
 }
+/** A custom field in the trash of any board; pass `board.id` as `project` to restore or purge it. */
+export interface TrashedField {
+  /** `deleted: true`. */
+  field: Field;
+  board: TrashBoard;
+  /** ms epoch: when it went to the trash (on whichever device did it). */
+  trashedAt: number;
+}
 
 export type ApiErrorCode =
   | 'not_found'
@@ -498,9 +506,14 @@ export const api = {
   boardCreateField: (input: NewField) => call<Field>('board_create_field', { input }),
   boardUpdateField: (field: string, changes: FieldChanges) => call<Field>('board_update_field', { field, changes }),
   boardMoveField: (field: string, position: Position) => call<Field>('board_move_field', { field, position }),
-  /** Soft delete: the values stay and come back with `boardRestoreField`. */
+  /** To the trash: the values stay and come back with `boardRestoreField`. */
   boardDeleteField: (field: string) => call<unknown>('board_delete_field', { field }),
-  boardRestoreField: (field: string) => call<unknown>('board_restore_field', { field }),
+  /** `project`: the board the field is in (`TrashedField.board.id`); omitted = the current board. */
+  boardRestoreField: (field: string, project?: string) => call<Field>('board_restore_field', withProject({ field }, project)),
+  /** Only from the trash; every task's value of it goes too. `project` as for `boardRestoreField`. */
+  boardPurgeField: (field: string, project?: string) => call<null>('board_purge_field', withProject({ field }, project)),
+  /** The trashed fields of every board (the personal one and each project), newest `trashedAt` first. */
+  boardListFieldTrashAll: () => call<TrashedField[]>('board_list_field_trash_all'),
   /** Resolves with the stored value (null = empty). */
   boardSetFieldValue: (task: string, field: string, value: FieldValue, project?: string) =>
     call<FieldValue>('board_set_field_value', withProject({ task, field, value }, project)),

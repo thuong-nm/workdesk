@@ -626,6 +626,14 @@ were left: the project icon stays on My Board only (D90 — on a project's own b
 icon), and the custom fields marked "Show on card", which the user's sketch did not place, go between the source and
 the last row, so the setting keeps working.
 
+**D96 — A deleted custom field goes to the Trash.** Asked by the user, replacing Settings → Board → Fields →
+"Deleted fields". The Trash view gets a "Fields" kind (a module may now register several trash sources): a field is
+listed with its board and the time its `deleted` flag was stamped, like a task; Restore brings it back with its
+values (refused, with the reason, when another field took its name or the board is full), and Delete forever purges
+it and every task's value of it (`board_purge_field`), with the shared-project warning tasks have. No protocol
+change: purging a field and its values was already part of protocol 3 (`docs/sync-protocol.md` → Entities). The MCP
+server still has no tool to delete a field, so it gets none to purge one.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

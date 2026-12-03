@@ -125,8 +125,10 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `board_create_field` | `{ input: NewField }` | `Field` (at the end); `invalid` past 50 fields or for a name already used |
 | `board_update_field` | `{ field, changes: FieldChanges }` | `Field`; `invalid` for a name already used |
 | `board_move_field` | `{ field, position: Position }` | `Field` |
-| `board_delete_field` | `{ field }` | `Field` (`deleted: true`). Soft delete: the field disappears from tasks' `values`, its values are kept |
-| `board_restore_field` | `{ field }` | `Field`: the field (at the end) and its values are back; `invalid` when another field took its name or the board is full |
+| `board_delete_field` | `{ field }` | `Field` (`deleted: true`). To the trash: the field disappears from tasks' `values`, its values are kept |
+| `board_restore_field` | `{ field, project? }` | `Field`: the field (at the end) and its values are back; `invalid` when another field took its name or the board is full |
+| `board_purge_field` | `{ field, project? }` | `null`: a field in the trash and every task's value of it are deleted for good; `invalid` when it is not in the trash |
+| `board_list_field_trash_all` | — | `TrashedField[]`: the trashed fields of every board, see [Trash](#trash) |
 | `board_set_field_value` | `{ task, field, value: FieldValue, project? }` | `FieldValue` (stored value; `null` clears) |
 | `board_list_task_updates` | `{ task, project? }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out) |
 | `board_add_task_update` | `{ task, at?: number /* default now */, text, project? }` | `TaskUpdate` |
@@ -343,8 +345,9 @@ Event:
 
 ## Trash
 
-The UI's Trash view lists what is in the trash across the whole open database: the board tasks of every board (the
-personal board and every project) and the notes, newest trashed first, filtered by kind and by text.
+The UI's Trash view lists what is in the trash across the whole open database: the board tasks and the custom fields
+of every board (the personal board and every project) and the notes, newest trashed first, filtered by kind and by
+text.
 
 ```ts
 interface TrashBoard { id: string; name: string; personal: boolean; role: Role }
@@ -353,6 +356,11 @@ interface TrashedTask {
   board: TrashBoard;   // the board it is in; pass board.id as `project` to act on it
   trashedAt: number;   // ms: when it went to the trash
 }
+interface TrashedField {
+  field: Field;        // deleted: true
+  board: TrashBoard;
+  trashedAt: number;   // ms: the stamp of its `deleted` flag, as for tasks (else its updatedAt)
+}
 ```
 
 | Command | Arguments | Returns |
@@ -360,7 +368,9 @@ interface TrashedTask {
 | `board_list_trash_all` | — | `TrashedTask[]`, newest `trashedAt` first (ties: by task id). Local profile: the personal board only |
 | `board_restore_task` | `{ task, project? }` | `Task`: back at the top of its column (of the board's default column when its column is gone) |
 | `board_purge_task` | `{ task, project? }` | `null` |
-| `board_empty_trash` | `{ project? }` | `number` removed: that one board's trash |
+| `board_empty_trash` | `{ project? }` | `number` removed: that one board's trash (tasks only) |
+| `board_list_field_trash_all` | — | `TrashedField[]`, newest `trashedAt` first (ties: by field id) |
+| `board_restore_field` / `board_purge_field` | `{ field, project? }` | see Commands → board. Purging a field purges every task's value of it (each value a purge record of its own) |
 | `notes_list_trash` | — | `Note[]` (notes live on the personal board only) |
 | `notes_restore` / `notes_purge` / `notes_empty_trash` | see Commands → notes | unchanged |
 

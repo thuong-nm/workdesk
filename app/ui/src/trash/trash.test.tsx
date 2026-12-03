@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { TrashedTask } from '@/lib/api';
+import type { TrashedField, TrashedTask } from '@/lib/api';
 
 vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 
@@ -177,6 +177,41 @@ describe('trash view', () => {
     act(() => mocks.dataChangedHandler!());
     await waitFor(() => expect(titles()).toEqual(['Viết tài liệu', 'Banner khuyến mãi cũ', 'Old draft']));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('lists the deleted custom fields of every board under their own chip; restores and purges them on their board', async () => {
+    const field = (id: string, name: string, board: TrashedField['board'], ago: number, options: string[] = []): TrashedField => ({
+      field: {
+        ...fx.fields[0],
+        id,
+        name,
+        kind: options.length ? 'select' : 'number',
+        options: options.map((o, i) => ({ id: `o${i}`, name: o, color: 'blue' })),
+        deleted: true,
+      },
+      board,
+      trashedAt: now - ago,
+    });
+    mockApi.boardListFieldTrashAll.mockResolvedValue([field('f-mood', 'Mood', personal, 3_000, ['Happy', 'Tired']), field('f-pts', 'Points', web, 7_000)]);
+    await openTrash();
+    expect(titles()).toEqual(['Viết tài liệu', 'Mood', 'Banner khuyến mãi cũ', 'Points', 'Old draft']);
+    expect(chip(/^Fields/)).toHaveAccessibleName('Fields, 2');
+    fireEvent.click(chip(/^Fields/));
+    expect(titles()).toEqual(['Mood', 'Points']);
+    const rows = within(list()).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Select field. Options: Happy, Tired.');
+    expect(rows[1]).toHaveTextContent('Website relaunch');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Mood' }));
+    await waitFor(() => expect(mockApi.boardRestoreField).toHaveBeenCalledWith('f-mood', 'w-me'));
+    await waitFor(() => expect(titles()).toEqual(['Points']));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Points forever' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “Points” forever?' });
+    expect(dialog).toHaveTextContent('shared project “Website relaunch”');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+    await waitFor(() => expect(mockApi.boardPurgeField).toHaveBeenCalledWith('f-pts', 'w-web'));
+    await waitFor(() => expect(screen.queryByText('Points')).toBeNull());
   });
 
   it('says so when the trash is empty', async () => {

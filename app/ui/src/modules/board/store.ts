@@ -96,8 +96,6 @@ export interface BoardState {
   shown: Record<string, number>;
   /** Custom fields of the board, in order (active ones). */
   fields: Field[];
-  /** Soft-deleted fields (Settings → Fields → Deleted fields). */
-  deletedFields: Field[];
   /** Set when the fields could not be loaded (the board works without them). */
   fieldsError: string | null;
   /** Detail panel. */
@@ -181,7 +179,6 @@ export interface BoardState {
   updateField: (id: string, changes: FieldChanges) => Promise<boolean>;
   moveField: (id: string, orderedIds: string[]) => Promise<void>;
   deleteField: (id: string) => Promise<void>;
-  restoreField: (id: string) => Promise<void>;
   /** Optimistic; `null` (or "" / []) clears it. Resolves false when it was not saved (shown as a toast). */
   setFieldValue: (taskId: string, fieldId: string, value: FieldValue) => Promise<boolean>;
 
@@ -200,11 +197,11 @@ export const sortUpdates = (list: TaskUpdate[]) => [...list].sort((a, b) => b.at
 
 const EMPTY_FILTER: BoardFilter = { text: '', taskType: '', assignee: '', project: '' };
 
-/** `board_list_fields(includeDeleted)` → active and deleted fields; null when it failed (the board still loads). */
-async function fetchFields(): Promise<{ fields: Field[]; deletedFields: Field[]; fieldsError: string | null } | { fieldsError: string }> {
+/** `board_list_fields` → the active fields (deleted ones are in the Trash); an error when it failed (the board still loads). */
+async function fetchFields(): Promise<{ fields: Field[]; fieldsError: string | null } | { fieldsError: string }> {
   try {
-    const all = (await api.boardListFields(true)) ?? [];
-    return { fields: all.filter((f) => !f.deleted), deletedFields: all.filter((f) => f.deleted), fieldsError: null };
+    const fields = (await api.boardListFields(false)) ?? [];
+    return { fields, fieldsError: null };
   } catch (e) {
     return { fieldsError: errorMessage(e) };
   }
@@ -450,7 +447,6 @@ export const useBoard = create<BoardState>((set, get) => {
     columnLimits: readColumnLimits(),
     shown: {},
     fields: [],
-    deletedFields: [],
     fieldsError: null,
     selectedId: null,
     selected: null,
@@ -894,24 +890,9 @@ export const useBoard = create<BoardState>((set, get) => {
     deleteField: async (id) => {
       try {
         await api.boardDeleteField(id);
-        set((s) => {
-          const gone = s.fields.find((f) => f.id === id);
-          return {
-            fields: s.fields.filter((f) => f.id !== id),
-            deletedFields: gone ? [...s.deletedFields, { ...gone, deleted: true }] : s.deletedFields,
-          };
-        });
+        set((s) => ({ fields: s.fields.filter((f) => f.id !== id) }));
       } catch (e) {
         toastError(S.fields.deleteFailed, e);
-      }
-    },
-    restoreField: async (id) => {
-      try {
-        await api.boardRestoreField(id);
-        // Back in its place, with its values on the tasks.
-        await Promise.all([get().loadFields(), get().reloadTasks()]);
-      } catch (e) {
-        toastError(S.fields.restoreFailed, e);
       }
     },
     setFieldValue: async (taskId, fieldId, value) => {

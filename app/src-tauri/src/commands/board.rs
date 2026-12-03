@@ -163,38 +163,49 @@ pub async fn board_list_trash_all(state: State<'_, AppState>) -> CmdResult<Vec<T
     state.with(list_trash_all)
 }
 
-/// The trash of every board (personal first, then the projects), newest trashed first. A project that disappears
-/// while it is read (a sync on another connection removed it) is left out rather than failing the whole list.
+/// The trash of every board (personal first, then the projects), newest trashed first.
 fn list_trash_all(s: &mut Store) -> workdesk_core::Result<Vec<TrashedTask>> {
     let mut out = Vec::new();
-    for p in projects::list_projects(s)? {
-        let (tasks, at) = match board::list_trash(s, Some(&p.id))
-            .and_then(|tasks| Ok((tasks, board::trashed_at(s, Some(&p.id))?)))
-        {
-            Ok(found) => found,
-            Err(Error::NotFound {
-                kind: "project", ..
-            }) => continue,
-            Err(e) => return Err(e),
-        };
-        let board = TrashBoard {
-            id: p.id,
-            name: p.name,
-            personal: p.personal,
-            role: p.role,
-        };
+    for_each_board(s, |s, board| {
+        let tasks = board::list_trash(s, Some(&board.id))?;
+        let at = board::trashed_at(s, Some(&board.id))?;
         out.extend(tasks.into_iter().map(|task| TrashedTask {
             trashed_at: at.get(&task.id).copied().unwrap_or(task.updated_at),
             board: board.clone(),
             task,
         }));
-    }
+        Ok(())
+    })?;
     out.sort_by(|a, b| {
         b.trashed_at
             .cmp(&a.trashed_at)
             .then_with(|| a.task.id.cmp(&b.task.id))
     });
     Ok(out)
+}
+
+/// Runs `f` on every board of the open database (personal first, then the projects). A project that disappears
+/// while it is read (a sync on another connection removed it) is left out rather than failing the whole list.
+fn for_each_board(
+    s: &mut Store,
+    mut f: impl FnMut(&mut Store, &TrashBoard) -> workdesk_core::Result<()>,
+) -> workdesk_core::Result<()> {
+    for p in projects::list_projects(s)? {
+        let board = TrashBoard {
+            id: p.id,
+            name: p.name,
+            personal: p.personal,
+            role: p.role,
+        };
+        match f(s, &board) {
+            Ok(()) => {}
+            Err(Error::NotFound {
+                kind: "project", ..
+            }) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -415,8 +426,64 @@ pub async fn board_delete_field(state: State<'_, AppState>, field: String) -> Cm
 }
 
 #[tauri::command]
-pub async fn board_restore_field(state: State<'_, AppState>, field: String) -> CmdResult<Field> {
-    state.with(|s| board::restore_field(s, None, &field))
+pub async fn board_restore_field(
+    state: State<'_, AppState>,
+    field: String,
+    project: Option<String>,
+) -> CmdResult<Field> {
+    state.with(|s| board::restore_field(s, project.as_deref(), &field))
+}
+
+#[tauri::command]
+pub async fn board_purge_field(
+    state: State<'_, AppState>,
+    field: String,
+    project: Option<String>,
+) -> CmdResult<()> {
+    state.with(|s| board::purge_field(s, project.as_deref(), &field))
+}
+
+/// `TrashedField` of docs/ipc.md: a custom field in the trash of any board of the open database.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedField {
+    pub field: Field,
+    pub board: TrashBoard,
+    /// When it was trashed (ms): the stamp of its `deleted` flag ([`board::fields_trashed_at`]), else its `updatedAt`.
+    pub trashed_at: i64,
+}
+
+#[tauri::command]
+pub async fn board_list_field_trash_all(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<TrashedField>> {
+    state.with(list_field_trash_all)
+}
+
+/// The trashed custom fields of every board, newest trashed first (ties: by field id).
+fn list_field_trash_all(s: &mut Store) -> workdesk_core::Result<Vec<TrashedField>> {
+    let mut out = Vec::new();
+    for_each_board(s, |s, board| {
+        let fields = board::list_fields(s, Some(&board.id), true)?;
+        let at = board::fields_trashed_at(s, Some(&board.id))?;
+        out.extend(
+            fields
+                .into_iter()
+                .filter(|f| f.deleted)
+                .map(|field| TrashedField {
+                    trashed_at: at.get(&field.id).copied().unwrap_or(field.updated_at),
+                    board: board.clone(),
+                    field,
+                }),
+        );
+        Ok(())
+    })?;
+    out.sort_by(|a, b| {
+        b.trashed_at
+            .cmp(&a.trashed_at)
+            .then_with(|| a.field.id.cmp(&b.field.id))
+    });
+    Ok(out)
 }
 
 #[tauri::command]
@@ -595,6 +662,37 @@ mod tests {
         assert_eq!(board::empty_trash(&mut s, None).unwrap(), 0);
         assert_eq!(board::empty_trash(&mut s, Some(&site.id)).unwrap(), 1);
         assert!(list_trash_all(&mut s).unwrap().is_empty());
+        assert_eq!(projects::current_project(&s).unwrap().id, "ws-personal");
+    }
+
+    #[test]
+    fn trashed_fields_of_every_board_come_together_and_go_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open_account(&dir.path().join("workdesk.db"), "ws-personal").unwrap();
+        let site = projects::create_project(&mut s, "Website", "WEBSITE", "").unwrap();
+        let mine = board::create_field(&mut s, None, "Mood", FieldKind::Text, vec![]).unwrap();
+        board::create_field(&mut s, None, "Still here", FieldKind::Text, vec![]).unwrap();
+        let theirs =
+            board::create_field(&mut s, Some(&site.id), "Points", FieldKind::Number, vec![])
+                .unwrap();
+        board::delete_field(&mut s, None, &mine.id).unwrap();
+        pause();
+        board::delete_field(&mut s, Some(&site.id), &theirs.id).unwrap();
+
+        let all = list_field_trash_all(&mut s).unwrap();
+        let names: Vec<&str> = all.iter().map(|t| t.field.name.as_str()).collect();
+        assert_eq!(names, ["Points", "Mood"]);
+        assert_eq!(all[0].board.id, site.id);
+        assert!(all[1].board.personal);
+        assert!(all[1].trashed_at < all[0].trashed_at);
+        let json = serde_json::to_value(&all[0]).unwrap();
+        assert_eq!(json["field"]["name"], "Points");
+        assert!(json["trashedAt"].is_i64());
+
+        // Restore and purge reach the project's board without switching to it.
+        board::restore_field(&mut s, Some(&site.id), &theirs.id).unwrap();
+        board::purge_field(&mut s, None, &mine.id).unwrap();
+        assert!(list_field_trash_all(&mut s).unwrap().is_empty());
         assert_eq!(projects::current_project(&s).unwrap().id, "ws-personal");
     }
 

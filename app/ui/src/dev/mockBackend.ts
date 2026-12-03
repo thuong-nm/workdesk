@@ -882,6 +882,11 @@ const trashAll = () =>
   boardIds()
     .flatMap((b) => onBoard(b, () => trash.map((r) => ({ task: view(r), board: trashBoard(b), trashedAt: trashedAt.get(r.id) ?? r.updatedAt }))))
     .sort((x, y) => y.trashedAt - x.trashedAt || (x.task.id < y.task.id ? -1 : 1));
+/** `board_list_field_trash_all`: every board's trashed fields, newest trashed first. */
+const fieldTrashAll = () =>
+  boardIds()
+    .flatMap((b) => onBoard(b, () => fields.filter((f) => f.deleted).map((f) => ({ field: { ...f }, board: trashBoard(b), trashedAt: f.updatedAt }))))
+    .sort((x, y) => y.trashedAt - x.trashedAt || (x.field.id < y.field.id ? -1 : 1));
 /** `notifications_due`: tasks due on or before `until` on every board, not in a done column. */
 function dueTasks(today: string, until: string) {
   const day = /^\d{4}-\d{2}-\d{2}$/;
@@ -915,6 +920,7 @@ function handle(cmd: string, a: Args): unknown {
   if (cmd.startsWith('projects_')) return handleProjects(cmd, a);
   if (cmd === 'board_move_task_to_project') return moveTaskToProject(a.task, a.project, a.from);
   if (cmd === 'board_list_trash_all') return trashAll();
+  if (cmd === 'board_list_field_trash_all') return fieldTrashAll();
   if (cmd === 'board_list_all_tasks') return allTasks(a.filter as TaskFilter);
   if (cmd === 'notifications_due') return dueTasks(a.today, a.until);
   // My Board and the Trash view act on a task of any board.
@@ -1155,9 +1161,19 @@ function handle(cmd: string, a: Args): unknown {
       place(fields, f, a.position, () => true);
       return f;
     }
-    case 'board_delete_field':
-      findField(a.field).deleted = true;
+    case 'board_delete_field': {
+      const f = findField(a.field);
+      f.deleted = true;
+      f.updatedAt = now();
       return null;
+    }
+    case 'board_purge_field': {
+      const f = findField(a.field);
+      if (!f.deleted) throw err('invalid', `The field "${f.name}" is not in the trash. Delete it first; only fields in the trash can be deleted for good.`);
+      fields.splice(fields.indexOf(f), 1);
+      for (const r of [...rows, ...trash]) delete r.values[f.id];
+      return null;
+    }
     case 'board_restore_field': {
       const f = findField(a.field);
       checkFieldName(f.name, f);

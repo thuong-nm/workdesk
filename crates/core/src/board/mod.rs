@@ -23,9 +23,10 @@ pub use columns::{
 };
 pub use due::{list_due_tasks, DueTask, DueWhen};
 pub use fields::{
-    create_field, delete_field, field_value_id, list_fields, move_field, resolve_field,
-    restore_field, set_field_value, update_field, Field, FieldKind, FieldOption, FieldOptionInput,
-    FieldPatch, FieldValue, MAX_FIELDS, MAX_FIELD_NAME, MAX_OPTIONS, MAX_TEXT_VALUE, MAX_URL_VALUE,
+    create_field, delete_field, field_value_id, fields_trashed_at, list_fields, move_field,
+    purge_field, resolve_field, restore_field, set_field_value, update_field, Field, FieldKind,
+    FieldOption, FieldOptionInput, FieldPatch, FieldValue, MAX_FIELDS, MAX_FIELD_NAME, MAX_OPTIONS,
+    MAX_TEXT_VALUE, MAX_URL_VALUE,
 };
 pub use people::{list_people, resolve_or_create_people};
 pub use tasks::{

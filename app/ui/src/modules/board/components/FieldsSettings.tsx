@@ -192,11 +192,10 @@ function DeleteFieldDialog({ field, onClose }: { field: Field; onClose: () => vo
 
 /**
  * Settings → Board → Fields: the board's custom task fields. Add (name + kind), rename, reorder, edit the options of
- * a select, choose which show on cards, delete (values kept) and restore.
+ * a select, choose which show on cards, delete (to the Trash, where it can be restored with its values: D96).
  */
 export function FieldsSettings() {
   const fields = useBoard((s) => s.fields);
-  const deletedFields = useBoard((s) => s.deletedFields);
   const fieldsError = useBoard((s) => s.fieldsError);
   const status = useBoard((s) => s.status);
   const error = useBoard((s) => s.error);
@@ -204,7 +203,6 @@ export function FieldsSettings() {
   const loadFields = useBoard((s) => s.loadFields);
   const createField = useBoard((s) => s.createField);
   const moveField = useBoard((s) => s.moveField);
-  const restoreField = useBoard((s) => s.restoreField);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<FieldKind>('text');
   const [addError, setAddError] = useState<string | null>(null);
@@ -217,7 +215,7 @@ export function FieldsSettings() {
 
   if (status === 'idle' || status === 'loading') return <LoadingState className="py-4" />;
   if (status === 'error') return <ErrorState title={S.board.errorTitle} error={error} onRetry={() => void load()} className="py-4" />;
-  if (fieldsError && fields.length === 0 && deletedFields.length === 0) {
+  if (fieldsError && fields.length === 0) {
     return <ErrorState title={S.fields.loadFailed} error={fieldsError} onRetry={() => void loadFields()} className="py-4" />;
   }
 
@@ -290,25 +288,6 @@ export function FieldsSettings() {
           {S.fields.add}
         </Button>
       </form>
-      {deletedFields.length > 0 && (
-        <details className="mt-5">
-          <summary className="wd-text-label cursor-pointer text-ink-muted hover:text-ink">{S.fields.deletedList(deletedFields.length)}</summary>
-          <ul aria-label={S.fields.deletedList(deletedFields.length)} className="mt-2 flex flex-col gap-1">
-            {deletedFields.map((f) => (
-              <li key={f.id} className="flex items-center gap-2 py-1">
-                <span className="flex w-8 shrink-0 justify-center text-ink-muted">
-                  <Icon name={KIND_ICON[f.kind]} className="size-5" />
-                </span>
-                <span className="wd-text-body min-w-0 flex-1 truncate text-ink-muted">{f.name}</span>
-                <Button size="sm" aria-label={S.fields.restoreOf(f.name)} onClick={() => void restoreField(f.id)}>
-                  <Icon name="restore" className="size-4" />
-                  {S.fields.restore}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
       {deleting && <DeleteFieldDialog field={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );

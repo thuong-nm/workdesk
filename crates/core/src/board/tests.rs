@@ -1293,6 +1293,48 @@ fn custom_fields_are_checked_ordered_and_soft_deleted() {
 }
 
 #[test]
+fn a_field_in_the_trash_is_purged_with_its_values() {
+    use serde_json::json;
+    let mut s = store();
+    let points = create_field(&mut s, None, "Points", FieldKind::Number, vec![]).unwrap();
+    let a = create_task(&mut s, None, new("A")).unwrap();
+    let b = create_task(&mut s, None, new("B")).unwrap();
+    set_field_value(&mut s, None, &a.id, "Points", json!(3)).unwrap();
+    set_field_value(&mut s, None, &b.id, "Points", json!(5)).unwrap();
+
+    // Only a field in the trash goes for good.
+    let e = purge_field(&mut s, None, "points").unwrap_err();
+    assert!(e.to_string().contains("not in the trash"), "{e}");
+    assert!(fields_trashed_at(&s, None).unwrap().is_empty());
+
+    let before = crate::now_ms();
+    delete_field(&mut s, None, &points.id).unwrap();
+    let at = fields_trashed_at(&s, None).unwrap();
+    assert!(
+        at.get(&points.id).is_some_and(|&t| t >= before - 1),
+        "{at:?}"
+    );
+
+    purge_field(&mut s, None, &points.id).unwrap();
+    assert!(list_fields(&s, None, true).unwrap().is_empty());
+    let count = |sql: &str| -> i64 { s.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM board_field_values"), 0);
+    // The field and each value leave a purge record to push (docs/sync-protocol.md → Entities).
+    assert_eq!(
+        count("SELECT count(*) FROM sync_purged WHERE entity = 'board_fields'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM sync_purged WHERE entity = 'board_field_values'"),
+        2
+    );
+    // The tasks stay, without the value.
+    assert!(get_task(&s, None, &a.id).unwrap().values.is_empty());
+    let e = purge_field(&mut s, None, &points.id).unwrap_err();
+    assert!(matches!(e, Error::NotFound { .. }), "{e}");
+}
+
+#[test]
 fn task_values_by_kind_with_options_kept_up_to_date() {
     use serde_json::json;
     let mut s = store();

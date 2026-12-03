@@ -145,26 +145,19 @@ describe('Settings → Board → Fields', () => {
     expect(screen.queryByRole('button', { name: 'Options of Estimate' })).toBeNull();
   });
 
-  it('deletes a field after asking; it moves to "Deleted fields" and can be restored', async () => {
+  it('deletes a field after asking: it goes to the Trash, and Settings lists no deleted fields', async () => {
     const list = await renderSettings();
-    expect(screen.getByText('Deleted fields (1)')).toBeInTheDocument();
+    // The fixtures' deleted field ("Old") is in the Trash, not here.
+    expect(names(list)).not.toContain('Old');
+    expect(screen.queryByText(/Deleted fields/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete field Customer' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete the field “Customer”?' });
-    expect(dialog).toHaveTextContent('Its values are kept');
+    expect(dialog).toHaveTextContent('It moves to the Trash');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(names(list)).not.toContain('Customer'));
     expect(mockApi.boardDeleteField).toHaveBeenCalledWith('f-cust');
-    const deleted = screen.getByRole('list', { name: 'Deleted fields (2)' });
-    expect(within(deleted).getByText('Customer')).toBeInTheDocument();
-
-    // Restore: the fields and the tasks (with the field's values) are loaded again.
-    mockApi.boardListFields.mockImplementation(async (all?: boolean) => fx.fields.map((f) => ({ ...f, deleted: false })).filter((f) => all || !f.deleted));
-    const tasksBefore = mockApi.boardListTasks.mock.calls.length;
-    fireEvent.click(within(deleted).getByRole('button', { name: 'Restore Old' }));
-    await waitFor(() => expect(names(list)).toContain('Old'));
-    expect(mockApi.boardRestoreField).toHaveBeenCalledWith('f-old');
-    expect(mockApi.boardListTasks.mock.calls.length).toBeGreaterThan(tasksBefore);
+    expect(screen.queryByText(/Deleted fields/)).toBeNull();
   });
 
   it('cancelling the delete keeps the field', async () => {

@@ -8,8 +8,8 @@ import { MODULES } from '@/modules';
 import type { TrashItem, TrashSource } from '@/modules/types';
 import { toast, toastError } from '@/stores/toasts';
 
-/** The kinds of trash, in module order. A module with a `trash` source gets its chip without any change here. */
-export const trashSources = (): TrashSource[] => MODULES.flatMap((m) => (m.trash ? [m.trash] : []));
+/** The kinds of trash, in module order. A module's `trash` sources get their chips without any change here. */
+export const trashSources = (): TrashSource[] => MODULES.flatMap((m) => m.trash ?? []);
 const sourceOf = (item: TrashItem) => trashSources().find((s) => s.id === item.source);
 
 /** Unique across kinds. */

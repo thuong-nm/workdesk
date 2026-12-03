@@ -508,7 +508,8 @@ pub fn move_field(
     load(store.conn(), &id)
 }
 
-/// Deletes a field: its values are kept, hidden, until [`restore_field`] brings it back.
+/// Moves a field to the trash: its values are kept, hidden, until [`restore_field`] brings it back or [`purge_field`]
+/// deletes it for good.
 pub fn delete_field(store: &mut Store, project: Option<&str>, field: &str) -> Result<Field> {
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
@@ -551,6 +552,31 @@ pub fn restore_field(store: &mut Store, project: Option<&str>, field: &str) -> R
         Ok(f.id)
     })?;
     load(store.conn(), &id)
+}
+
+/// Deletes a field in the trash for good, with every task's value of it (each value's purge is synced too, D96).
+pub fn purge_field(store: &mut Store, project: Option<&str>, field: &str) -> Result<()> {
+    let personal = store.workspace_id().to_string();
+    store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
+        let f = resolve(tx, &ws, field)?;
+        if !f.deleted {
+            return Err(Error::Invalid(format!(
+                "The field \"{}\" is not in the trash. Delete it first; only fields in the trash can be deleted for \
+                 good.",
+                f.name
+            )));
+        }
+        tx.execute("DELETE FROM board_fields WHERE id = ?1", [&f.id])?;
+        Ok(())
+    })
+}
+
+/// When each field in `project`'s trash went there (ms since the epoch, by field id), as [`super::trashed_at`] for
+/// tasks. A field that was never stamped has no entry: its `updated_at` is the best answer then.
+pub fn fields_trashed_at(store: &Store, project: Option<&str>) -> Result<HashMap<String, i64>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    tasks::deleted_stamps(store.conn(), &ws, "board_fields")
 }
 
 /// The id of a task's value of a field (`docs/sync-protocol.md` → Entities): UUID v5 with the workspace id as namespace

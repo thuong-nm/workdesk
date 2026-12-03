@@ -4,7 +4,7 @@ import { BoardModule } from './BoardModule';
 import { TypesSettings } from './components/TypesSettings';
 import { FieldsSettings } from './components/FieldsSettings';
 import { useBoard } from './store';
-import { boardTrash } from './trash';
+import { boardTrash, fieldTrash } from './trash';
 
 export const boardModule: ModuleDef = {
   id: 'board',
@@ -31,5 +31,5 @@ export const boardModule: ModuleDef = {
       Component: FieldsSettings,
     },
   ],
-  trash: boardTrash,
+  trash: [boardTrash, fieldTrash],
 };

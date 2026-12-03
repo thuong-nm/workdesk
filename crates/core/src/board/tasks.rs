@@ -346,16 +346,25 @@ pub fn list_trash(store: &Store, project: Option<&str>) -> Result<Vec<Task>> {
 /// schema). A task trashed on another device therefore keeps that device's time, and a later change to a trashed
 /// task does not move it. A row that was never stamped has no entry: its `updated_at` is the best answer then.
 pub fn trashed_at(store: &Store, project: Option<&str>) -> Result<HashMap<String, i64>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    deleted_stamps(store.conn(), &ws, "board_tasks")
+}
+
+/// The wall time (ms) of the stamp of the `deleted` flag of each soft-deleted row of `table` (a synced table with
+/// `field_hlcs`) on the board `ws`, by id; see [`trashed_at`].
+pub(crate) fn deleted_stamps(
+    conn: &Connection,
+    ws: &str,
+    table: &str,
+) -> Result<HashMap<String, i64>> {
     use crate::sync::{codec, fields::DELETED, Hlc};
-    let conn = store.conn();
-    let ws = scope(conn, store.workspace_id(), project)?;
-    let Some(spec) = codec::spec("board_tasks") else {
+    let Some(spec) = codec::spec(table) else {
         return Ok(HashMap::new());
     };
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, hlc, device_id, field_hlcs FROM board_tasks WHERE workspace_id = ?1 AND deleted = 1",
-    )?;
-    let rows = stmt.query_map([&ws], |r| {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT id, hlc, device_id, field_hlcs FROM {table} WHERE workspace_id = ?1 AND deleted = 1"
+    ))?;
+    let rows = stmt.query_map([ws], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,

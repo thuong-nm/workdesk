@@ -67,6 +67,6 @@ export interface ModuleDef {
    */
   onProfileChanged?: () => void;
   settings?: ModuleSettingsSection[];
-  /** Its items in the trash, for the unified Trash view (see `TrashSource`). */
-  trash?: TrashSource;
+  /** Its kinds of items in the trash, for the unified Trash view (see `TrashSource`): a chip each. */
+  trash?: TrashSource[];
 }

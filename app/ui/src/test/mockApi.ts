@@ -105,6 +105,8 @@ export function resetMockApi() {
     boardMoveField: async (field: string, _position: Position) => clone(fx.fields.find((x) => x.id === field)!),
     boardDeleteField: async () => null,
     boardRestoreField: async () => null,
+    boardPurgeField: async () => null,
+    boardListFieldTrashAll: async () => [],
     boardSetFieldValue: async (_task: string, _field: string, value: FieldValue) => value,
     boardListTaskUpdates: async (task: string) => clone(fx.taskUpdates).filter((u) => u.taskId === task),
     boardAddTaskUpdate: async (task: string, text: string, at?: number): Promise<TaskUpdate> => {
@@ -240,6 +242,7 @@ export function resetMockApi() {
     'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
     'boardListPeople', 'boardListSources',
     'boardListFields', 'boardCreateField', 'boardUpdateField', 'boardMoveField', 'boardDeleteField', 'boardRestoreField',
+    'boardPurgeField', 'boardListFieldTrashAll',
     'boardSetFieldValue',
     'boardListTaskUpdates', 'boardAddTaskUpdate', 'boardUpdateTaskUpdate', 'boardDeleteTaskUpdate', 'boardRestoreTaskUpdate',
     'notesList', 'notesGet', 'notesCreate', 'notesUpdate', 'notesDelete', 'notesRestore', 'notesPurge', 'notesListTrash',
