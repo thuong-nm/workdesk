@@ -1,10 +1,11 @@
-//! What the sync engine needs from the server: push and pull. `crate::account::ApiClient` implements it over HTTP
-//! (`docs/sync-protocol.md`); tests implement it in memory.
+//! What the sync engine needs from the server: push, pull (per workspace) and the account's projects.
+//! `crate::account::ApiClient` implements it over HTTP (`docs/sync-protocol.md`); tests implement it in memory.
 
 use std::future::Future;
 use std::pin::Pin;
 
-use super::wire::{PullResponse, PushResponse, SyncRecord};
+use super::wire::{ProjectList, PullResponse, PushResponse, ServerProject, SyncRecord};
+use crate::account::User;
 
 /// A boxed, `Send` future (keeps [`SyncTransport`] usable as a trait object without extra crates).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -31,6 +32,19 @@ pub enum TransportError {
 }
 
 impl TransportError {
+    /// `true` for a `404 not_found` answer (e.g. the pull of a project the account is no longer a member of).
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, TransportError::Server { status: 404, .. })
+    }
+
+    /// `true` when syncing must stop (session gone, app too old): every later call would fail the same way.
+    pub fn is_fatal(&self) -> bool {
+        matches!(
+            self,
+            TransportError::SignedOut | TransportError::UnsupportedProtocol
+        )
+    }
+
     /// The machine-readable code shown in the sync status (`last_error_code`).
     pub fn code(&self) -> &str {
         match self {
@@ -42,15 +56,49 @@ impl TransportError {
     }
 }
 
-/// The two sync calls of the protocol, for one signed-in account.
+/// The calls of the protocol the sync engine makes, for one signed-in account.
 pub trait SyncTransport: Send + Sync {
-    /// `POST /v1/sync/push` with at most 500 records.
+    /// `POST /v1/sync/push` with at most 500 records (of the personal workspace and of projects).
     fn push<'a>(
         &'a self,
         records: &'a [SyncRecord],
     ) -> BoxFuture<'a, Result<PushResponse, TransportError>>;
 
-    /// `GET /v1/sync/pull?since=&limit=` (`limit` ≤ 500).
-    fn pull(&self, since: i64, limit: usize)
-        -> BoxFuture<'_, Result<PullResponse, TransportError>>;
+    /// `GET /v1/sync/pull?since=&limit=&workspace=` (`limit` ≤ 500): `workspace` `None` = the personal workspace,
+    /// else a project's id (`404 not_found` when the account is not a member of it).
+    fn pull<'a>(
+        &'a self,
+        workspace: Option<&'a str>,
+        since: i64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<PullResponse, TransportError>>;
+
+    /// `GET /v1/projects`: the account's projects and the invitations to it.
+    fn projects(&self) -> BoxFuture<'_, Result<ProjectList, TransportError>>;
+
+    /// `POST /v1/projects {id, name}`: registers a project created on this device (idempotent).
+    fn register_project<'a>(
+        &'a self,
+        id: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<ServerProject, TransportError>>;
+
+    /// `DELETE /v1/projects/{id}` (owner): deletes a project on the server, for every member. The engine sends it
+    /// only for a project deleted here before its registration was confirmed (`404` = already gone). The default
+    /// fails as unsupported: the deletion is then kept, and the project stays away from this database.
+    fn delete_project<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), TransportError>> {
+        let _ = id;
+        Box::pin(async {
+            Err(TransportError::Server {
+                status: 501,
+                code: "unsupported".into(),
+                message: "This sync transport can't delete projects.".into(),
+            })
+        })
+    }
+
+    /// The signed-in account as the server last described it, when known (the owner of a project created offline).
+    fn user(&self) -> Option<User> {
+        None
+    }
 }

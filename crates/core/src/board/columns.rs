@@ -1,11 +1,12 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{key_for_position, Column, Position};
+use crate::projects::scope;
 use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, sortkey, validate_color, Error, Result, Store};
 
 const SELECT: &str = "SELECT c.id, c.name, c.color, c.sort_key, c.created_at, c.updated_at,
-        (SELECT COUNT(*) FROM board_tasks t WHERE t.column_id = c.id AND t.deleted = 0)
+        (SELECT COUNT(*) FROM board_tasks t WHERE t.column_id = c.id AND t.deleted = 0), c.done
      FROM board_columns c";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Column> {
@@ -17,6 +18,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Column> {
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
         task_count: r.get(6)?,
+        done: r.get::<_, i64>(7)? != 0,
     })
 }
 
@@ -28,9 +30,10 @@ pub(crate) fn list(conn: &Connection, ws: &str) -> Result<Vec<Column>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Columns in board order, with their task counts.
-pub fn list_columns(store: &Store) -> Result<Vec<Column>> {
-    list(store.conn(), store.workspace_id())
+/// Columns of `project`'s board (`None` = the current project) in board order, with their task counts.
+pub fn list_columns(store: &Store, project: Option<&str>) -> Result<Vec<Column>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    list(store.conn(), &ws)
 }
 
 /// Finds a live column by id or (case-insensitive) name.
@@ -46,12 +49,13 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Column> 
         })
 }
 
-pub fn resolve_column(store: &Store, key: &str) -> Result<Column> {
-    resolve(store.conn(), store.workspace_id(), key)
+pub fn resolve_column(store: &Store, project: Option<&str>, key: &str) -> Result<Column> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    resolve(store.conn(), &ws, key)
 }
 
-pub fn get_column(store: &Store, id: &str) -> Result<Column> {
-    resolve_column(store, id)
+pub fn get_column(store: &Store, project: Option<&str>, id: &str) -> Result<Column> {
+    resolve_column(store, project, id)
 }
 
 fn valid_name(conn: &Connection, ws: &str, name: &str, except: Option<&str>) -> Result<String> {
@@ -105,12 +109,14 @@ fn key_at(conn: &Connection, ws: &str, skip: Option<&str>, position: &Position) 
 /// Adds a column (default: at the right end).
 pub fn create_column(
     store: &mut Store,
+    project: Option<&str>,
     name: &str,
     color: Option<&str>,
     position: Option<Position>,
 ) -> Result<Column> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let name = valid_name(tx, &ws, name, None)?;
         let color = validate_color(color.unwrap_or("pencil"))?;
         let key = key_at(tx, &ws, None, &position.unwrap_or(Position::Bottom))?;
@@ -120,59 +126,106 @@ pub fn create_column(
              VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
             params![id, ws, now_ms(), name, color, key],
         )?;
-        Ok(id)
+        Ok((ws, id))
     })?;
-    resolve_column(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
-pub fn rename_column(store: &mut Store, column: &str, new_name: &str) -> Result<Column> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn rename_column(
+    store: &mut Store,
+    project: Option<&str>,
+    column: &str,
+    new_name: &str,
+) -> Result<Column> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let c = resolve(tx, &ws, column)?;
         let name = valid_name(tx, &ws, new_name, Some(&c.id))?;
         tx.execute(
             "UPDATE board_columns SET name = ?2, updated_at = ?3 WHERE id = ?1",
             params![c.id, name, now_ms()],
         )?;
-        Ok(c.id)
+        Ok((ws, c.id))
     })?;
-    resolve_column(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
-pub fn set_column_color(store: &mut Store, column: &str, color: &str) -> Result<Column> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn set_column_color(
+    store: &mut Store,
+    project: Option<&str>,
+    column: &str,
+    color: &str,
+) -> Result<Column> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let c = resolve(tx, &ws, column)?;
         let color = validate_color(color)?;
         tx.execute(
             "UPDATE board_columns SET color = ?2, updated_at = ?3 WHERE id = ?1",
             params![c.id, color, now_ms()],
         )?;
-        Ok(c.id)
+        Ok((ws, c.id))
     })?;
-    resolve_column(store, &id)
+    resolve(store.conn(), &ws, &id)
+}
+
+/// Marks a column as the place of finished tasks (`done`), or not: its tasks then get no due-date reminders. Any number
+/// of columns may be done. Synced like any change of the column; writes nothing when the flag is already so.
+pub fn set_column_done(
+    store: &mut Store,
+    project: Option<&str>,
+    column: &str,
+    done: bool,
+) -> Result<Column> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
+        let c = resolve(tx, &ws, column)?;
+        if c.done != done {
+            tx.execute(
+                "UPDATE board_columns SET done = ?2, updated_at = ?3 WHERE id = ?1",
+                params![c.id, done, now_ms()],
+            )?;
+        }
+        Ok((ws, c.id))
+    })?;
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Moves a column (rewrites only its own sort key).
-pub fn move_column(store: &mut Store, column: &str, position: Position) -> Result<Column> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn move_column(
+    store: &mut Store,
+    project: Option<&str>,
+    column: &str,
+    position: Position,
+) -> Result<Column> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let c = resolve(tx, &ws, column)?;
         let key = key_at(tx, &ws, Some(&c.id), &position)?;
         tx.execute(
             "UPDATE board_columns SET sort_key = ?2, updated_at = ?3 WHERE id = ?1",
             params![c.id, key, now_ms()],
         )?;
-        Ok(c.id)
+        Ok((ws, c.id))
     })?;
-    resolve_column(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Deletes a column (soft). A column that still has tasks needs `move_tasks_to`; its tasks (and the trashed
 /// ones that belonged to it) go to the bottom of that column. The last column can't be deleted.
-pub fn delete_column(store: &mut Store, column: &str, move_tasks_to: Option<&str>) -> Result<()> {
-    let ws = store.workspace_id().to_string();
+pub fn delete_column(
+    store: &mut Store,
+    project: Option<&str>,
+    column: &str,
+    move_tasks_to: Option<&str>,
+) -> Result<()> {
+    let personal = store.workspace_id().to_string();
     store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let c = resolve(tx, &ws, column)?;
         let all = list(tx, &ws)?;
         if all.len() <= 1 {

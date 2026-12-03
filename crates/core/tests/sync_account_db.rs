@@ -31,10 +31,10 @@ fn an_account_database_starts_with_a_placeholder_workspace_and_no_board() {
     assert_eq!(hlc, Hlc::ZERO.to_string());
     assert_eq!((dirty, version), (0, 0));
     assert!(
-        board::list_columns(&store).unwrap().is_empty(),
+        board::list_columns(&store, None).unwrap().is_empty(),
         "never seeded on open"
     );
-    assert!(board::list_types(&store).unwrap().is_empty());
+    assert!(board::list_types(&store, None).unwrap().is_empty());
     assert_eq!(sync::pending_changes(&store).unwrap(), 0);
     drop(store);
 
@@ -43,7 +43,7 @@ fn an_account_database_starts_with_a_placeholder_workspace_and_no_board() {
     assert_eq!(again.workspace_id(), ws);
     let any = Store::open(&path).unwrap();
     assert_eq!(any.workspace_id(), ws);
-    assert!(board::list_columns(&any).unwrap().is_empty());
+    assert!(board::list_columns(&any, None).unwrap().is_empty());
     let workspaces: i64 = db
         .query_row("SELECT count(*) FROM workspaces", [], |r| r.get(0))
         .unwrap();

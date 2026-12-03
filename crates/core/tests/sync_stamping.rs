@@ -55,6 +55,7 @@ fn setup() -> (tempfile::TempDir, std::path::PathBuf, Store) {
 fn new_task(store: &mut Store, title: &str, assignees: &[&str]) -> String {
     board::create_task(
         store,
+        None,
         NewTask {
             title: title.into(),
             assignees: assignees.iter().map(|s| s.to_string()).collect(),
@@ -72,7 +73,7 @@ fn inserts_and_updates_are_stamped() {
     let me = device_id(&db);
 
     // The seeded rows are stamped too.
-    let col = board::list_columns(&store).unwrap()[0].id.clone();
+    let col = board::list_columns(&store, None).unwrap()[0].id.clone();
     let c = stamp(&db, "board_columns", &col);
     assert!(Hlc::is_valid(&c.hlc));
     assert_eq!((c.dirty, c.device_id.as_str()), (1, me.as_str()));
@@ -87,6 +88,7 @@ fn inserts_and_updates_are_stamped() {
 
     board::update_task(
         &mut store,
+        None,
         &id,
         TaskPatch {
             title: Some("Write the sync spec".into()),
@@ -98,7 +100,7 @@ fn inserts_and_updates_are_stamped() {
     assert!(b.hlc > a.hlc, "{} > {}", b.hlc, a.hlc);
     assert_eq!(b.version, 2);
 
-    board::move_task(&mut store, &id, Some("Done"), board::Position::Top).unwrap();
+    board::move_task(&mut store, None, &id, Some("Done"), board::Position::Top).unwrap();
     let c = stamp(&db, "board_tasks", &id);
     assert!(c.hlc > b.hlc);
 }
@@ -118,6 +120,7 @@ fn changing_assignees_stamps_the_task() {
     assert_eq!(stamp(&db, "board_tasks", &id).dirty, 0);
     board::update_task(
         &mut store,
+        None,
         &id,
         TaskPatch {
             assignees: Some(vec!["Bình".into(), "An".into()]),
@@ -136,8 +139,8 @@ fn purges_are_recorded_and_cleared_by_a_new_insert() {
     let db = peek(&path);
     let id = new_task(&mut store, "Throw away", &["An"]);
     let ws = store.workspace_id().to_string();
-    board::delete_task(&mut store, &id).unwrap();
-    board::purge_task(&mut store, &id).unwrap();
+    board::delete_task(&mut store, None, &id).unwrap();
+    board::purge_task(&mut store, None, &id).unwrap();
     let (entity, workspace, hlc): (String, String, String) = db
         .query_row(
             "SELECT entity, workspace_id, hlc FROM sync_purged WHERE id = ?1",
@@ -162,7 +165,7 @@ fn purges_are_recorded_and_cleared_by_a_new_insert() {
     // A row coming back under the same id cancels the pending purge.
     let raw = Connection::open(&path).unwrap();
     register_test_functions(&raw, false);
-    let col = board::list_columns(&store).unwrap()[0].id.clone();
+    let col = board::list_columns(&store, None).unwrap()[0].id.clone();
     raw.execute(
         "INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, column_id, title, sort_key)
          VALUES (?1, ?2, 1, 1, ?3, 'Back', 'V')",
@@ -185,6 +188,7 @@ fn suppressed_writes_are_not_stamped() {
         let _quiet = store.sync_suppression().suppress();
         board::update_task(
             &mut store,
+            None,
             &id,
             TaskPatch {
                 title: Some("Applied from the server".into()),
@@ -192,12 +196,13 @@ fn suppressed_writes_are_not_stamped() {
             },
         )
         .unwrap();
-        board::purge_task(&mut store, &id).ok(); // not in the trash: refused, nothing happens
+        board::purge_task(&mut store, None, &id).ok(); // not in the trash: refused, nothing happens
     }
     assert_eq!(stamp(&db, "board_tasks", &id), before);
     // Back on: stamped again.
     board::update_task(
         &mut store,
+        None,
         &id,
         TaskPatch {
             title: Some("Edited here".into()),
@@ -208,7 +213,7 @@ fn suppressed_writes_are_not_stamped() {
     assert!(stamp(&db, "board_tasks", &id).hlc > before.hlc);
 }
 
-/// Registers the two sync functions on a plain connection, the way another process would (with its own clock).
+/// Registers the sync functions on a plain connection, the way another process would (with its own clock).
 fn register_test_functions(conn: &Connection, suppressed: bool) {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
     conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| {
@@ -220,6 +225,7 @@ fn register_test_functions(conn: &Connection, suppressed: bool) {
         Ok(i64::from(suppressed))
     })
     .unwrap();
+    workdesk_core::sync::stamp::register_fields_function(conn).unwrap();
 }
 
 #[test]
@@ -240,6 +246,7 @@ fn a_rows_new_hlc_is_always_greater_than_its_old_one() {
         .unwrap();
     board::update_task(
         &mut store,
+        None,
         &id,
         TaskPatch {
             description: Some("edited after the skewed write".into()),
@@ -265,6 +272,7 @@ fn writes_from_a_second_connection_are_stamped_too() {
     // The app sees it and edits it; the HLC moves on.
     board::update_task(
         &mut app,
+        None,
         &id,
         TaskPatch {
             source: Some("Claude".into()),

@@ -1,16 +1,16 @@
 //! The local (blocking) steps of a sync cycle (`docs/sync-protocol.md` → Sync cycle): collect and encode local
-//! changes, apply push results, stage pulled pages in `sync_inbox`, apply the inbox in dependency order (last
-//! writer wins by `(hlc, device_id)`), repair tasks left in a deleted column, and seed a new account.
+//! changes, apply push results, stage pulled pages in `sync_inbox`, apply the inbox in dependency order (merged per
+//! field: [`super::fields::merge_records`]), repair every board, and seed a new account.
 //!
 //! Every function runs on the sync engine's own connection.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
-use super::codec::{self, EntitySpec};
+use super::codec::{self, EntitySpec, ASSIGNEES};
+use super::fields::{merge_records, DELETED};
 use super::hlc::{clock, Hlc};
 use super::state;
 use super::wire::{PullResponse, PushResponse, SyncRecord};
@@ -33,17 +33,17 @@ pub(crate) struct DirtyKey {
 /// What applying the inbox did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ApplyStats {
-    /// Remote versions written (inserts and updates, soft deletes included).
+    /// Remote versions written (inserts, merges, soft deletes).
     pub applied: usize,
     /// Rows deleted for good because of a remote purge.
     pub purged: usize,
-    /// Our own versions that came back (rows marked clean).
+    /// Versions this row already holds (our own coming back, or an equal one): the row is marked clean.
     pub clean: usize,
-    /// Older than the local version.
+    /// Remote versions that change nothing here (older on every field).
     pub ignored: usize,
     /// Left in the inbox because a column or type they reference is missing.
     pub parked: usize,
-    /// Dropped: unknown entity, malformed record, another workspace.
+    /// Dropped: unknown entity, malformed record, a workspace this database does not hold, an id of another workspace.
     pub skipped: usize,
     /// Assignee ids skipped because the person is unknown here.
     pub unknown_assignees: usize,
@@ -51,14 +51,17 @@ pub(crate) struct ApplyStats {
     pub purged_ids: PurgedIds,
 }
 
-/// Ids of the tasks and notes whose purge record (`data: null`) the apply step applied or ignored. A purge of a row
-/// that doesn't exist here leaves no trace in the database, so this is what keeps the copy of the local profile, which
-/// runs right after the first complete pull, from bringing such a task or note back (`docs/sync-protocol.md` →
+/// Ids of the tasks, notes, task updates, custom fields and their values whose purge record (`data: null`) the apply step applied or ignored. A
+/// purge of a row that doesn't exist here leaves no trace in the database, so this is what keeps the copy of the local
+/// profile, which runs right after the first complete pull, from bringing such a row back (`docs/sync-protocol.md` →
 /// Copying local data into an account).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PurgedIds {
     pub tasks: HashSet<String>,
     pub notes: HashSet<String>,
+    pub updates: HashSet<String>,
+    pub fields: HashSet<String>,
+    pub values: HashSet<String>,
 }
 
 impl PurgedIds {
@@ -67,24 +70,42 @@ impl PurgedIds {
         match entity {
             "board_tasks" => Some(&mut self.tasks),
             "notes" => Some(&mut self.notes),
+            "board_task_updates" => Some(&mut self.updates),
+            "board_fields" => Some(&mut self.fields),
+            "board_field_values" => Some(&mut self.values),
             _ => None,
         }
     }
 }
 
 /// What applying a push response did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PushStats {
     pub accepted: usize,
+    /// Server results staged in the inbox (merged per field by the next apply).
+    pub merged: usize,
+    /// Rows replaced by the server's version as it is.
     pub rejected: usize,
+    /// Records of a workspace the account may not write (nothing changed here).
+    pub refused: usize,
 }
 
 fn static_table(entity: &str) -> Option<&'static str> {
     SYNCED_TABLES.iter().copied().find(|t| *t == entity)
 }
 
-/// Gives rows (and pending purges) whose `hlc` is not a valid HLC a fresh one, so they can be pushed and ordered.
-/// Rows that were never stamped are marked dirty. The caller holds stamping suppression.
+/// The column that holds a table's workspace (a `workspaces` row is its own workspace).
+fn workspace_column(table: &str) -> &'static str {
+    if table == "workspaces" {
+        "id"
+    } else {
+        "workspace_id"
+    }
+}
+
+/// Gives rows (and pending purges) whose `hlc` is not a valid HLC a fresh one, so they can be pushed and ordered;
+/// their `field_hlcs` becomes `''` (every field at the new stamp). Rows that were never stamped are marked dirty. The
+/// caller holds stamping suppression.
 pub(crate) fn restamp_invalid(conn: &Connection, device_id: &str) -> Result<usize> {
     let mut n = 0;
     for table in SYNCED_TABLES {
@@ -97,7 +118,9 @@ pub(crate) fn restamp_invalid(conn: &Connection, device_id: &str) -> Result<usiz
         };
         for id in ids {
             n += conn.execute(
-                &format!("UPDATE {table} SET hlc = ?2, dirty = 1, device_id = ?3 WHERE id = ?1"),
+                &format!(
+                    "UPDATE {table} SET hlc = ?2, dirty = 1, device_id = ?3, field_hlcs = '' WHERE id = ?1"
+                ),
                 params![id, clock().tick().to_string(), device_id],
             )?;
         }
@@ -126,35 +149,51 @@ pub(crate) fn restamp_invalid(conn: &Connection, device_id: &str) -> Result<usiz
     Ok(n)
 }
 
-/// Dirty rows and pending purges, oldest change first. Purges of unknown entities are dropped.
-pub(crate) fn dirty_keys(conn: &Connection) -> Result<Vec<DirtyKey>> {
+/// Dirty rows and pending purges of the workspaces in `workspaces` (the personal one and every registered project;
+/// rows of an unregistered project wait), oldest change first. Purges of unknown entities are dropped.
+pub(crate) fn dirty_keys(conn: &Connection, workspaces: &HashSet<String>) -> Result<Vec<DirtyKey>> {
     let mut keys = Vec::new();
     for table in SYNCED_TABLES {
-        let mut stmt = conn.prepare(&format!("SELECT id, hlc FROM {table} WHERE dirty = 1"))?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, hlc, {} FROM {table} WHERE dirty = 1",
+            workspace_column(table)
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
         for row in rows {
-            let (id, hlc) = row?;
-            keys.push(DirtyKey {
-                entity: table,
-                id,
-                hlc,
-                purge: false,
-            });
+            let (id, hlc, ws) = row?;
+            if workspaces.contains(&ws) {
+                keys.push(DirtyKey {
+                    entity: table,
+                    id,
+                    hlc,
+                    purge: false,
+                });
+            }
         }
     }
-    let purges: Vec<(String, String, String)> = {
-        let mut stmt = conn.prepare("SELECT entity, id, hlc FROM sync_purged")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let purges: Vec<(String, String, String, String)> = {
+        let mut stmt = conn.prepare("SELECT entity, id, hlc, workspace_id FROM sync_purged")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (entity, id, hlc) in purges {
+    for (entity, id, hlc, ws) in purges {
         match static_table(&entity) {
-            Some(table) => keys.push(DirtyKey {
-                entity: table,
-                id,
-                hlc,
-                purge: true,
-            }),
+            Some(table) => {
+                if workspaces.contains(&ws) {
+                    keys.push(DirtyKey {
+                        entity: table,
+                        id,
+                        hlc,
+                        purge: true,
+                    });
+                }
+            }
             None => {
                 tracing::warn!(%entity, "dropping a pending purge of an unknown entity");
                 conn.execute(
@@ -174,7 +213,8 @@ pub(crate) fn dirty_keys(conn: &Connection) -> Result<Vec<DirtyKey>> {
     Ok(keys)
 }
 
-/// Encodes the current state of `keys`. Rows that are no longer dirty or no longer exist are left out.
+/// Encodes the current state of `keys` (records with `data` carry complete `fields`). Rows that are no longer dirty
+/// or no longer exist are left out.
 pub(crate) fn encode_keys(
     conn: &Connection,
     keys: &[DirtyKey],
@@ -198,6 +238,7 @@ pub(crate) fn encode_keys(
                     id: k.id.clone(),
                     workspace_id,
                     data: None,
+                    fields: None,
                     version,
                     hlc,
                     deleted: true,
@@ -219,9 +260,13 @@ pub(crate) fn encode_keys(
     Ok(out)
 }
 
-/// Applies a push response: accepted rows are marked clean when their `hlc` is still the pushed one (edits made
-/// meanwhile stay dirty), accepted purges are forgotten, and every rejected record's server version is staged in
-/// the inbox (it goes through the normal apply step). The caller holds stamping suppression.
+/// Applies a push response (`docs/sync-protocol.md` → Sync cycle, step 2). The caller holds stamping suppression.
+///
+/// - accepted: the row is marked clean when its `hlc` is still the pushed one (edits made meanwhile stay dirty); an
+///   accepted purge is forgotten;
+/// - merged: the server's result is staged in the inbox, so the apply step merges it like a pulled record;
+/// - rejected: the row is replaced by the server's version as it is (values, stamps, `dirty = 0`);
+/// - refused: nothing changes (the engine refreshes the projects).
 pub(crate) fn apply_push_result(
     conn: &Connection,
     pushed: &[SyncRecord],
@@ -252,11 +297,75 @@ pub(crate) fn apply_push_result(
         }
         stats.accepted += 1;
     }
+    for m in &resp.merged {
+        stage(conn, &m.server_record)?;
+        stats.merged += 1;
+    }
     for r in &resp.rejected {
-        stage(conn, &r.server_record)?;
+        replace_with(conn, &r.server_record)?;
         stats.rejected += 1;
     }
+    for r in &resp.refused {
+        tracing::info!(entity = %r.entity, id = %r.id, workspace = %r.workspace_id, reason = %r.reason,
+            "the server refused a pushed record");
+        stats.refused += 1;
+    }
     Ok(stats)
+}
+
+/// The workspace the row `id` of `table` belongs to, when the row exists.
+fn row_workspace(conn: &Connection, table: &str, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {} FROM {table} WHERE id = ?1",
+            workspace_column(table)
+        ))?
+        .query_row([id], |r| r.get(0))
+        .optional()?)
+}
+
+/// A rejected push: replaces the row with the server's version as it is, without merging (its own stamps are
+/// newer and would win again). A version whose column or type is missing here goes through the inbox instead.
+fn replace_with(conn: &Connection, rec: &SyncRecord) -> Result<()> {
+    let Some(spec) = codec::spec(&rec.entity) else {
+        return Ok(());
+    };
+    if !Hlc::is_valid(&rec.hlc) || rec.id.is_empty() {
+        return Ok(());
+    }
+    if row_workspace(conn, spec.table, &rec.id)?.is_some_and(|ws| ws != rec.workspace_id) {
+        tracing::warn!(entity = %rec.entity, id = %rec.id, "a rejected record names a row of another workspace");
+        return Ok(());
+    }
+    match rec.data_object() {
+        None => {
+            let mut ignored = ApplyStats::default();
+            write_winner(conn, spec, rec, true, &mut ignored)?;
+        }
+        Some(data) => {
+            let data = codec::canonical(spec, data);
+            match check_refs(
+                conn,
+                spec,
+                &rec.workspace_id,
+                &rec.id,
+                &data,
+                &PurgedIds::default(),
+            )? {
+                Refs::Ok => {
+                    let full = rec.clone().with_complete_fields();
+                    codec::write_version(conn, spec, &full, &data, false, true)?;
+                }
+                Refs::Missing => return stage(conn, rec),
+                Refs::Malformed | Refs::Gone => return Ok(()),
+            }
+        }
+    }
+    conn.execute(
+        "DELETE FROM sync_purged WHERE entity = ?1 AND id = ?2",
+        params![spec.table, rec.id],
+    )?;
+    Ok(())
 }
 
 /// Puts one server record in the inbox (replacing an earlier copy with the same `server_seq`). A record without
@@ -279,16 +388,27 @@ pub(crate) fn stage(conn: &Connection, rec: &SyncRecord) -> Result<()> {
     Ok(())
 }
 
-/// Stages one pull page and moves the cursor, in the caller's transaction (crash-safe resume).
-pub(crate) fn stage_page(conn: &Connection, since: i64, page: &PullResponse) -> Result<()> {
+/// Stages one pull page of `workspace` (`None` = the personal one) and moves that workspace's cursor, in the
+/// caller's transaction (crash-safe resume).
+pub(crate) fn stage_page(
+    conn: &Connection,
+    workspace: Option<&str>,
+    since: i64,
+    page: &PullResponse,
+) -> Result<()> {
     for rec in &page.records {
         stage(conn, rec)?;
     }
-    state::set(
-        conn,
-        state::LAST_PULLED_SEQ,
-        &page.next_seq.max(since).to_string(),
-    )?;
+    let cursor = page.next_seq.max(since);
+    match workspace {
+        None => state::set(conn, state::LAST_PULLED_SEQ, &cursor.to_string())?,
+        Some(ws) => {
+            conn.execute(
+                "UPDATE projects SET last_pulled_seq = ?2 WHERE workspace_id = ?1",
+                params![ws, cursor],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -303,35 +423,20 @@ enum Outcome {
     Skipped,
 }
 
-/// `(hlc, device_id)` of a stored version.
-type Version = (String, String);
-
-/// The version a remote record is compared with: the local row, else a pending purge of the same id.
-fn local_version(
+/// `(hlc, device_id, workspace_id)` of a pending purge.
+fn pending_purge(
     conn: &Connection,
     table: &str,
     id: &str,
-) -> Result<(Option<Version>, Option<Version>)> {
-    let row: Option<Version> = conn
-        .prepare_cached(&format!("SELECT hlc, device_id FROM {table} WHERE id = ?1"))?
-        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
-    if row.is_some() {
-        return Ok((row, None));
-    }
-    let purge: Option<Version> = conn
-        .prepare_cached("SELECT hlc, device_id FROM sync_purged WHERE entity = ?1 AND id = ?2")?
-        .query_row(params![table, id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?;
-    Ok((None, purge))
-}
-
-fn exists(conn: &Connection, table: &str, id: &str) -> Result<bool> {
+) -> Result<Option<(String, String, String)>> {
     Ok(conn
-        .prepare_cached(&format!("SELECT 1 FROM {table} WHERE id = ?1"))?
-        .query_row([id], |_| Ok(()))
-        .optional()?
-        .is_some())
+        .prepare_cached(
+            "SELECT hlc, device_id, workspace_id FROM sync_purged WHERE entity = ?1 AND id = ?2",
+        )?
+        .query_row(params![table, id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?)
 }
 
 /// Whether something still points at a row that a remote purge wants to delete.
@@ -341,7 +446,9 @@ fn is_referenced(conn: &Connection, table: &str, id: &str) -> Result<bool> {
         "people" => "SELECT 1 FROM board_task_assignees WHERE person_id = ?1 LIMIT 1",
         "board_columns" => "SELECT 1 FROM board_tasks WHERE column_id = ?1 LIMIT 1",
         "board_task_types" => "SELECT 1 FROM board_tasks WHERE type_id = ?1 LIMIT 1",
-        // Nothing points at a task (its assignee rows go with it) or at a note.
+        // Nothing else points at a task or a custom field: a task's assignee rows and updates, and the field values
+        // of either, go with it (ON DELETE CASCADE; stamping is suppressed while remote versions are applied, so
+        // their deletion pushes nothing). Nothing points at a note, an update or a value.
         _ => return Ok(false),
     };
     Ok(conn
@@ -353,12 +460,65 @@ fn is_referenced(conn: &Connection, table: &str, id: &str) -> Result<bool> {
 
 enum Refs {
     Ok,
+    /// Something it points at is not here (yet): park the record.
     Missing,
     Malformed,
+    /// It points at a row deleted for good here: it can never apply.
+    Gone,
 }
 
-/// A task needs its column and (when set) its type to exist here.
-fn check_refs(conn: &Connection, spec: &EntitySpec, data: &Map<String, Value>) -> Result<Refs> {
+/// Whether the row `id` of `table` (task or field) that a record of the workspace `ws` points at is here, in `ws`;
+/// deleted for good (its purge waits here or was seen by this apply, `purged`); or not here (yet): a row of another
+/// workspace counts as missing.
+fn check_target(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    ws: &str,
+    purged: &HashSet<String>,
+) -> Result<Refs> {
+    if id.is_empty() {
+        return Ok(Refs::Malformed);
+    }
+    Ok(match row_workspace(conn, table, id)? {
+        Some(home) if home == ws => Refs::Ok,
+        Some(_) => Refs::Missing,
+        None if purged.contains(id) || pending_purge(conn, table, id)?.is_some() => Refs::Gone,
+        None => Refs::Missing,
+    })
+}
+
+/// A record of the workspace `ws` needs what it points at to be here, in `ws` (a row of another workspace counts as
+/// missing): a task its column and (when set) its type; an update its task; a field value its task and its field, and
+/// the deterministic id of that pair (so a task has one value per field). `purged`: rows whose purge record the
+/// current apply has seen.
+fn check_refs(
+    conn: &Connection,
+    spec: &EntitySpec,
+    ws: &str,
+    id: &str,
+    data: &Map<String, Value>,
+    purged: &PurgedIds,
+) -> Result<Refs> {
+    if spec.table == "board_task_updates" {
+        let task = codec::text_field(spec, data, "task_id").unwrap_or_default();
+        return check_target(conn, "board_tasks", &task, ws, &purged.tasks);
+    }
+    if spec.table == "board_field_values" {
+        let task = codec::text_field(spec, data, "task_id").unwrap_or_default();
+        let field = codec::text_field(spec, data, "field_id").unwrap_or_default();
+        if id != crate::board::field_value_id(ws, &task, &field) {
+            return Ok(Refs::Malformed);
+        }
+        let task = check_target(conn, "board_tasks", &task, ws, &purged.tasks)?;
+        let field = check_target(conn, "board_fields", &field, ws, &purged.fields)?;
+        return Ok(match (task, field) {
+            (Refs::Malformed, _) | (_, Refs::Malformed) => Refs::Malformed,
+            (Refs::Gone, _) | (_, Refs::Gone) => Refs::Gone,
+            (Refs::Missing, _) | (_, Refs::Missing) => Refs::Missing,
+            _ => Refs::Ok,
+        });
+    }
     if spec.table != "board_tasks" {
         return Ok(Refs::Ok);
     }
@@ -366,18 +526,18 @@ fn check_refs(conn: &Connection, spec: &EntitySpec, data: &Map<String, Value>) -
     if column.is_empty() {
         return Ok(Refs::Malformed);
     }
-    if !exists(conn, "board_columns", &column)? {
+    if row_workspace(conn, "board_columns", &column)?.as_deref() != Some(ws) {
         return Ok(Refs::Missing);
     }
     if let Some(type_id) = codec::text_field(spec, data, "type_id") {
-        if !exists(conn, "board_task_types", &type_id)? {
+        if row_workspace(conn, "board_task_types", &type_id)?.as_deref() != Some(ws) {
             return Ok(Refs::Missing);
         }
     }
     Ok(Refs::Ok)
 }
 
-/// Writes a winning remote version: the row, or the deletion of a purge.
+/// Writes a winning remote version as it is (clean): the row, or the deletion of a purge.
 fn write_winner(
     conn: &Connection,
     spec: &EntitySpec,
@@ -392,13 +552,20 @@ fn write_winner(
             }
             if is_referenced(conn, spec.table, &rec.id)? {
                 // Deleting it would break a reference (rows here still point at it): keep it as a deleted row
-                // carrying the purge's version. Tasks left in a deleted column are repaired afterwards.
+                // carrying the purge's version. Its other fields keep their stamps (written out before the row's
+                // stamp changes); tasks left in a deleted column are repaired afterwards.
+                let mut fields = codec::encode(conn, spec, &rec.id)?
+                    .and_then(|(r, _)| r.fields)
+                    .unwrap_or_default();
+                fields.insert(DELETED.to_string(), rec.stamp());
+                let json = codec::field_hlcs_json(spec, Some(&fields), &rec.stamp());
                 conn.execute(
                     &format!(
-                        "UPDATE {} SET deleted = 1, hlc = ?2, device_id = ?3, version = ?4, dirty = 0 WHERE id = ?1",
+                        "UPDATE {} SET deleted = 1, hlc = ?2, device_id = ?3, version = ?4, dirty = 0,
+                             field_hlcs = ?5 WHERE id = ?1",
                         spec.table
                     ),
-                    params![rec.id, rec.hlc, rec.device_id, rec.version],
+                    params![rec.id, rec.hlc, rec.device_id, rec.version, json],
                 )?;
                 return Ok(Outcome::Applied);
             }
@@ -409,22 +576,84 @@ fn write_winner(
             Ok(Outcome::Purged)
         }
         Some(Value::Object(data)) => {
-            match check_refs(conn, spec, data)? {
+            let data = codec::canonical(spec, data);
+            match check_refs(
+                conn,
+                spec,
+                &rec.workspace_id,
+                &rec.id,
+                &data,
+                &stats.purged_ids,
+            )? {
                 Refs::Ok => {}
                 Refs::Missing => return Ok(Outcome::Parked),
                 Refs::Malformed => return Ok(Outcome::Skipped),
+                Refs::Gone => return Ok(Outcome::Ignored),
             }
-            stats.unknown_assignees += codec::write_remote(conn, spec, rec, data)?;
+            let full = rec.clone().with_complete_fields();
+            stats.unknown_assignees += codec::write_version(conn, spec, &full, &data, false, true)?;
             Ok(Outcome::Applied)
         }
         Some(_) => Ok(Outcome::Skipped),
     }
 }
 
-/// Merges one record (last writer wins by `(hlc, device_id)`). The caller holds stamping suppression.
+/// A remote version as this database can store it: its known fields in the row's representation, a task's assignees
+/// without the person ids its workspace lacks here (the row could not hold them), and its `fields` complete. Comparing
+/// with this, a value stored without what it could not hold is never taken for a change to push.
+fn canonical_remote(conn: &Connection, spec: &EntitySpec, rec: &SyncRecord) -> Result<SyncRecord> {
+    let mut out = rec.clone().with_complete_fields();
+    if let Some(data) = rec.data_object() {
+        let mut data = codec::canonical(spec, data);
+        if let Some(Value::Array(ids)) = data.get_mut(ASSIGNEES).filter(|_| spec.assignees) {
+            let mut kept = Vec::with_capacity(ids.len());
+            for id in ids.drain(..) {
+                if let Some(person) = id.as_str() {
+                    if codec::is_person_of(conn, person, &rec.workspace_id)? {
+                        kept.push(id);
+                    }
+                }
+            }
+            *ids = kept;
+        }
+        out.data = Some(Value::Object(data));
+    }
+    Ok(out)
+}
+
+/// Whether `a` and `b` differ for this client: in their record stamp, or in the value or stamp of `deleted` or of a
+/// key the row stores. A version lacking a key reads as holding its column default at its record stamp, so a key only
+/// newer clients write (absent from a version an older client made) is no difference while this row still holds
+/// its default from that version.
+fn differs(spec: &EntitySpec, a: &SyncRecord, b: &SyncRecord) -> bool {
+    let (Some(da), Some(db)) = (a.data_object(), b.data_object()) else {
+        return !(a.is_purge() && b.is_purge() && a.stamp() == b.stamp());
+    };
+    if a.stamp() != b.stamp()
+        || a.deleted != b.deleted
+        || a.field_stamp(DELETED) != b.field_stamp(DELETED)
+    {
+        return true;
+    }
+    let read = |rec: &SyncRecord, data: &Map<String, Value>, key: &str| match data.get(key) {
+        Some(v) => (
+            v.clone(),
+            rec.field_stamp(key).unwrap_or_else(|| rec.stamp()),
+        ),
+        None => (codec::default_value(spec, key), rec.stamp()),
+    };
+    spec.wire_keys()
+        .into_iter()
+        .filter(|k| *k != DELETED)
+        .any(|k| read(a, da, k) != read(b, db, k))
+}
+
+/// Merges one remote record into the database (`docs/sync-protocol.md` → Sync cycle, step 4). The caller holds
+/// stamping suppression. `personal`: the personal workspace; `projects`: the projects this database holds.
 fn merge_one(
     conn: &Connection,
-    workspace_id: &str,
+    personal: &str,
+    projects: &HashSet<String>,
     own_device: &str,
     rec: &SyncRecord,
     stats: &mut ApplyStats,
@@ -432,39 +661,74 @@ fn merge_one(
     let Some(spec) = codec::spec(&rec.entity) else {
         return Ok(Outcome::Skipped);
     };
-    if !Hlc::is_valid(&rec.hlc) || rec.id.is_empty() || rec.workspace_id != workspace_id {
+    if !Hlc::is_valid(&rec.hlc) || rec.id.is_empty() {
         return Ok(Outcome::Skipped);
     }
-    if spec.table == "workspaces" && rec.id != workspace_id {
+    let ws = rec.workspace_id.as_str();
+    if ws != personal && !projects.contains(ws) {
+        tracing::warn!(entity = %rec.entity, id = %rec.id, workspace = %ws,
+            "dropping a record of a workspace this database does not hold");
+        return Ok(Outcome::Skipped);
+    }
+    if (spec.table == "workspaces" && rec.id != ws) || (spec.table == "notes" && ws != personal) {
+        return Ok(Outcome::Skipped);
+    }
+    if row_workspace(conn, spec.table, &rec.id)?.is_some_and(|local| local != ws) {
+        tracing::warn!(entity = %rec.entity, id = %rec.id,
+            "dropping a record whose id belongs to a row of another workspace");
         return Ok(Outcome::Skipped);
     }
     clock().observe_str(&rec.hlc);
-    let remote = (rec.hlc.as_str(), rec.device_id.as_str());
-    let (row, purge) = local_version(conn, spec.table, &rec.id)?;
-    if let Some((hlc, device)) = row {
-        return match remote.cmp(&(hlc.as_str(), device.as_str())) {
-            Ordering::Greater => write_winner(conn, spec, rec, true, stats),
-            Ordering::Equal => {
-                conn.execute(
-                    &format!(
-                        "UPDATE {} SET dirty = 0 WHERE id = ?1 AND hlc = ?2",
-                        spec.table
-                    ),
-                    params![rec.id, rec.hlc],
-                )?;
-                Ok(Outcome::Clean)
-            }
-            Ordering::Less => Ok(Outcome::Ignored),
+    if let Some((local, dirty)) = codec::encode(conn, spec, &rec.id)? {
+        let remote = canonical_remote(conn, spec, rec)?;
+        let result = merge_records(&local, &remote);
+        let Some(data) = result.data_object() else {
+            // A purge that wins over the row.
+            return write_winner(conn, spec, rec, true, stats);
         };
+        // The row is dirty exactly when the result differs from the server's version: then the server lacks
+        // something of it, which the next push sends. That holds for a clean row too (a version that beat a purge
+        // on the server, stored whole, may lack a newer field of ours) and for a key the server's version lacks.
+        let push = differs(spec, &result, &remote);
+        if !differs(spec, &result, &local) {
+            // Nothing to write.
+            if push != dirty {
+                conn.execute(
+                    &format!("UPDATE {} SET dirty = ?2 WHERE id = ?1", spec.table),
+                    params![rec.id, push],
+                )?;
+            }
+            return Ok(if push {
+                Outcome::Ignored
+            } else {
+                Outcome::Clean
+            });
+        }
+        match check_refs(conn, spec, ws, &rec.id, data, &stats.purged_ids)? {
+            Refs::Ok => {}
+            Refs::Missing => return Ok(Outcome::Parked),
+            Refs::Malformed => return Ok(Outcome::Skipped),
+            Refs::Gone => return Ok(Outcome::Ignored),
+        }
+        let local_assignees = local.data_object().and_then(|d| d.get(ASSIGNEES));
+        let replace = spec.assignees && data.get(ASSIGNEES) != local_assignees;
+        stats.unknown_assignees += codec::write_version(conn, spec, &result, data, push, replace)?;
+        return Ok(Outcome::Applied);
     }
-    if let Some((hlc, device)) = purge {
+    if let Some((hlc, device, purge_ws)) = pending_purge(conn, spec.table, &rec.id)? {
+        if purge_ws != ws {
+            tracing::warn!(entity = %rec.entity, id = %rec.id,
+                "dropping a record whose id belongs to a purge of another workspace");
+            return Ok(Outcome::Skipped);
+        }
         let device = if device.is_empty() {
             own_device.to_string()
         } else {
             device
         };
+        let remote = (rec.hlc.as_str(), rec.device_id.as_str());
         return match remote.cmp(&(hlc.as_str(), device.as_str())) {
-            Ordering::Greater => {
+            std::cmp::Ordering::Greater => {
                 let out = write_winner(conn, spec, rec, false, stats)?;
                 if !matches!(out, Outcome::Parked | Outcome::Skipped) {
                     conn.execute(
@@ -474,14 +738,14 @@ fn merge_one(
                 }
                 Ok(out)
             }
-            Ordering::Equal => {
+            std::cmp::Ordering::Equal => {
                 conn.execute(
                     "DELETE FROM sync_purged WHERE entity = ?1 AND id = ?2",
                     params![spec.table, rec.id],
                 )?;
                 Ok(Outcome::Clean)
             }
-            Ordering::Less => Ok(Outcome::Ignored),
+            std::cmp::Ordering::Less => Ok(Outcome::Ignored),
         };
     }
     if rec.data.is_none() {
@@ -490,36 +754,38 @@ fn merge_one(
     write_winner(conn, spec, rec, false, stats)
 }
 
-/// Whether a parked record would still replace what is stored here now.
+/// Whether a parked record would still change what is stored here now.
 fn still_wins(conn: &Connection, own_device: &str, rec: &SyncRecord) -> Result<bool> {
     let Some(spec) = codec::spec(&rec.entity) else {
         return Ok(false);
     };
-    let remote = (rec.hlc.as_str(), rec.device_id.as_str());
-    let (row, purge) = local_version(conn, spec.table, &rec.id)?;
-    Ok(match (row, purge) {
-        (Some((h, d)), _) => remote > (h.as_str(), d.as_str()),
-        (None, Some((h, d))) => {
+    if let Some((local, _)) = codec::encode(conn, spec, &rec.id)? {
+        let result = merge_records(&local, &canonical_remote(conn, spec, rec)?);
+        return Ok(result.is_purge() || differs(spec, &result, &local));
+    }
+    Ok(match pending_purge(conn, spec.table, &rec.id)? {
+        Some((h, d, _)) => {
             let d = if d.is_empty() {
                 own_device.to_string()
             } else {
                 d
             };
-            remote > (h.as_str(), d.as_str())
+            (rec.hlc.as_str(), rec.device_id.as_str()) > (h.as_str(), d.as_str())
         }
-        (None, None) => true,
+        None => true,
     })
 }
 
 /// Applies the whole inbox in one transaction, stamping suppressed, sorted by entity dependency order then
-/// `server_seq`, with foreign keys checked at commit. Records whose column or type is missing stay in the inbox;
-/// everything else is removed from it.
+/// `server_seq`, with foreign keys checked at commit. Records whose column, type, task or field is missing stay in the
+/// inbox; everything else is removed from it.
 pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
-    let workspace_id = store.workspace_id().to_string();
+    let personal = store.workspace_id().to_string();
     let own_device = state::device_id(store)?;
     let _quiet = store.sync_suppression().suppress();
     store.write(|tx| {
         tx.pragma_update(None, "defer_foreign_keys", true)?;
+        let projects: HashSet<String> = crate::projects::held_projects(tx)?.into_iter().collect();
         let rows: Vec<(i64, String)> = {
             let mut stmt = tx.prepare("SELECT server_seq, record FROM sync_inbox")?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -532,7 +798,10 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
             match parsed.and_then(|r| entity_rank(&r.entity).map(|rank| (rank, r))) {
                 Some((rank, rec)) => todo.push((rank, seq, rec)),
                 None => {
-                    tracing::warn!(seq, "skipping a pulled record of an unknown entity or shape");
+                    tracing::warn!(
+                        seq,
+                        "skipping a pulled record of an unknown entity or shape"
+                    );
                     tx.execute("DELETE FROM sync_inbox WHERE server_seq = ?1", [seq])?;
                     stats.skipped += 1;
                 }
@@ -541,7 +810,7 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
         todo.sort_by_key(|(rank, seq, _)| (*rank, *seq));
         let mut parked: Vec<(i64, SyncRecord)> = Vec::new();
         for (_, seq, rec) in todo {
-            let outcome = merge_one(tx, &workspace_id, &own_device, &rec, &mut stats)?;
+            let outcome = merge_one(tx, &personal, &projects, &own_device, &rec, &mut stats)?;
             if rec.is_purge() && !matches!(outcome, Outcome::Skipped | Outcome::Parked) {
                 if let Some(ids) = stats.purged_ids.set_mut(&rec.entity) {
                     ids.insert(rec.id.clone());
@@ -553,7 +822,7 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
                 Outcome::Clean => stats.clean += 1,
                 Outcome::Ignored => stats.ignored += 1,
                 Outcome::Skipped => {
-                    tracing::warn!(entity = %rec.entity, id = %rec.id, "skipping a malformed pulled record");
+                    tracing::warn!(entity = %rec.entity, id = %rec.id, "skipping a pulled record");
                     stats.skipped += 1;
                 }
                 Outcome::Parked => {
@@ -563,7 +832,7 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
             }
             tx.execute("DELETE FROM sync_inbox WHERE server_seq = ?1", [seq])?;
         }
-        // A parked version that a later record of the same row has since beaten is not needed any more.
+        // A parked version that a later record of the same row has since covered is not needed any more.
         for (seq, rec) in parked {
             if still_wins(tx, &own_device, &rec)? {
                 stats.parked += 1;
@@ -576,13 +845,20 @@ pub(crate) fn apply_inbox(store: &mut Store) -> Result<ApplyStats> {
     })
 }
 
-/// Restores a column when none is left, then moves live tasks out of deleted or missing columns (ordinary, stamped
-/// writes). Returns how many rows it changed (the restored column counts as one).
+/// For every board of the database (the personal workspace and every project): restores a column when none is
+/// left, then moves live tasks out of deleted or missing columns (ordinary, stamped writes). Returns how many rows it
+/// changed (a restored column counts as one).
 pub(crate) fn repair(store: &mut Store) -> Result<usize> {
-    let ws = store.workspace_id().to_string();
+    let personal = store.workspace_id().to_string();
     store.write(|tx| {
-        let restored = crate::board::restore_a_column_if_none_left(tx, &ws)?;
-        Ok(usize::from(restored) + crate::board::rehome_orphan_tasks(tx, &ws)?)
+        let mut changed = 0;
+        let mut boards = vec![personal.clone()];
+        boards.extend(crate::projects::held_projects(tx)?);
+        for ws in boards {
+            let restored = crate::board::restore_a_column_if_none_left(tx, &ws)?;
+            changed += usize::from(restored) + crate::board::rehome_orphan_tasks(tx, &ws)?;
+        }
+        Ok(changed)
     })
 }
 
@@ -622,7 +898,7 @@ pub(crate) fn finish_first_pull(store: &mut Store) -> Result<bool> {
                 "INSERT INTO workspaces (id, name, created_at, updated_at, hlc, dirty, version, device_id)
                  VALUES (?1, 'Personal', ?2, ?2, ?3, 1, 1, ?4)
                  ON CONFLICT (id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at,
-                     hlc = excluded.hlc, dirty = 1, version = 1, device_id = excluded.device_id
+                     hlc = excluded.hlc, dirty = 1, version = 1, device_id = excluded.device_id, field_hlcs = ''
                  WHERE workspaces.hlc IN ('', ?3)",
                 params![ws, now, zero, device],
             )?;
@@ -631,7 +907,8 @@ pub(crate) fn finish_first_pull(store: &mut Store) -> Result<bool> {
             for (table, id) in seeded {
                 tx.execute(
                     &format!(
-                        "UPDATE {table} SET hlc = ?2, dirty = 1, version = 1, device_id = ?3 WHERE id = ?1"
+                        "UPDATE {table} SET hlc = ?2, dirty = 1, version = 1, device_id = ?3, field_hlcs = ''
+                         WHERE id = ?1"
                     ),
                     params![id, zero, device],
                 )?;
@@ -641,4 +918,223 @@ pub(crate) fn finish_first_pull(store: &mut Store) -> Result<bool> {
         state::set(tx, state::FIRST_PULL_DONE, "1")?;
         Ok(new_account)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{self, NewTask, TaskPatch};
+    use crate::sync::wire::{PushAccepted, PushMerged, PushRefused, PushRejected};
+
+    const WS: &str = "0190a5d0-0000-7000-8000-00000000000a";
+
+    fn account() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_account(&dir.path().join("a.db"), WS).unwrap();
+        // A new account: its default board.
+        finish_first_pull(&mut store).unwrap();
+        (dir, store)
+    }
+
+    fn task(store: &mut Store, title: &str) -> String {
+        board::create_task(
+            store,
+            None,
+            NewTask {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    }
+
+    fn dirty(store: &Store, table: &str, id: &str) -> bool {
+        store
+            .conn()
+            .query_row(
+                &format!("SELECT dirty FROM {table} WHERE id = ?1"),
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            != 0
+    }
+
+    #[test]
+    fn push_results_are_applied_per_outcome() {
+        let (_dir, mut store) = account();
+        let accepted = task(&mut store, "Accepted");
+        let merged = task(&mut store, "Merged, edited meanwhile");
+        let merged_clean = task(&mut store, "Merged");
+        let refused = task(&mut store, "Refused");
+        let device = state::device_id(&store).unwrap();
+        let workspaces: HashSet<String> = [WS.to_string()].into();
+        let keys = dirty_keys(store.conn(), &workspaces).unwrap();
+        let pushed = encode_keys(store.conn(), &keys, &device).unwrap();
+        let find = |id: &str| pushed.iter().find(|r| r.id == id).unwrap().clone();
+
+        // Another device changed the title of two of them later; the server merged that with our push.
+        let other_title = |id: &str, seq: i64| {
+            let mut r = find(id);
+            let later = clock().tick().to_string();
+            r.data.as_mut().unwrap()["title"] =
+                Value::String(format!("{id}: from the other device"));
+            r.fields
+                .as_mut()
+                .unwrap()
+                .insert("title".into(), format!("{later}/other"));
+            r.hlc = later;
+            r.device_id = "other".into();
+            r.server_seq = Some(seq);
+            r
+        };
+        let server_merged = other_title(&merged, 7);
+        let server_merged_clean = other_title(&merged_clean, 8);
+        // An editor may not change a project's name: the server's version replaces ours as it is.
+        let mut ws_rec = find(WS);
+        ws_rec.data.as_mut().unwrap()["name"] = Value::String("Server name".into());
+        ws_rec.hlc = Hlc::ZERO.to_string();
+        ws_rec.device_id = "server".into();
+        ws_rec.fields = None;
+        ws_rec.server_seq = Some(3);
+        let resp = PushResponse {
+            accepted: vec![PushAccepted {
+                entity: "board_tasks".into(),
+                id: accepted.clone(),
+                server_seq: 5,
+            }],
+            merged: vec![
+                PushMerged {
+                    entity: "board_tasks".into(),
+                    id: merged.clone(),
+                    server_record: server_merged,
+                },
+                PushMerged {
+                    entity: "board_tasks".into(),
+                    id: merged_clean.clone(),
+                    server_record: server_merged_clean,
+                },
+            ],
+            rejected: vec![PushRejected {
+                entity: "workspaces".into(),
+                id: WS.into(),
+                server_record: ws_rec,
+            }],
+            refused: vec![PushRefused {
+                entity: "board_tasks".into(),
+                id: refused.clone(),
+                workspace_id: WS.into(),
+                reason: "not_member".into(),
+            }],
+        };
+        let stats = {
+            let _quiet = store.sync_suppression().suppress();
+            store
+                .write(|tx| apply_push_result(tx, &pushed, &resp))
+                .unwrap()
+        };
+        assert_eq!(
+            stats,
+            PushStats {
+                accepted: 1,
+                merged: 2,
+                rejected: 1,
+                refused: 1
+            }
+        );
+        assert!(!dirty(&store, "board_tasks", &accepted));
+        assert!(
+            dirty(&store, "board_tasks", &refused),
+            "a refused row is left as it is"
+        );
+        let (name, hlc, is_dirty, field_hlcs): (String, String, i64, String) = store
+            .conn()
+            .query_row(
+                "SELECT name, hlc, dirty, field_hlcs FROM workspaces WHERE id = ?1",
+                [WS],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (name.as_str(), hlc.as_str(), is_dirty, field_hlcs.as_str()),
+            ("Server name", "000000000000000-00000", 0, ""),
+            "rejected: replaced as it is"
+        );
+
+        // Merged results wait in the inbox; meanwhile the description of one of them is edited here.
+        assert_eq!(
+            store
+                .conn()
+                .query_row("SELECT count(*) FROM sync_inbox", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        board::update_task(
+            &mut store,
+            None,
+            &merged,
+            TaskPatch {
+                description: Some("Edited meanwhile".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let applied = apply_inbox(&mut store).unwrap();
+        assert_eq!(applied.applied, 2, "{applied:?}");
+        let t = board::get_task(&store, None, &merged).unwrap();
+        assert_eq!(t.title, format!("{merged}: from the other device"));
+        assert_eq!(t.description, "Edited meanwhile");
+        assert!(
+            dirty(&store, "board_tasks", &merged),
+            "holds a change the server has not seen"
+        );
+        let t = board::get_task(&store, None, &merged_clean).unwrap();
+        assert_eq!(t.title, format!("{merged_clean}: from the other device"));
+        assert!(
+            !dirty(&store, "board_tasks", &merged_clean),
+            "equal to the server's result"
+        );
+        // The merged row is pushed again with every field's own stamp: the server's title, our description.
+        let (rec, _) = codec::encode(store.conn(), codec::spec("board_tasks").unwrap(), &merged)
+            .unwrap()
+            .unwrap();
+        let f = rec.fields.unwrap();
+        assert!(f["title"].ends_with("/other"));
+        assert_eq!(f["description"], rec_stamp(&rec.hlc, &rec.device_id));
+    }
+
+    fn rec_stamp(hlc: &str, device: &str) -> String {
+        super::super::fields::stamp(hlc, device)
+    }
+
+    #[test]
+    fn records_of_workspaces_this_database_does_not_hold_are_dropped() {
+        let (_dir, mut store) = account();
+        let mine = task(&mut store, "Mine");
+        let spec = codec::spec("board_tasks").unwrap();
+        let (rec, _) = codec::encode(store.conn(), spec, &mine).unwrap().unwrap();
+        let later = clock().tick().to_string();
+        let mut stranger = rec.clone();
+        stranger.workspace_id = "not-a-project-here".into();
+        stranger.hlc = later.clone();
+        stranger.fields = None;
+        stranger.server_seq = Some(1);
+        stranger.data.as_mut().unwrap()["title"] = Value::String("Hijacked".into());
+        let mut note = rec.clone();
+        note.entity = "notes".into();
+        note.id = "n1".into();
+        note.workspace_id = "also-unknown".into();
+        note.server_seq = Some(2);
+        store
+            .write(|tx| {
+                stage(tx, &stranger)?;
+                stage(tx, &note)
+            })
+            .unwrap();
+        let stats = apply_inbox(&mut store).unwrap();
+        assert_eq!(stats.skipped, 2, "{stats:?}");
+        assert_eq!(board::get_task(&store, None, &mine).unwrap().title, "Mine");
+    }
 }

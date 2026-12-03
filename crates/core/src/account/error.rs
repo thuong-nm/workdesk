@@ -38,6 +38,16 @@ pub enum ApiError {
     /// `404 not_found` (unknown route; Google endpoints when the server has no Google sign-in).
     #[error("The sync server doesn't offer this.")]
     NotFound,
+    /// `404 not_found` on a project route: no such project, this account is not a member of it (any more), or (join)
+    /// no invitation is pending for its email address. The text says which.
+    #[error("{0}")]
+    NoSuchProject(String),
+    /// `403 forbidden`: an owner's action asked by an editor.
+    #[error("{0}")]
+    Forbidden(String),
+    /// `409 conflict` (a project id taken by another account, an invited address that is already a member's).
+    #[error("{0}")]
+    Conflict(String),
     /// `413 payload_too_large`.
     #[error("Too much data for one request to the sync server.")]
     PayloadTooLarge,
@@ -88,7 +98,9 @@ impl ApiError {
             ApiError::TokenReused => "token_reused",
             ApiError::SignedOut { .. } => "signed_out",
             ApiError::NotSignedIn => "not_signed_in",
-            ApiError::NotFound => "not_found",
+            ApiError::NotFound | ApiError::NoSuchProject(_) => "not_found",
+            ApiError::Forbidden(_) => "forbidden",
+            ApiError::Conflict(_) => "conflict",
             ApiError::PayloadTooLarge => "payload_too_large",
             ApiError::RateLimited { .. } => "rate_limited",
             ApiError::UnsupportedProtocol => "unsupported_protocol",
@@ -121,6 +133,9 @@ impl ApiError {
             | ApiError::SignInFailed(_) => "auth",
             ApiError::Validation { .. }
             | ApiError::NotFound
+            | ApiError::NoSuchProject(_)
+            | ApiError::Forbidden(_)
+            | ApiError::Conflict(_)
             | ApiError::PayloadTooLarge
             | ApiError::RateLimited { .. }
             | ApiError::UnsupportedProtocol
@@ -160,7 +175,9 @@ impl ApiError {
         Some(match self {
             ApiError::Validation { .. } => 400,
             ApiError::Unauthorized | ApiError::InvalidToken | ApiError::TokenReused => 401,
-            ApiError::NotFound => 404,
+            ApiError::NotFound | ApiError::NoSuchProject(_) => 404,
+            ApiError::Forbidden(_) => 403,
+            ApiError::Conflict(_) => 409,
             ApiError::PayloadTooLarge => 413,
             ApiError::UnsupportedProtocol => 426,
             ApiError::RateLimited { .. } => 429,
@@ -246,6 +263,12 @@ pub(crate) fn from_response(status: u16, retry_after: Option<u64>, body: &[u8]) 
         "invalid_token" => ApiError::InvalidToken,
         "token_reused" => ApiError::TokenReused,
         "not_found" => ApiError::NotFound,
+        "forbidden" => ApiError::Forbidden(
+            message.unwrap_or_else(|| "Only the project's owner can do that.".into()),
+        ),
+        "conflict" => ApiError::Conflict(
+            message.unwrap_or_else(|| "That conflicts with what the sync server holds.".into()),
+        ),
         "payload_too_large" => ApiError::PayloadTooLarge,
         "rate_limited" => ApiError::RateLimited { retry_after },
         "unsupported_protocol" => ApiError::UnsupportedProtocol,
@@ -308,6 +331,14 @@ mod tests {
         assert_eq!(
             from_response(413, None, &body("payload_too_large")),
             ApiError::PayloadTooLarge
+        );
+        assert_eq!(
+            from_response(403, None, &body("forbidden")),
+            ApiError::Forbidden("Readable.".into())
+        );
+        assert_eq!(
+            from_response(409, None, &body("conflict")),
+            ApiError::Conflict("Readable.".into())
         );
         let limited = from_response(429, Some(30), &body("rate_limited"));
         assert_eq!(limited.retry_after(), Some(30));

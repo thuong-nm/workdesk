@@ -47,8 +47,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use types::{AuthSession, AuthState, Tokens, User};
 
 use crate::sync::{
-    BoxFuture, PullResponse, PushResponse, SyncRecord, SyncTransport, TransportError,
-    PROTOCOL_VERSION,
+    BoxFuture, ProjectList, PullResponse, PushResponse, ServerInvite, ServerProject, SyncRecord,
+    SyncTransport, TransportError, PROTOCOL_VERSION,
 };
 use types::{ProvidersEnvelope, UserEnvelope};
 
@@ -96,6 +96,8 @@ struct Session {
     /// The account this client last had a session of (from a sign-in or a refresh; `None` until the first one).
     /// Kept after the session ends, so a later refresh never adopts another account's sign-in from the store.
     user_id: Option<String>,
+    /// That account as the server last described it (sign-in, refresh, `me`).
+    user: Option<User>,
 }
 
 struct Access {
@@ -412,6 +414,7 @@ impl ApiClient {
             });
         }
         s.user_id = Some(tokens.user.id.clone());
+        s.user = Some(tokens.user.clone());
         let lifetime = tokens.expires_in.max(0) as u64;
         let margin = (lifetime / 4).min(30);
         s.access = Some(Access {
@@ -634,7 +637,18 @@ impl ApiClient {
     /// `GET /v1/auth/me`.
     pub async fn me(&self) -> Result<User, ApiError> {
         let resp = self.authed(Method::GET, "/v1/auth/me", None).await?;
-        Ok(decode::<UserEnvelope>(resp).await?.user)
+        let user = decode::<UserEnvelope>(resp).await?.user;
+        let mut s = self.lock_session();
+        if s.user_id.as_deref() == Some(user.id.as_str()) {
+            s.user = Some(user.clone());
+        }
+        Ok(user)
+    }
+
+    /// The signed-in account as the server last described it (from the sign-in, the last refresh or [`Self::me`]);
+    /// `None` before the first of them since the app started.
+    pub fn user(&self) -> Option<User> {
+        self.lock_session().user.clone()
     }
 
     /// Signs out and waits for the server: like [`ApiClient::sign_out_detached`], then ends the session on the
@@ -731,11 +745,167 @@ impl ApiClient {
         .await
     }
 
-    /// `GET /v1/sync/pull?since=&limit=`.
+    /// `GET /v1/sync/pull?since=&limit=`: the personal workspace.
     pub async fn pull_records(&self, since: i64, limit: usize) -> Result<PullResponse, ApiError> {
-        let path = format!("/v1/sync/pull?since={since}&limit={limit}");
-        decode(self.authed(Method::GET, &path, None).await?).await
+        self.pull_workspace(None, since, limit).await
     }
+
+    /// `GET /v1/sync/pull?since=&limit=&workspace=`: `workspace` `None` = the personal workspace, else a project
+    /// ([`ApiError::NoSuchProject`] when this account is not a member of it).
+    pub async fn pull_workspace(
+        &self,
+        workspace: Option<&str>,
+        since: i64,
+        limit: usize,
+    ) -> Result<PullResponse, ApiError> {
+        let mut path = format!("/v1/sync/pull?since={since}&limit={limit}");
+        if let Some(ws) = workspace {
+            path.push_str("&workspace=");
+            path.push_str(&encode_segment(ws));
+        }
+        let resp =
+            self.authed(Method::GET, &path, None)
+                .await
+                .map_err(|e| match (e, workspace) {
+                    (ApiError::NotFound, Some(_)) => not_a_member(),
+                    (e, _) => e,
+                })?;
+        decode(resp).await
+    }
+
+    // --------------------------------------------------------------------------------------------- projects
+
+    /// `GET /v1/projects`: the projects this account is a member of and the invitations to it.
+    pub async fn list_projects(&self) -> Result<ProjectList, ApiError> {
+        decode(self.authed(Method::GET, "/v1/projects", None).await?).await
+    }
+
+    /// `POST /v1/projects {id, name}`: registers a project created on this device (idempotent: the same id again
+    /// answers the project as it is). [`ApiError::Conflict`] when the id is someone else's.
+    pub async fn create_project(&self, id: &str, name: &str) -> Result<ServerProject, ApiError> {
+        let body = json_body(&serde_json::json!({ "id": id, "name": name }))?;
+        let resp = self
+            .authed(Method::POST, "/v1/projects", Some(body))
+            .await?;
+        Ok(decode::<ProjectEnvelope>(resp).await?.project)
+    }
+
+    /// `DELETE /v1/projects/{id}` (owner): deletes the project for every member.
+    pub async fn delete_project(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/v1/projects/{}", encode_segment(id));
+        self.project_call(Method::DELETE, &path, None)
+            .await
+            .map(drop)
+    }
+
+    /// `POST /v1/projects/{id}/invites {email}` (owner): invites an email address (the server sends no email: tell
+    /// the person). Answers the pending invitation (the existing one when already invited).
+    pub async fn invite(&self, project: &str, email: &str) -> Result<ServerInvite, ApiError> {
+        let path = format!("/v1/projects/{}/invites", encode_segment(project));
+        let body = json_body(&serde_json::json!({ "email": email }))?;
+        let resp = self.project_call(Method::POST, &path, Some(body)).await?;
+        Ok(decode::<InviteEnvelope>(resp).await?.invite)
+    }
+
+    /// `DELETE /v1/projects/{id}/invites/{email}` (owner): cancels an invitation (also when there is none).
+    pub async fn cancel_invite(&self, project: &str, email: &str) -> Result<(), ApiError> {
+        let path = format!(
+            "/v1/projects/{}/invites/{}",
+            encode_segment(project),
+            encode_segment(email.trim())
+        );
+        self.project_call(Method::DELETE, &path, None)
+            .await
+            .map(drop)
+    }
+
+    /// `POST /v1/projects/{id}/join`: accepts an invitation (joins as editor).
+    pub async fn join_project(&self, project: &str) -> Result<ServerProject, ApiError> {
+        let path = format!("/v1/projects/{}/join", encode_segment(project));
+        let resp = self
+            .authed(Method::POST, &path, None)
+            .await
+            .map_err(|e| match e {
+                ApiError::NotFound => ApiError::NoSuchProject(
+                    "There is no pending invitation to this project for your email address any more.".into(),
+                ),
+                e => e,
+            })?;
+        Ok(decode::<ProjectEnvelope>(resp).await?.project)
+    }
+
+    /// `POST /v1/projects/{id}/decline`: declines an invitation (also when there is none).
+    pub async fn decline_project(&self, project: &str) -> Result<(), ApiError> {
+        let path = format!("/v1/projects/{}/decline", encode_segment(project));
+        self.authed(Method::POST, &path, None).await.map(drop)
+    }
+
+    /// `DELETE /v1/projects/{id}/members/{user_id}` (owner): removes an editor.
+    pub async fn remove_member(&self, project: &str, user_id: &str) -> Result<(), ApiError> {
+        let path = format!(
+            "/v1/projects/{}/members/{}",
+            encode_segment(project),
+            encode_segment(user_id)
+        );
+        self.project_call(Method::DELETE, &path, None)
+            .await
+            .map(drop)
+    }
+
+    /// Leaves a project this account is an editor of (`DELETE /v1/projects/{id}/members/{own user id}`).
+    pub async fn leave_project(&self, project: &str) -> Result<(), ApiError> {
+        let me = match self.user() {
+            Some(u) => u,
+            None => self.me().await?,
+        };
+        self.remove_member(project, &me.id).await
+    }
+
+    /// An authorized call on a project route: `404` means the project is gone or this account is not a member.
+    async fn project_call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Response, ApiError> {
+        self.authed(method, path, body).await.map_err(|e| match e {
+            ApiError::NotFound => not_a_member(),
+            e => e,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ProjectEnvelope {
+    project: ServerProject,
+}
+
+#[derive(serde::Deserialize)]
+struct InviteEnvelope {
+    invite: ServerInvite,
+}
+
+fn not_a_member() -> ApiError {
+    ApiError::NoSuchProject(
+        "That project no longer exists, or this account is no longer a member of it.".into(),
+    )
+}
+
+fn json_body(v: &serde_json::Value) -> Result<Vec<u8>, ApiError> {
+    serde_json::to_vec(v).map_err(|e| ApiError::Decode(format!("can't encode the request: {e}")))
+}
+
+/// Percent-encodes one path segment or query value (everything but the unreserved characters).
+fn encode_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// The sync engine's view: errors become [`TransportError`]s (see `From<ApiError>`).
@@ -747,12 +917,41 @@ impl SyncTransport for ApiClient {
         Box::pin(async move { self.push_records(records).await.map_err(Into::into) })
     }
 
-    fn pull(
-        &self,
+    fn pull<'a>(
+        &'a self,
+        workspace: Option<&'a str>,
         since: i64,
         limit: usize,
-    ) -> BoxFuture<'_, Result<PullResponse, TransportError>> {
-        Box::pin(async move { self.pull_records(since, limit).await.map_err(Into::into) })
+    ) -> BoxFuture<'a, Result<PullResponse, TransportError>> {
+        Box::pin(async move {
+            self.pull_workspace(workspace, since, limit)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    fn projects(&self) -> BoxFuture<'_, Result<ProjectList, TransportError>> {
+        Box::pin(async move { self.list_projects().await.map_err(Into::into) })
+    }
+
+    fn register_project<'a>(
+        &'a self,
+        id: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<ServerProject, TransportError>> {
+        Box::pin(async move { self.create_project(id, name).await.map_err(Into::into) })
+    }
+
+    fn delete_project<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), TransportError>> {
+        Box::pin(async move {
+            ApiClient::delete_project(self, id)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    fn user(&self) -> Option<User> {
+        ApiClient::user(self)
     }
 }
 
@@ -786,6 +985,16 @@ mod tests {
             assert_eq!(e.code(), "invalid_url", "{bad}");
             assert!(!e.to_string().contains("pw@"), "{e}");
         }
+    }
+
+    #[test]
+    fn path_segments_are_encoded() {
+        assert_eq!(encode_segment("bo+x@example.com"), "bo%2Bx%40example.com");
+        assert_eq!(encode_segment("a/b c"), "a%2Fb%20c");
+        assert_eq!(
+            encode_segment("0190a5d0-0000-7000-8000-000000000001"),
+            "0190a5d0-0000-7000-8000-000000000001"
+        );
     }
 
     #[test]

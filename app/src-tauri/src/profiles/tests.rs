@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use workdesk_core::account::{ClientOptions, CredentialStore, MemoryCredentialStore};
 use workdesk_core::board::{self, NewTask};
 use workdesk_core::profile::{DataDir, Profile};
-use workdesk_core::sync::{SchedulerConfig, SyncRecord, SyncState};
+use workdesk_core::projects;
+use workdesk_core::sync::{Role, SchedulerConfig, SyncRecord, SyncState};
 use workdesk_core::Store;
 
 use super::*;
@@ -49,6 +50,55 @@ struct MockState {
     logouts: u32,
     /// Every request: "METHOD /path".
     requests: Vec<String>,
+    projects: Vec<MockProject>,
+}
+
+/// A project on the mock server: users as `ada()` / `ben()` describe them.
+#[derive(Clone, Debug)]
+struct MockProject {
+    id: String,
+    name: String,
+    owner: Value,
+    members: Vec<Value>,
+    invites: Vec<String>,
+}
+
+impl MockProject {
+    fn is_member(&self, user: &Value) -> bool {
+        self.members.iter().any(|m| m["id"] == user["id"])
+    }
+
+    fn is_owner(&self, user: &Value) -> bool {
+        self.owner["id"] == user["id"]
+    }
+
+    /// The project as `user` sees it (`docs/sync-protocol.md` → Projects → Objects).
+    fn json(&self, user: &Value) -> Value {
+        let role = |u: &Value| if self.is_owner(u) { "owner" } else { "editor" };
+        json!({
+            "id": self.id, "name": self.name, "role": role(user), "owner_id": self.owner["id"],
+            "members": self.members.iter().map(|m| json!({
+                "user_id": m["id"], "name": m["name"], "email": m["email"], "role": role(m), "joined_at": 1
+            })).collect::<Vec<_>>(),
+            "invites": self.invites.iter().map(|e| json!({ "email": e, "invited_at": 1 })).collect::<Vec<_>>(),
+            "created_at": 1,
+        })
+    }
+}
+
+impl MockState {
+    fn project_mut(&mut self, id: &str) -> Option<&mut MockProject> {
+        self.projects.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Whether `user` may push and pull the records of workspace `ws`.
+    fn may_sync(&self, ws: &str, user: &Value) -> bool {
+        user["workspace_id"] == ws
+            || self
+                .projects
+                .iter()
+                .any(|p| p.id == ws && p.is_member(user))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -89,6 +139,28 @@ impl Mock {
             .filter(|r| r.workspace_id == workspace)
             .cloned()
             .collect()
+    }
+
+    fn add_project(&self, id: &str, name: &str, owner: Value, invites: &[&str]) {
+        self.lock().projects.push(MockProject {
+            id: id.into(),
+            name: name.into(),
+            members: vec![owner.clone()],
+            owner,
+            invites: invites.iter().map(|e| e.to_string()).collect(),
+        });
+    }
+
+    fn project(&self, id: &str) -> Option<MockProject> {
+        self.lock().projects.iter().find(|p| p.id == id).cloned()
+    }
+
+    /// `user` joined project `id` on another device.
+    fn join(&self, id: &str, user: Value) {
+        let mut s = self.lock();
+        let p = s.project_mut(id).unwrap();
+        p.invites.retain(|e| user["email"] != e.as_str());
+        p.members.push(user);
     }
 
     fn requests(&self, prefix: &str) -> usize {
@@ -200,7 +272,7 @@ async fn push(State(m): State<Mock>, headers: HeaderMap, Json(body): Json<Value>
     let mut s = m.lock();
     let mut accepted = Vec::new();
     for r in records {
-        if r.workspace_id != user["workspace_id"] {
+        if !s.may_sync(&r.workspace_id, &user) {
             return error(StatusCode::BAD_REQUEST, "validation");
         }
         s.seq += 1;
@@ -227,16 +299,208 @@ async fn pull(
         Err(r) => return r,
     };
     let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let mut records: Vec<SyncRecord> = m
-        .lock()
+    let s = m.lock();
+    let ws = match q.get("workspace") {
+        Some(ws) if !s.may_sync(ws, &user) => return error(StatusCode::NOT_FOUND, "not_found"),
+        Some(ws) => ws.clone(),
+        None => user["workspace_id"].as_str().unwrap().to_string(),
+    };
+    let mut records: Vec<SyncRecord> = s
         .records
         .iter()
-        .filter(|r| r.workspace_id == user["workspace_id"] && r.server_seq.unwrap() > since)
+        .filter(|r| r.workspace_id == ws && r.server_seq.unwrap() > since)
         .cloned()
         .collect();
+    drop(s);
     records.sort_by_key(|r| r.server_seq);
     let next_seq = records.last().map_or(since, |r| r.server_seq.unwrap());
     Json(json!({ "records": records, "next_seq": next_seq, "has_more": false })).into_response()
+}
+
+/// `GET /v1/projects`.
+async fn list_projects(State(m): State<Mock>, headers: HeaderMap) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    let s = m.lock();
+    let projects: Vec<Value> = s
+        .projects
+        .iter()
+        .filter(|p| p.is_member(&user))
+        .map(|p| p.json(&user))
+        .collect();
+    let invitations: Vec<Value> = s
+        .projects
+        .iter()
+        .filter(|p| !p.is_member(&user) && p.invites.iter().any(|e| user["email"] == e.as_str()))
+        .map(|p| {
+            json!({ "project_id": p.id, "project_name": p.name,
+                    "invited_by": { "name": p.owner["name"], "email": p.owner["email"] }, "invited_at": 1 })
+        })
+        .collect();
+    Json(json!({ "projects": projects, "invitations": invitations })).into_response()
+}
+
+/// `POST /v1/projects {id, name}`.
+async fn register_project(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    let id = body["id"].as_str().unwrap_or_default().to_string();
+    let mut s = m.lock();
+    if let Some(p) = s.project_mut(&id) {
+        return if p.is_owner(&user) {
+            Json(json!({ "project": p.json(&user) })).into_response()
+        } else {
+            error(StatusCode::CONFLICT, "conflict")
+        };
+    }
+    let p = MockProject {
+        id,
+        name: body["name"].as_str().unwrap_or_default().into(),
+        owner: user.clone(),
+        members: vec![user.clone()],
+        invites: Vec::new(),
+    };
+    let out = json!({ "project": p.json(&user) });
+    s.projects.push(p);
+    (StatusCode::CREATED, Json(out)).into_response()
+}
+
+/// The caller and the project of a project route: `404` when it is not a member, `403` when `owner_only` and it is
+/// an editor.
+fn project_route(
+    m: &Mock,
+    headers: &HeaderMap,
+    id: &str,
+    owner_only: bool,
+) -> Result<Value, Response> {
+    let (_, user) = bearer(m, headers)?;
+    let s = m.lock();
+    match s.projects.iter().find(|p| p.id == id) {
+        Some(p) if !p.is_member(&user) => Err(error(StatusCode::NOT_FOUND, "not_found")),
+        Some(p) if owner_only && !p.is_owner(&user) => {
+            Err(error(StatusCode::FORBIDDEN, "forbidden"))
+        }
+        Some(_) => Ok(user),
+        None => Err(error(StatusCode::NOT_FOUND, "not_found")),
+    }
+}
+
+async fn delete_project(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    if let Err(r) = project_route(&m, &headers, &id, true) {
+        return r;
+    }
+    m.lock().projects.retain(|p| p.id != id);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn invite(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(r) = project_route(&m, &headers, &id, true) {
+        return r;
+    }
+    let email = body["email"].as_str().unwrap_or_default().to_string();
+    let mut s = m.lock();
+    let p = s.project_mut(&id).unwrap();
+    if p.members.iter().any(|u| u["email"] == email.as_str()) {
+        return error(StatusCode::CONFLICT, "conflict");
+    }
+    if !p.invites.contains(&email) {
+        p.invites.push(email.clone());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({ "invite": { "email": email, "invited_at": 1 } })),
+    )
+        .into_response()
+}
+
+async fn cancel_invite(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    UrlPath((id, email)): UrlPath<(String, String)>,
+) -> Response {
+    if let Err(r) = project_route(&m, &headers, &id, true) {
+        return r;
+    }
+    m.lock()
+        .project_mut(&id)
+        .unwrap()
+        .invites
+        .retain(|e| *e != email);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn join(State(m): State<Mock>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    let mut s = m.lock();
+    let Some(p) = s.project_mut(&id) else {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    };
+    if !p.invites.iter().any(|e| user["email"] == e.as_str()) {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    }
+    p.invites.retain(|e| user["email"] != e.as_str());
+    p.members.push(user.clone());
+    Json(json!({ "project": p.json(&user) })).into_response()
+}
+
+async fn decline(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    let user = match bearer(&m, &headers) {
+        Ok((_, u)) => u,
+        Err(r) => return r,
+    };
+    if let Some(p) = m.lock().project_mut(&id) {
+        p.invites.retain(|e| user["email"] != e.as_str());
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn remove_member(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    UrlPath((id, user_id)): UrlPath<(String, String)>,
+) -> Response {
+    let user = match project_route(&m, &headers, &id, false) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let mut s = m.lock();
+    let p = s.project_mut(&id).unwrap();
+    let leaving = user["id"] == user_id.as_str();
+    if leaving && p.is_owner(&user) {
+        return error(StatusCode::BAD_REQUEST, "validation");
+    }
+    if !leaving && !p.is_owner(&user) {
+        return error(StatusCode::FORBIDDEN, "forbidden");
+    }
+    if !p.members.iter().any(|u| u["id"] == user_id.as_str()) {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    }
+    p.members.retain(|u| u["id"] != user_id.as_str());
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn spawn_mock(m: &Mock) -> String {
@@ -249,6 +513,13 @@ async fn spawn_mock(m: &Mock) -> String {
         .route("/v1/auth/me", get(me))
         .route("/v1/sync/push", post(push))
         .route("/v1/sync/pull", get(pull))
+        .route("/v1/projects", get(list_projects).post(register_project))
+        .route("/v1/projects/{id}", delete(delete_project))
+        .route("/v1/projects/{id}/invites", post(invite))
+        .route("/v1/projects/{id}/invites/{email}", delete(cancel_invite))
+        .route("/v1/projects/{id}/join", post(join))
+        .route("/v1/projects/{id}/decline", post(decline))
+        .route("/v1/projects/{id}/members/{user_id}", delete(remove_member))
         .layer(axum::middleware::from_fn_with_state(m.clone(), log_request))
         .with_state(m.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -329,6 +600,7 @@ impl Env {
             scheduler: SchedulerConfig {
                 debounce: Duration::from_millis(50),
                 interval: Duration::from_secs(60),
+                shared_interval: Duration::from_secs(60),
                 poll: Duration::from_millis(50),
                 min_backoff: Duration::from_millis(50),
                 max_backoff: Duration::from_secs(1),
@@ -374,6 +646,7 @@ impl Env {
         let mut store = Store::open(self.data.local_db_path()).unwrap();
         board::create_task(
             &mut store,
+            None,
             NewTask {
                 title: title.into(),
                 ..NewTask::default()
@@ -403,14 +676,14 @@ impl Env {
             .rev()
             .find_map(|e| match e {
                 AppEvent::SyncStatus(s) => Some(s.clone()),
-                AppEvent::ProfileChanged => None,
+                _ => None,
             })
     }
 }
 
 fn titles(p: &Profiles) -> Vec<String> {
     p.db()
-        .with(|s| board::list_tasks(s, &board::TaskFilter::default()))
+        .with(|s| board::list_tasks(s, None, &board::TaskFilter::default()))
         .unwrap()
         .into_iter()
         .map(|t| t.title)
@@ -439,6 +712,49 @@ fn signed_in(result: CmdResult<SignInResult>) -> AccountStatus {
         Ok(SignInResult::SignedIn { status }) => status,
         other => panic!("expected signedIn, got {other:?}"),
     }
+}
+
+/// Plays the change watcher (`watcher.rs`) until a `workdesk://projects-changed` sent after the first `from` events
+/// satisfies `f`; returns its payload.
+async fn projects_changed(
+    env: &Env,
+    p: &Profiles,
+    from: usize,
+    f: impl Fn(&ProjectsState) -> bool,
+) -> ProjectsState {
+    let mut found = None;
+    let seen = eventually(|| {
+        p.notice_outside_change();
+        found = env.events.lock().unwrap()[from..]
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                AppEvent::ProjectsChanged(s) if f(s) => Some(s.clone()),
+                _ => None,
+            });
+        found.is_some()
+    })
+    .await;
+    assert!(
+        seen,
+        "no matching projects-changed; now: {:?}",
+        p.db().projects_changed()
+    );
+    found.unwrap()
+}
+
+fn event_count(env: &Env) -> usize {
+    env.events.lock().unwrap().len()
+}
+
+/// Ada's account database, signed in from an earlier run, synced once.
+async fn ada_synced(env: &Env) -> Profiles {
+    env.create_account_db(&ada());
+    env.activate(&ada());
+    env.creds.set(&env.url, &env.mock.session(&ada())).unwrap();
+    let p = env.open();
+    assert!(eventually(|| synced(&p)).await, "{:?}", p.sync_status());
+    p
 }
 
 // --------------------------------------------------------------------------------------------- startup
@@ -501,7 +817,10 @@ async fn an_account_with_a_stored_sign_in_syncs_in_the_background() {
     // The session was checked against the account before anything was sent.
     assert!(env.mock.requests("GET /v1/auth/me") >= 1);
     // A new account: its default board was created and pushed; the app's connection sees it.
-    assert_eq!(p.db().with(|s| board::list_columns(s)).unwrap().len(), 5);
+    assert_eq!(
+        p.db().with(|s| board::list_columns(s, None)).unwrap().len(),
+        5
+    );
     assert!(env.mock.records(ADA_WS).len() >= 5);
     assert_eq!(env.last_sync_event(), Some(p.sync_status()));
     p.shutdown().await;
@@ -669,7 +988,7 @@ async fn a_first_sign_in_with_local_data_asks_then_copies_it() {
     // The local profile keeps its data.
     let local = Store::open(env.data.local_db_path()).unwrap();
     assert_eq!(
-        board::list_tasks(&local, &board::TaskFilter::default())
+        board::list_tasks(&local, None, &board::TaskFilter::default())
             .unwrap()
             .len(),
         1
@@ -801,6 +1120,7 @@ async fn another_account_gets_its_own_database() {
         .with(|s| {
             board::create_task(
                 s,
+                None,
                 NewTask {
                     title: "Ada's task".into(),
                     ..NewTask::default()
@@ -926,4 +1246,251 @@ async fn providers_and_bad_addresses() {
         format!("http://{}", l.local_addr().unwrap())
     };
     assert_eq!(p.providers(&dead).await.unwrap_err().code, "offline");
+}
+
+// --------------------------------------------------------------------------------------------- projects
+
+const SITE: &str = "0190a2b4-5c6d-7e8f-9a0b-0000000000c1";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_local_profile_has_only_its_board_and_no_project_actions() {
+    let env = Env::new().await;
+    let p = env.open();
+    let all = p.db().with(|s| projects::list_projects(s)).unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].personal && all[0].current && !all[0].registered);
+    let errors = [
+        p.db()
+            .with_account(|s| projects::create_project(s, "Website"))
+            .unwrap_err(),
+        p.db()
+            .with_account(|s| projects::invitations(s))
+            .unwrap_err(),
+        p.invite("Personal", "bo@example.com").await.unwrap_err(),
+        p.cancel_invite("Personal", "bo@example.com")
+            .await
+            .unwrap_err(),
+        p.remove_member("Personal", "bo").await.unwrap_err(),
+        p.leave_project("Personal").await.unwrap_err(),
+        p.delete_project("Personal").await.unwrap_err(),
+        p.join_project(SITE).await.unwrap_err(),
+        p.decline_project(SITE).await.unwrap_err(),
+    ];
+    for e in errors {
+        assert_eq!(e.code, "needs_account", "{e:?}");
+        assert!(e.message.contains("Sign in"), "{e:?}");
+    }
+    assert_eq!(p.author_name().await, "");
+    assert_eq!(env.mock.requests(""), 0, "nothing reached the server");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_session_projects_are_local_and_the_ui_hears_of_outside_writes() {
+    let env = Env::new().await;
+    env.create_account_db(&ada());
+    env.activate(&ada());
+    let p = env.open();
+    assert_eq!(p.sync_status().state, SyncState::SignedOut);
+
+    // The MCP server (another connection) creates a project: the watcher's notice tells the UI, once.
+    let mut other = Store::open(&env.account_db(ADA)).unwrap();
+    let draft = projects::create_project(&mut other, "Draft").unwrap();
+    drop(other);
+    let from = event_count(&env);
+    let state = projects_changed(&env, &p, from, |s| s.projects.len() == 2).await;
+    assert_eq!(state.projects[1].name, "Draft");
+    assert!(!state.projects[1].registered);
+    p.notice_outside_change();
+    assert_eq!(event_count(&env), from + 1, "nothing new, no event");
+
+    // Membership needs the server; the server doesn't know this project yet, and there is no session.
+    let e = p.invite("draft", "ben@example.com").await.unwrap_err();
+    assert_eq!(e.code, "invalid");
+    assert!(e.message.contains("isn't on the sync server yet"), "{e:?}");
+    assert_eq!(p.join_project(SITE).await.unwrap_err().code, "auth");
+    let e = p.leave_project("Draft").await.unwrap_err();
+    assert!(e.message.contains("You own \"Draft\""), "{e:?}");
+
+    // Never registered: deleted here at once, without the network.
+    p.delete_project(&draft.id).await.unwrap();
+    assert_eq!(
+        p.db().with(|s| projects::list_projects(s)).unwrap().len(),
+        1
+    );
+    assert_eq!(env.mock.requests(""), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invitation_shows_up_and_joining_brings_the_project() {
+    let env = Env::new().await;
+    let p = ada_synced(&env).await;
+    assert_eq!(p.author_name().await, "Ada");
+
+    // Ben invites Ada; the next sync tells the UI.
+    env.mock
+        .add_project(SITE, "Website", ben(), &["ada@example.com"]);
+    let from = event_count(&env);
+    p.sync_now().await;
+    let state = projects_changed(&env, &p, from, |s| !s.invitations.is_empty()).await;
+    let invitation = &state.invitations[0];
+    assert_eq!(
+        (
+            invitation.project_id.as_str(),
+            invitation.project_name.as_str(),
+            invitation.invited_by_name.as_str()
+        ),
+        (SITE, "Website", "Ben")
+    );
+    assert_eq!(
+        p.db().with_account(|s| projects::invitations(s)).unwrap(),
+        state.invitations
+    );
+
+    // Joining by the invitation's project name: the sync that follows brings the project.
+    let from = event_count(&env);
+    p.join_project("website").await.unwrap();
+    let state = projects_changed(&env, &p, from, |s| s.projects.len() == 2).await;
+    assert!(state.invitations.is_empty());
+    let site = &state.projects[1];
+    assert_eq!((site.id.as_str(), site.role), (SITE, Role::Editor));
+    assert!(site.registered && !site.current);
+    assert_eq!(site.members.len(), 2);
+
+    // An editor can't manage members: the owner is named.
+    let e = p.invite(SITE, "chi@example.com").await.unwrap_err();
+    assert_eq!(e.code, "not_owner");
+    assert!(e.message.contains("Ben (ben@example.com)"), "{e:?}");
+    let e = p.delete_project(SITE).await.unwrap_err();
+    assert_eq!(e.code, "not_owner");
+
+    // Leaving: gone on the server, then here.
+    p.db()
+        .with(|s| projects::set_current_project(s, "Website"))
+        .unwrap();
+    let from = event_count(&env);
+    p.leave_project("Website").await.unwrap();
+    assert_eq!(env.mock.project(SITE).unwrap().members.len(), 1);
+    let state = projects_changed(&env, &p, from, |s| s.projects.len() == 1).await;
+    assert!(state.projects[0].personal && state.projects[0].current);
+
+    // An invitation that is gone is said so by the server's answer.
+    let e = p.join_project(SITE).await.unwrap_err();
+    assert_eq!(e.code, "not_found");
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owner_shares_a_project_and_deletes_it() {
+    let env = Env::new().await;
+    let p = ada_synced(&env).await;
+
+    let created = p
+        .db()
+        .with_account(|s| projects::create_project(s, "Launch"))
+        .unwrap();
+    let id = created.id.clone();
+    let from = event_count(&env);
+    p.sync_now().await;
+    projects_changed(&env, &p, from, |s| {
+        s.projects.iter().any(|x| x.id == id && x.registered)
+    })
+    .await;
+    assert!(env.mock.project(&id).is_some());
+    assert!(
+        eventually(|| env
+            .mock
+            .records(&id)
+            .iter()
+            .any(|r| r.entity == "board_columns"))
+        .await,
+        "its board was pushed"
+    );
+
+    // Invite, then cancel.
+    let invite = p.invite("launch", " ben@example.com ").await.unwrap();
+    assert_eq!(invite.email, "ben@example.com");
+    assert_eq!(env.mock.project(&id).unwrap().invites, ["ben@example.com"]);
+    let from = event_count(&env);
+    projects_changed(&env, &p, from, |s| {
+        s.projects
+            .iter()
+            .any(|x| x.id == id && x.invites.len() == 1)
+    })
+    .await;
+    p.cancel_invite(&id, "ben@example.com").await.unwrap();
+    assert!(env.mock.project(&id).unwrap().invites.is_empty());
+
+    // Ben joins (on his device); Ada removes him by name. The owner can't be removed, nor leave.
+    env.mock.join(&id, ben());
+    let from = event_count(&env);
+    p.sync_now().await;
+    projects_changed(&env, &p, from, |s| {
+        s.projects
+            .iter()
+            .any(|x| x.id == id && x.members.len() == 2)
+    })
+    .await;
+    let e = p.remove_member(&id, "ada@example.com").await.unwrap_err();
+    assert_eq!(e.code, "invalid");
+    assert!(e.message.contains("delete the project"), "{e:?}");
+    assert_eq!(p.leave_project(&id).await.unwrap_err().code, "invalid");
+    p.remove_member("Launch", "ben").await.unwrap();
+    assert_eq!(env.mock.project(&id).unwrap().members.len(), 1);
+
+    // Deleting a registered project: on the server for everyone, then here.
+    let from = event_count(&env);
+    p.delete_project("Launch").await.unwrap();
+    assert!(env.mock.project(&id).is_none());
+    projects_changed(&env, &p, from, |s| s.projects.len() == 1).await;
+    p.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_author_is_known_offline_after_a_restart() {
+    let env = Env::new().await;
+    let p = ada_synced(&env).await;
+    // The engine stores the account as the server describes it (from the first cycle that knows it).
+    p.sync_now().await;
+    assert!(
+        eventually(|| p
+            .db()
+            .with(|s| projects::signed_in_user(s))
+            .unwrap()
+            .is_some())
+        .await
+    );
+    p.shutdown().await;
+    drop(p);
+    // Restart without the keychain: no session, no server call, the name is still known.
+    let env = Env {
+        creds: Arc::new(MemoryCredentialStore::new()),
+        ..env
+    };
+    let p = env.open();
+    assert_eq!(p.sync_status().state, SyncState::SignedOut);
+    assert_eq!(p.author_name().await, "Ada");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn project_actions_offline_fail_with_offline() {
+    let env = Env::new().await;
+    let dead = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    env.create_account_db(&ada());
+    env.data
+        .save_profile(&Profile {
+            active_user_id: Some(ADA.into()),
+            server_url: dead.clone(),
+            email: Some("ada@example.com".into()),
+        })
+        .unwrap();
+    env.creds.set(&dead, "refresh-from-an-earlier-run").unwrap();
+    let p = env.open();
+    let e = p.join_project(SITE).await.unwrap_err();
+    assert_eq!(e.code, "offline", "{e:?}");
+    let e = p.decline_project(SITE).await.unwrap_err();
+    assert_eq!(e.code, "offline", "{e:?}");
+    p.shutdown().await;
 }

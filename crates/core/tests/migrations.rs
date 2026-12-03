@@ -73,13 +73,13 @@ fn an_old_database_upgrades_to_the_latest_schema_and_keeps_its_data() {
     assert_eq!(store.schema_version().unwrap(), latest_schema_version());
     // The existing workspace is kept: no second seed.
     assert_eq!(store.workspace_id(), "ws");
-    let cols: Vec<_> = board::list_columns(&store)
+    let cols: Vec<_> = board::list_columns(&store, None)
         .unwrap()
         .into_iter()
         .map(|c| c.name)
         .collect();
     assert_eq!(cols, ["Pending", "Done"]);
-    let tasks = board::list_tasks(&store, &TaskFilter::default()).unwrap();
+    let tasks = board::list_tasks(&store, None, &TaskFilter::default()).unwrap();
     assert_eq!(tasks.len(), 1);
     let t = &tasks[0];
     assert_eq!(
@@ -90,7 +90,7 @@ fn an_old_database_upgrades_to_the_latest_schema_and_keeps_its_data() {
 
     // The new table works, and the old data can be changed with the new code.
     settings::set(&mut store, "autoUpdate", "false").unwrap();
-    board::move_task(&mut store, "t1", Some("Done"), board::Position::Top).unwrap();
+    board::move_task(&mut store, None, "t1", Some("Done"), board::Position::Top).unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
     assert_eq!(
@@ -98,7 +98,9 @@ fn an_old_database_upgrades_to_the_latest_schema_and_keeps_its_data() {
         Some("false")
     );
     assert_eq!(
-        board::get_task(&store, "old task").unwrap().column_name,
+        board::get_task(&store, None, "old task")
+            .unwrap()
+            .column_name,
         "Done"
     );
 }
@@ -141,11 +143,11 @@ fn a_database_from_before_sync_upgrades_and_keeps_its_data() {
         settings::get(&store, "autoUpdate").unwrap().as_deref(),
         Some("false")
     );
-    let tasks = board::list_tasks(&store, &TaskFilter::default()).unwrap();
+    let tasks = board::list_tasks(&store, None, &TaskFilter::default()).unwrap();
     assert_eq!(tasks.len(), 1);
     let names: Vec<_> = tasks[0].assignees.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["An", "Bình"], "assignees keep their order");
-    let trash = board::list_trash(&store).unwrap();
+    let trash = board::list_trash(&store, None).unwrap();
     assert_eq!(trash.len(), 1);
     assert_eq!(trash[0].title, "Trashed task");
 
@@ -178,6 +180,7 @@ fn a_database_from_before_sync_upgrades_and_keeps_its_data() {
     // Changing old data stamps it.
     board::update_task(
         &mut store,
+        None,
         "t1",
         board::TaskPatch {
             title: Some("Old task, edited".into()),
@@ -208,6 +211,9 @@ fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
     let old3 = dir.path().join("old3.db");
     v3_database(&old3);
     drop(Store::open(&old3).unwrap());
+    let old4 = dir.path().join("old4.db");
+    v4_database(&old4);
+    drop(Store::open(&old4).unwrap());
     let fresh = dir.path().join("fresh.db");
     drop(Store::open(&fresh).unwrap());
     let schema = |p: &std::path::Path| -> Vec<String> {
@@ -223,6 +229,7 @@ fn a_fresh_database_and_an_upgraded_one_have_the_same_schema() {
     assert_eq!(schema(&old), schema(&fresh));
     assert_eq!(schema(&old2), schema(&fresh));
     assert_eq!(schema(&old3), schema(&fresh));
+    assert_eq!(schema(&old4), schema(&fresh));
 }
 
 /// Builds a database exactly as the last build before notes (schema v3: `0001`–`0003`) left it: synced once with
@@ -265,7 +272,7 @@ fn a_database_from_before_notes_upgrades_and_keeps_its_data() {
     assert_eq!(store.schema_version().unwrap(), latest_schema_version());
     assert_eq!(store.workspace_id(), "ws");
     assert_eq!(
-        board::list_tasks(&store, &TaskFilter::default())
+        board::list_tasks(&store, None, &TaskFilter::default())
             .unwrap()
             .len(),
         1
@@ -305,6 +312,205 @@ fn a_database_from_before_notes_upgrades_and_keeps_its_data() {
         .unwrap();
     assert!(workdesk_core::sync::Hlc::is_valid(&hlc), "{hlc}");
     assert_eq!(dirty, 1);
+}
+
+/// Builds a database exactly as the last build before projects (schema v4: `0001`–`0004`) left it: synced with
+/// protocol 2, a note and a task edited after the last sync.
+fn v4_database(path: &std::path::Path) {
+    v3_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    Migrations::new(
+        MIGRATION_SOURCES[..4]
+            .iter()
+            .map(|sql| M::up(sql))
+            .collect(),
+    )
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('pull_protocol', '2');
+         INSERT INTO notes (id, workspace_id, title, body, pinned, created_at, updated_at, hlc, dirty, device_id)
+         VALUES ('n1', 'ws', 'Old note', 'body', 1, 1, 1, '001731340800000-00001', 0, 'dev');
+         UPDATE board_tasks SET hlc = '001731340800000-00002', dirty = 1, device_id = 'dev'
+         WHERE id = (SELECT min(id) FROM board_tasks);",
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 4);
+}
+
+#[test]
+fn a_database_from_before_projects_upgrades_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v4_database(&path);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    let tasks = board::list_tasks(&store, None, &TaskFilter::default()).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        (tasks[0].start_date.as_deref(), tasks[0].due_date.as_deref()),
+        (None, None)
+    );
+    assert!(tasks[0].values.is_empty());
+    assert_eq!(
+        workdesk_core::notes::get_note(&store, "n1").unwrap().title,
+        "Old note"
+    );
+    assert_eq!(
+        workdesk_core::sync::state::pull_protocol(&store).unwrap(),
+        2,
+        "the cursor is known to come from protocol 2 (pulled again once)"
+    );
+    let conn = Connection::open(&path).unwrap();
+    // Upgrading changes no stamp, no dirty flag, and every field is at its row's stamp.
+    let rows: Vec<(String, String, i64, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT 'task', hlc, dirty, field_hlcs FROM board_tasks
+                 UNION ALL SELECT 'note', hlc, dirty, field_hlcs FROM notes ORDER BY 1, 2",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        rows,
+        [
+            (
+                "note".into(),
+                "001731340800000-00001".into(),
+                0,
+                String::new()
+            ),
+            (
+                "task".into(),
+                "001731340800000-00000".into(),
+                0,
+                String::new()
+            ),
+            (
+                "task".into(),
+                "001731340800000-00002".into(),
+                1,
+                String::new()
+            ),
+        ]
+    );
+    for table in [
+        "projects",
+        "board_task_updates",
+        "board_fields",
+        "board_field_values",
+    ] {
+        let n: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+
+    // An edit after the upgrade stamps only what it changed.
+    let t = &tasks[0];
+    board::update_task(
+        &mut store,
+        None,
+        &t.id,
+        board::TaskPatch {
+            due_date: Some("2026-03-14".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (hlc, device, fields): (String, String, String) = conn
+        .query_row(
+            "SELECT hlc, device_id, field_hlcs FROM board_tasks WHERE id = ?1",
+            [&t.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&fields).unwrap();
+    assert!(map.values().all(|s| s != &format!("{hlc}/{device}")));
+    assert!(!map.contains_key("due_date") && !map.contains_key("updated_at"));
+    assert_eq!(map["title"], "001731340800000-00002/dev");
+}
+
+/// Upgrading marks the columns named "Done" (trimmed, case-insensitive) done, and stamps nothing: every device derives
+/// the same value, at the row's own stamp.
+#[test]
+fn upgrading_marks_the_done_columns_without_stamping() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v4_database(&path);
+    let stamps = |conn: &Connection| -> Vec<(String, String, i64, i64, String)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, hlc, dirty, version, device_id FROM board_columns ORDER BY sort_key",
+            )
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let before = {
+        let conn = Connection::open(&path).unwrap();
+        let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+        conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+            .unwrap();
+        conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+            .unwrap();
+        conn.execute_batch(
+            "UPDATE board_columns SET name = '  dOnE ', hlc = '001731340800000-00003', device_id = 'dev'
+             WHERE name = 'Done';
+             INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key)
+             VALUES ('c3', 'ws', 1, 1, 'Done soon', 'green', 'Z');",
+        )
+        .unwrap();
+        stamps(&conn)
+    };
+
+    let store = Store::open(&path).unwrap();
+    let flags: Vec<(String, bool)> = board::list_columns(&store, None)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.name, c.done))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("Pending".to_string(), false),
+            ("  dOnE ".to_string(), true),
+            ("Done soon".to_string(), false)
+        ]
+    );
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        stamps(&conn),
+        before,
+        "no stamp, version or dirty flag changed"
+    );
+    let fields: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT field_hlcs FROM board_columns")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert!(fields.iter().all(String::is_empty), "{fields:?}");
 }
 
 #[test]

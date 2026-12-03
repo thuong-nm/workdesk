@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{
-    columns, key_for_position, people, types, NewTask, Person, Position, Task, TaskFilter,
-    TaskPatch,
+    columns, dates, fields, key_for_position, people, types, NewTask, Person, Position, Task,
+    TaskFilter, TaskPatch,
 };
+use crate::projects::{board_name, scope};
 use crate::search::{self, ObjectKind};
 use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, sortkey, Error, Result, Store};
@@ -14,7 +15,7 @@ const MAX_TITLE: usize = 300;
 
 const SELECT: &str =
     "SELECT t.id, t.title, t.column_id, c.name, t.type_id, ty.name, ty.color, t.source,
-        t.description, t.sort_key, t.created_at, t.updated_at, t.deleted
+        t.description, t.sort_key, t.created_at, t.updated_at, t.deleted, t.start_date, t.due_date
      FROM board_tasks t
      JOIN board_columns c ON c.id = t.column_id
      LEFT JOIN board_task_types ty ON ty.id = t.type_id AND ty.deleted = 0";
@@ -37,7 +38,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         created_at: r.get(10)?,
         updated_at: r.get(11)?,
         deleted: r.get::<_, i64>(12)? != 0,
+        start_date: r.get(13)?,
+        due_date: r.get(14)?,
         assignees: Vec::new(),
+        values: Default::default(),
     })
 }
 
@@ -87,14 +91,36 @@ fn load(conn: &Connection, id: &str) -> Result<Option<Task>> {
         .optional()?;
     if let Some(t) = task.as_mut() {
         t.assignees = assignees_of(conn, &t.id)?;
+        let ws = task_workspace(conn, &t.id)?.unwrap_or_default();
+        t.values = fields::values_by_task(conn, &ws, Some(&t.id))?
+            .remove(&t.id)
+            .unwrap_or_default();
     }
     Ok(task)
 }
 
-/// Finds a task by id (trashed ones included) or by exact, case-insensitive title (live tasks only).
+/// The workspace of a task, when it exists.
+fn task_workspace(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached("SELECT workspace_id FROM board_tasks WHERE id = ?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?)
+}
+
+/// Finds a task of the board `ws` by id (trashed ones included) or by exact, case-insensitive title (live tasks
+/// only). The id of a task on another board is an error that names that board.
 pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
     let key = key.trim();
     if let Some(t) = load(conn, key)? {
+        let home = task_workspace(conn, &t.id)?.unwrap_or_default();
+        if home != ws {
+            return Err(Error::Invalid(format!(
+                "Task \"{}\" is in the project \"{}\", not in \"{}\". Name that project to work on it.",
+                t.title,
+                board_name(conn, &home)?,
+                board_name(conn, ws)?
+            )));
+        }
         return Ok(t);
     }
     let mut stmt = conn.prepare_cached(&format!(
@@ -109,9 +135,8 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
     match matches.len() {
         0 => Err(Error::not_found("task", key, Vec::new())),
         1 => {
-            let mut t = matches.into_iter().next().expect("one match");
-            t.assignees = assignees_of(conn, &t.id)?;
-            Ok(t)
+            let id = matches.into_iter().next().expect("one match").id;
+            Ok(load(conn, &id)?.expect("the task exists"))
         }
         _ => Err(Error::Ambiguous {
             kind: "task",
@@ -124,19 +149,21 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
     }
 }
 
-/// A task by id or exact title.
-pub fn resolve_task(store: &Store, key: &str) -> Result<Task> {
-    resolve(store.conn(), store.workspace_id(), key)
+/// A task of `project` (`None` = the current project) by id or exact title.
+pub fn resolve_task(store: &Store, project: Option<&str>, key: &str) -> Result<Task> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    resolve(store.conn(), &ws, key)
 }
 
-pub fn get_task(store: &Store, key: &str) -> Result<Task> {
-    resolve_task(store, key)
+pub fn get_task(store: &Store, project: Option<&str>, key: &str) -> Result<Task> {
+    resolve_task(store, project, key)
 }
 
-/// Live tasks in board order (column order, then position), filtered.
-pub fn list_tasks(store: &Store, filter: &TaskFilter) -> Result<Vec<Task>> {
+/// Live tasks of `project` in board order (column order, then position), filtered.
+pub fn list_tasks(store: &Store, project: Option<&str>, filter: &TaskFilter) -> Result<Vec<Task>> {
     let conn = store.conn();
-    let ws = store.workspace_id();
+    let ws = scope(conn, store.workspace_id(), project)?;
+    let ws = ws.as_str();
     let column = filter
         .column
         .as_deref()
@@ -169,6 +196,7 @@ pub fn list_tasks(store: &Store, filter: &TaskFilter) -> Result<Vec<Task>> {
          ORDER BY c.sort_key, c.id, t.sort_key, t.id"
     ))?;
     let mut by_task = assignees_by_task(conn, ws)?;
+    let mut values = fields::values_by_task(conn, ws, None)?;
     let mut out = Vec::new();
     for item in stmt.query_map([ws], row)? {
         let mut t = item?;
@@ -181,6 +209,7 @@ pub fn list_tasks(store: &Store, filter: &TaskFilter) -> Result<Vec<Task>> {
             continue;
         }
         t.assignees = by_task.remove(&t.id).unwrap_or_default();
+        t.values = values.remove(&t.id).unwrap_or_default();
         if assignee
             .as_ref()
             .is_some_and(|p| !t.assignees.iter().any(|a| a.id == p.id))
@@ -195,29 +224,70 @@ pub fn list_tasks(store: &Store, filter: &TaskFilter) -> Result<Vec<Task>> {
     Ok(out)
 }
 
-/// Tasks in the trash, most recently deleted first.
-pub fn list_trash(store: &Store) -> Result<Vec<Task>> {
+/// Tasks in `project`'s trash, most recently deleted first.
+pub fn list_trash(store: &Store, project: Option<&str>) -> Result<Vec<Task>> {
     let conn = store.conn();
+    let ws = scope(conn, store.workspace_id(), project)?;
     let mut stmt = conn.prepare_cached(&format!(
         "{SELECT} WHERE t.workspace_id = ?1 AND t.deleted = 1 ORDER BY t.updated_at DESC, t.id"
     ))?;
-    let mut by_task = assignees_by_task(conn, store.workspace_id())?;
-    let rows = stmt.query_map([store.workspace_id()], row)?;
+    let mut by_task = assignees_by_task(conn, &ws)?;
+    let mut values = fields::values_by_task(conn, &ws, None)?;
+    let rows = stmt.query_map([&ws], row)?;
     rows.map(|r| {
         let mut t = r?;
         t.assignees = by_task.remove(&t.id).unwrap_or_default();
+        t.values = values.remove(&t.id).unwrap_or_default();
         Ok(t)
     })
     .collect()
 }
 
-/// Source values already used, most recent first (suggestions for the Source field).
-pub fn list_sources(store: &Store, limit: usize) -> Result<Vec<String>> {
+/// When each task in `project`'s trash went there (ms since the epoch, by task id): the wall time of the HLC that
+/// stamped its `deleted` flag (its `field_hlcs` entry, else the row's own stamp; `docs/sync-protocol.md` → Local
+/// schema). A task trashed on another device therefore keeps that device's time, and a later change to a trashed
+/// task does not move it. A row that was never stamped has no entry: its `updated_at` is the best answer then.
+pub fn trashed_at(store: &Store, project: Option<&str>) -> Result<HashMap<String, i64>> {
+    use crate::sync::{codec, fields::DELETED, Hlc};
+    let conn = store.conn();
+    let ws = scope(conn, store.workspace_id(), project)?;
+    let Some(spec) = codec::spec("board_tasks") else {
+        return Ok(HashMap::new());
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, hlc, device_id, field_hlcs FROM board_tasks WHERE workspace_id = ?1 AND deleted = 1",
+    )?;
+    let rows = stmt.query_map([&ws], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = HashMap::new();
+    for r in rows {
+        let (id, hlc, device_id, field_hlcs) = r?;
+        let stamp = codec::row_fields(spec, &field_hlcs, &hlc, &device_id).remove(DELETED);
+        if let Some(h) = stamp
+            .as_deref()
+            .and_then(|s| s.get(..21))
+            .and_then(Hlc::parse)
+        {
+            out.insert(id, i64::try_from(h.wall_ms).unwrap_or(i64::MAX));
+        }
+    }
+    Ok(out)
+}
+
+/// Source values already used on `project`'s board, most recent first (suggestions for the Source field).
+pub fn list_sources(store: &Store, project: Option<&str>, limit: usize) -> Result<Vec<String>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
     let mut stmt = store.conn().prepare_cached(
         "SELECT source FROM board_tasks WHERE workspace_id = ?1 AND source <> ''
          GROUP BY source ORDER BY MAX(updated_at) DESC LIMIT ?2",
     )?;
-    let rows = stmt.query_map(params![store.workspace_id(), limit as i64], |r| r.get(0))?;
+    let rows = stmt.query_map(params![ws, limit as i64], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -300,10 +370,11 @@ fn set_assignees(conn: &Connection, ws: &str, task_id: &str, names: &[String]) -
     Ok(())
 }
 
-/// Creates a task (default column: "Pending"; default position: top of the column).
-pub fn create_task(store: &mut Store, input: NewTask) -> Result<Task> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+/// Creates a task on `project`'s board (default column: "Pending"; default position: top of the column).
+pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> Result<Task> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let title = valid_title(&input.title)?;
         let column = match input.column.as_deref().filter(|c| !c.trim().is_empty()) {
             Some(c) => columns::resolve(tx, &ws, c)?,
@@ -313,12 +384,16 @@ pub fn create_task(store: &mut Store, input: NewTask) -> Result<Task> {
             Some(t) => type_id(tx, &ws, t)?,
             None => None,
         };
+        let start_date = dates::parse("Start date", input.start_date.as_deref().unwrap_or(""))?;
+        let due_date = dates::parse("Due date", input.due_date.as_deref().unwrap_or(""))?;
+        dates::check_order(start_date.as_deref(), due_date.as_deref())?;
         let key = key_at(tx, &ws, &column.id, None, &input.position)?;
         let id = crate::new_id();
         tx.execute(
             "INSERT INTO board_tasks
-               (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+               (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key,
+                start_date, due_date)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
                 ws,
@@ -328,19 +403,27 @@ pub fn create_task(store: &mut Store, input: NewTask) -> Result<Task> {
                 type_id,
                 input.source.trim(),
                 input.description,
-                key
+                key,
+                start_date,
+                due_date
             ],
         )?;
         set_assignees(tx, &ws, &id, &input.assignees)?;
-        Ok(id)
+        Ok((ws, id))
     })?;
-    resolve_task(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Changes the given fields of a task.
-pub fn update_task(store: &mut Store, task: &str, patch: TaskPatch) -> Result<Task> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn update_task(
+    store: &mut Store,
+    project: Option<&str>,
+    task: &str,
+    patch: TaskPatch,
+) -> Result<Task> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
         let title = match &patch.title {
             Some(title) => valid_title(title)?,
@@ -357,28 +440,49 @@ pub fn update_task(store: &mut Store, task: &str, patch: TaskPatch) -> Result<Ta
             .unwrap_or(&t.source)
             .to_string();
         let description = patch.description.clone().unwrap_or(t.description.clone());
+        let start_date = match &patch.start_date {
+            Some(v) => dates::parse("Start date", v)?,
+            None => t.start_date.clone(),
+        };
+        let due_date = match &patch.due_date {
+            Some(v) => dates::parse("Due date", v)?,
+            None => t.due_date.clone(),
+        };
+        dates::check_order(start_date.as_deref(), due_date.as_deref())?;
         tx.execute(
-            "UPDATE board_tasks SET title = ?2, type_id = ?3, source = ?4, description = ?5, updated_at = ?6
+            "UPDATE board_tasks SET title = ?2, type_id = ?3, source = ?4, description = ?5, updated_at = ?6,
+                 start_date = ?7, due_date = ?8
              WHERE id = ?1",
-            params![t.id, title, type_id, source, description, now_ms()],
+            params![
+                t.id,
+                title,
+                type_id,
+                source,
+                description,
+                now_ms(),
+                start_date,
+                due_date
+            ],
         )?;
         if let Some(names) = &patch.assignees {
             set_assignees(tx, &ws, &t.id, names)?;
         }
-        Ok(t.id)
+        Ok((ws, t.id))
     })?;
-    resolve_task(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Moves a task to `column` (id or name; `None` = its own column) at `position`. Only this task's row changes.
 pub fn move_task(
     store: &mut Store,
+    project: Option<&str>,
     task: &str,
     column: Option<&str>,
     position: Position,
 ) -> Result<Task> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
         if t.deleted {
             return Err(Error::Invalid(format!(
@@ -395,33 +499,35 @@ pub fn move_task(
             "UPDATE board_tasks SET column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
             params![t.id, column_id, key, now_ms()],
         )?;
-        Ok(t.id)
+        Ok((ws, t.id))
     })?;
-    resolve_task(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Moves a task to the trash.
-pub fn delete_task(store: &mut Store, task: &str) -> Result<Task> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn delete_task(store: &mut Store, project: Option<&str>, task: &str) -> Result<Task> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
         tx.execute(
             "UPDATE board_tasks SET deleted = 1, updated_at = ?2 WHERE id = ?1",
             params![t.id, now_ms()],
         )?;
-        Ok(t.id)
+        Ok((ws, t.id))
     })?;
-    resolve_task(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Takes a task out of the trash, back to the top of its column (or of the default column if its column
 /// was deleted meanwhile).
-pub fn restore_task(store: &mut Store, task: &str) -> Result<Task> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn restore_task(store: &mut Store, project: Option<&str>, task: &str) -> Result<Task> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
         if !t.deleted {
-            return Ok(t.id);
+            return Ok((ws, t.id));
         }
         let column_id = if columns::is_live(tx, &t.column_id)? {
             t.column_id.clone()
@@ -433,15 +539,16 @@ pub fn restore_task(store: &mut Store, task: &str) -> Result<Task> {
             "UPDATE board_tasks SET deleted = 0, column_id = ?2, sort_key = ?3, updated_at = ?4 WHERE id = ?1",
             params![t.id, column_id, key, now_ms()],
         )?;
-        Ok(t.id)
+        Ok((ws, t.id))
     })?;
-    resolve_task(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Permanently deletes a task that is in the trash.
-pub fn purge_task(store: &mut Store, task: &str) -> Result<()> {
-    let ws = store.workspace_id().to_string();
+pub fn purge_task(store: &mut Store, project: Option<&str>, task: &str) -> Result<()> {
+    let personal = store.workspace_id().to_string();
     store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
         if !t.deleted {
             return Err(Error::Invalid(format!(
@@ -484,13 +591,99 @@ pub(crate) fn rehome_orphan_tasks(conn: &Connection, ws: &str) -> Result<usize> 
     Ok(orphans.len())
 }
 
-/// Permanently deletes everything in the trash; returns how many tasks were removed.
-pub fn empty_trash(store: &mut Store) -> Result<usize> {
-    let ws = store.workspace_id().to_string();
+/// Permanently deletes everything in `project`'s trash; returns how many tasks were removed.
+pub fn empty_trash(store: &mut Store, project: Option<&str>) -> Result<usize> {
+    let personal = store.workspace_id().to_string();
     store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         Ok(tx.execute(
             "DELETE FROM board_tasks WHERE workspace_id = ?1 AND deleted = 1",
             [&ws],
         )?)
     })
+}
+
+/// Moves a task to another board of this database (`target`: a project's id or name, the personal one included)
+/// (`docs/sync-protocol.md` → Projects on the client): a new task with a new id at the top of the target's column of
+/// the same name (else its default column), with the same title, source, description and creation time; the type of
+/// the same name (created in the target with the same colour when missing); the assignees by name (unknown names
+/// create people); the same start and due dates; a copy of each live update (new id; same time, text and author); the
+/// custom field values, each to the target's field of the same name and kind (created with its options when the target
+/// has no field of that name; left out when its field there is of another kind or the target has no room for one more
+/// field), select options matched by name (added when missing). The original goes to its board's trash, its updates
+/// and values with it. One transaction. Returns the new task.
+pub fn move_task_to_project(
+    store: &mut Store,
+    project: Option<&str>,
+    task: &str,
+    target: &str,
+) -> Result<Task> {
+    let personal = store.workspace_id().to_string();
+    let (to, id) = store.write(|tx| {
+        let from = scope(tx, &personal, project)?;
+        let t = resolve(tx, &from, task)?;
+        let to = scope(tx, &personal, Some(target))?;
+        if to == from {
+            return Err(Error::Invalid(format!(
+                "\"{}\" is already in \"{}\". Name another project to move it to.",
+                t.title,
+                board_name(tx, &to)?
+            )));
+        }
+        if t.deleted {
+            return Err(Error::Invalid(format!(
+                "\"{}\" is in the trash. Restore it first.",
+                t.title
+            )));
+        }
+        let k = name_key(&t.column_name);
+        let column = match columns::list(tx, &to)?
+            .into_iter()
+            .find(|c| name_key(&c.name) == k)
+        {
+            Some(c) => c,
+            None => columns::default_column(tx, &to)?,
+        };
+        let type_id = match (&t.type_name, &t.type_color) {
+            (Some(name), color) => Some(match types::find_by_name(tx, &to, name)? {
+                Some(ty) => ty.id,
+                None => types::insert(tx, &to, name, color.as_deref().unwrap_or("yellow"))?,
+            }),
+            (None, _) => None,
+        };
+        let key = key_at(tx, &to, &column.id, None, &Position::Top)?;
+        let id = crate::new_id();
+        let now = now_ms();
+        tx.execute(
+            "INSERT INTO board_tasks
+               (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key,
+                start_date, due_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                id,
+                to,
+                t.created_at,
+                now,
+                column.id,
+                t.title,
+                type_id,
+                t.source,
+                t.description,
+                key,
+                t.start_date,
+                t.due_date
+            ],
+        )?;
+        let names: Vec<String> = t.assignees.iter().map(|p| p.name.clone()).collect();
+        set_assignees(tx, &to, &id, &names)?;
+        super::updates::copy_live(tx, &t.id, &to, &id)?;
+        let values = fields::values_to_carry(tx, &t.id)?;
+        fields::TargetFields::of(tx, &to)?.carry(tx, &id, &values)?;
+        tx.execute(
+            "UPDATE board_tasks SET deleted = 1, updated_at = ?2 WHERE id = ?1",
+            params![t.id, now],
+        )?;
+        Ok((to, id))
+    })?;
+    resolve(store.conn(), &to, &id)
 }

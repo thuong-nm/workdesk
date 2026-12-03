@@ -1,0 +1,90 @@
+# Lessons learned
+
+One entry per bug fix, newest at the top. Keep each entry short and concrete, so the next person (or Claude) can
+spot the same trap before falling into it.
+
+Entry format:
+
+```markdown
+## YYYY-MM-DD — <short title> (<commit or PR>)
+
+- **Symptom:** what was seen, and where (log line, screen, test).
+- **Root cause:** why it happened.
+- **Fix:** what changed (files / functions).
+- **Verified by:** how the fix was checked, and what was not checked.
+- **Lesson:** the rule to remember next time.
+```
+
+---
+
+## 2026-12-03 — A sync engine ran with another account's session (protocol 3 work, before its first commit)
+
+- **Symptom:** an e2e test, read rather than run, showed that a database of account X synced with Y's session
+  returned `Ok`. Its pull read Y's stream, the records were dropped, and X's pull cursor jumped past changes from X's
+  other computer, which it then never received.
+- **Root cause:** `check_account` (`crates/core/src/sync/engine.rs`) compared the database only with the workspace
+  id given to `SyncEngine::new`, never with the session's user (`transport.user()`). Under protocol 2 the server's
+  `400` on the push hid this, but only when something was waiting to be pushed.
+- **Fix:** the engine compares the session's user and workspace with the database before the first request and
+  again before every write (`check_session`), and stops with `wrong_account` without moving any cursor.
+- **Verified by:** core tests `an_engine_given_another_accounts_session_refuses_to_run` and
+  `a_session_that_learns_it_is_another_account_is_refused_before_anything_is_written`. The e2e test of the same
+  name was compiled, not run.
+- **Lesson:** check who a session belongs to before trusting the server to refuse. A pull with the wrong token
+  succeeds and corrupts the cursor.
+
+## 2026-12-03 — A deleted project that had never been registered came back (protocol 3 work, before its first commit)
+
+- **Symptom:** the review found that a project deleted locally while it was still unregistered came back as an
+  empty placeholder after the next refresh. This happened when the registration POST had reached the server but its
+  answer was lost, or when a sync was registering the project at that moment.
+- **Root cause:** deleting an unregistered project left no trace, and `mark_registered` upserted the `projects`
+  row.
+- **Fix:** the deletion is recorded in `sync_state.deleted_projects` in the same transaction.
+  `apply_project_list` and `mark_registered` skip those ids, and the engine sends `DELETE /v1/projects/{id}` until
+  the server answers OK or 404.
+- **Verified by:** core tests in `crates/core/tests/sync_regressions.rs`, including
+  `a_project_deleted_while_it_is_being_registered_stays_deleted`.
+- **Lesson:** a local delete of something the server may already hold needs a tombstone, and every later write must
+  respect it.
+
+## 2026-12-03 — References to another workspace were accepted on apply (protocol 3 work, before its first commit)
+
+- **Symptom:** the review found that a pulled project task could point at a column, type or person of the personal
+  board, or of another project.
+- **Root cause:** the apply step checked only that the referenced row existed, not that it belonged to the
+  record's own workspace.
+- **Fix:** a column, type, task or field of another workspace counts as missing, so the record waits in the inbox,
+  and assignees are filtered with `is_person_of(person, workspace)`.
+- **Verified by:** core test `references_to_another_workspace_count_as_missing`.
+- **Lesson:** once one database holds several workspaces, every reference check includes the workspace.
+
+## 2026-12-03 — Client and server broke equal-stamp ties differently (protocol 3 work, before its first commit)
+
+- **Symptom:** the review found that a task whose assignees named an unknown person was pushed again on every cycle
+  and never became clean. Against the in-memory fake server, which used the client's rule, it erased the assignee
+  instead.
+- **Root cause:** on equal field stamps the client kept the greater value, while the server kept the stored one.
+  The client also wrote assignee lists lossily: it skipped unknown ids but kept the remote stamp.
+- **Fix:** `merge_records(mine, theirs)` lets `theirs` (the server) stand on a tie. The client compares against the
+  remote as it can store it (unknown people filtered). The fake server merges with the same function. The spec
+  states the tie rule.
+- **Verified by:** core unit test `on_equal_stamps_theirs_stands` and `an_unknown_assignee_does_not_make_a_push_loop`,
+  which runs against the server's own `merge.rs`.
+- **Lesson:** a merge rule shared by client and server must agree in every branch, ties included. Test fakes must
+  use the real rule, or they hide the difference.
+
+## 2026-12-03 — A merged row was marked clean while the server lacked its data (protocol 3 work, before its first commit)
+
+- **Symptom:** the review found that two devices could disagree for good. One case was a purge between versions:
+  the client kept "C title" while the server stored an older title. Another was a due date set on a task whose
+  server record had no `due_date` key: the client marked it clean and never pushed it.
+- **Root cause:** after a merge, `dirty && !covers(result, remote)` could only clear the dirty flag, never set it,
+  and `covers` looked only at keys the remote had.
+- **Fix:** `differs()` in `crates/core/src/sync/merge.rs`. A row is dirty exactly when the merge result differs
+  from the remote in any value, field stamp, `deleted` or the record stamp, reading the remote's missing keys as the
+  column default at the remote's record stamp.
+- **Verified by:** core tests `a_clean_row_whose_merge_differs_from_the_server_is_pushed` and
+  `a_change_to_a_key_the_server_version_lacks_is_pushed`.
+- **Lesson:** decide "push again?" by comparing the whole result with what the server holds, not by asking whether
+  the remote covers the local change.

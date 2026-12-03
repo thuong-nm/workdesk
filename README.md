@@ -78,22 +78,28 @@ On Windows, escape backslashes in JSON: `"C:\\Users\\you\\AppData\\Local\\Workde
 
 ### Tools
 
-Columns, types and people can be given by id or by name (case-insensitive). Tasks and notes can be given by id or
-by exact title. Every result includes both ids and names. Deleting a note for good is left to the app.
+Columns, types, people, custom fields and projects can be given by id or by name (case-insensitive). Tasks and notes
+can be given by id or by exact title. Every result includes both ids and names. The board tools (except the two
+project ones) take an optional `project` (id or name); without it, Claude works on the board the app shows. Deleting
+a note, a custom field or a project is left to the app, and so is sharing a project.
 
 | Tool | What it does |
 |---|---|
 | `board_list_columns` | Columns in order, with task counts |
 | `board_list_tasks` | Tasks, filtered by `column`, `assignee`, `type`, search `query`, `limit` (default 50) |
-| `board_get_task` | One task with its full Markdown description |
-| `board_create_task` | `title` (required), `column` (default Pending), `type`, `source`, `description`, `assignees`, `position` |
-| `board_update_task` | Change any of title, type, source, description, assignees |
+| `board_get_task` | One task with its full Markdown description, dates and custom field values |
+| `board_create_task` | `title` (required), `column` (default Pending), `type`, `source`, `description`, `assignees`, `start_date` / `due_date` (`YYYY-MM-DD`), `position` |
+| `board_update_task` | Change any of title, type, source, description, assignees, start and due dates (`""` clears a date) |
+| `board_list_task_updates` / `board_add_task_update` | A task's dated progress notes, newest first, or add one (signed "Claude"; `at` defaults to now) |
+| `board_list_fields` / `board_create_field` / `board_set_field_value` | Custom fields (text, number, select, multi-select, date, checkbox, URL): list them, add one, set a task's value by field and option name |
 | `board_move_task` | Move to another column and/or position (`top` by default, `bottom`, or `1`, `2`, …) |
 | `board_delete_task` / `board_restore_task` | Move a task to the trash, or bring it back |
-| `board_list_trash` / `board_purge_task` / `board_empty_trash` | See the trash, or delete for good |
-| `board_create_column` / `board_rename_column` / `board_move_column` / `board_set_column_color` / `board_delete_column` | Manage columns |
+| `board_list_trash` / `board_purge_task` / `board_empty_trash` | See the trash (`all_projects` for every board's at once), or delete for good |
+| `board_create_column` / `board_rename_column` / `board_move_column` / `board_set_column_color` / `board_set_column_done` / `board_delete_column` | Manage columns (a *done* column holds finished tasks: they get no due-date reminders) |
+| `board_list_due` | Tasks that are overdue or due by a date (`today`, `until`), on every board unless `project` is given; done columns excluded |
 | `board_list_types` / `board_create_type` / `board_update_type` / `board_delete_type` | Manage the list of types |
 | `board_list_people` | Known assignees |
+| `board_list_projects` / `board_create_project` | The personal board and the shared projects, with members and invitations; create a project (needs a Workdesk account; it is put on the sync server at the app's next sync) |
 | `notes_list` | Notes, pinned first then most recently edited, with the start of each body; search `query`, `limit` |
 | `notes_get` | One note with its full Markdown body |
 | `notes_create` | `title`, `body` (Markdown), `pinned` |

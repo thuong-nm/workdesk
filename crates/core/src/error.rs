@@ -51,6 +51,21 @@ pub enum Error {
         /// The database's workspace id ("" when it has none, e.g. the local profile).
         found: String,
     },
+    /// Projects live on the server so they can be shared: the local profile has none.
+    #[error(
+        "Projects need a Workdesk account: a project lives on the sync server so it can be shared. Sign in, then \
+         create the project."
+    )]
+    NeedsAccount,
+    /// An owner-only action (rename or delete a project, manage its members) asked by an editor.
+    #[error("Only the owner of \"{project}\", {owner}, can {action}. Ask them, or work on the board itself: every member can.")]
+    NotOwner {
+        project: String,
+        /// The owner's name and email (or "its owner" while unknown).
+        owner: String,
+        /// What was refused, e.g. "rename it".
+        action: String,
+    },
 }
 
 impl Error {
@@ -69,6 +84,8 @@ impl Error {
                 crate::sync::TransportError::Server { .. } => "server",
             },
             Error::WrongAccount { .. } => "wrong_account",
+            Error::NeedsAccount => "needs_account",
+            Error::NotOwner { .. } => "not_owner",
         }
     }
 
@@ -94,7 +111,7 @@ fn capitalized(kind: &str) -> String {
 fn not_found_message(kind: &str, query: &str, available: &[String]) -> String {
     let mut s = format!("{} \"{query}\" not found.", capitalized(kind));
     if available.is_empty() {
-        if kind == "task" || kind == "note" {
+        if kind == "task" || kind == "note" || kind == "update" {
             let _ = write!(s, " Use the {kind}'s id from a list or search result.");
         }
     } else {

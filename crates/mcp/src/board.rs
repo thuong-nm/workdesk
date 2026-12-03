@@ -1,5 +1,7 @@
-//! `board_*` tools: the kanban board (columns, tasks, types, people, trash). Every tool is a thin call into
-//! `workdesk_core::board`; this file only shapes parameters and results for Claude.
+//! `board_*` tools: the kanban boards — the user's personal board and the projects (shared boards) of a signed-in
+//! account — with their columns, tasks, types, people, trash, task timelines and custom fields. Every board tool takes
+//! an optional `project` (default: the board the app shows). Every tool is a thin call into `workdesk_core::board` /
+//! `workdesk_core::projects`; this file only shapes parameters and results for Claude.
 
 use std::collections::HashMap;
 
@@ -8,14 +10,24 @@ use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
-use workdesk_core::board::{self, Column, NewTask, Position, Task, TaskFilter, TaskPatch};
+use serde_json::{json, Value};
+use workdesk_core::board::{
+    self, Column, Field, FieldKind, FieldOptionInput, NewTask, NewTaskUpdate, Position, Task,
+    TaskFilter, TaskPatch,
+};
+use workdesk_core::projects;
 use workdesk_core::text::name_key;
 use workdesk_core::{Error, Store};
 
-use crate::output::{column_ref, people_out, ColumnOut, Ref, TaskFull, TaskSummary, TypeOut};
+use crate::output::{
+    column_ref, iso_utc, parse_when, people_out, ColumnOut, DueTaskOut, FieldOut, InvitationOut,
+    ProjectOut, Ref, TaskFull, TaskSummary, TrashedOut, TypeOut, UpdateOut,
+};
 use crate::position::{position_or, PositionArg};
 use crate::{ToolError, WorkdeskServer};
+
+/// The author of the task updates Claude adds, so the timeline shows where an entry came from.
+const UPDATE_AUTHOR: &str = "Claude";
 
 /// Default and maximum `limit` of board_list_tasks.
 const DEFAULT_LIMIT: usize = 50;
@@ -37,12 +49,18 @@ pub(crate) struct ListTasksParams {
     pub query: Option<String>,
     /// Most tasks to return (default 50, max 200). The result says how many more matched.
     pub limit: Option<u32>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct TaskParams {
     /// The task's id (preferred; from board_list_tasks) or its exact title (case-insensitive).
     pub task: String,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -65,6 +83,13 @@ pub(crate) struct CreateTaskParams {
     pub assignees: Option<Vec<String>>,
     /// Where in the column: "top" (default), "bottom", or a 1-based number (1 = top).
     pub position: Option<PositionArg>,
+    /// When work starts: a calendar date "YYYY-MM-DD" (no time). Default: none.
+    pub start_date: Option<String>,
+    /// When it is due: a calendar date "YYYY-MM-DD" (no time), not before `start_date`. Default: none.
+    pub due_date: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -83,6 +108,13 @@ pub(crate) struct UpdateTaskParams {
     /// The complete new list of assignees (names or ids; unknown names create people). It replaces the
     /// current list, so include the people to keep; [] removes everyone. Omit to keep the list.
     pub assignees: Option<Vec<String>>,
+    /// New start date "YYYY-MM-DD" (a calendar day, no time). "" clears it. Omit to keep it.
+    pub start_date: Option<String>,
+    /// New due date "YYYY-MM-DD" (a calendar day, no time), not before the start date. "" clears it. Omit to keep it.
+    pub due_date: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -93,6 +125,9 @@ pub(crate) struct MoveTaskParams {
     pub column: Option<String>,
     /// Where in the target column: "top" (default), "bottom", or a 1-based number (1 = top).
     pub position: Option<PositionArg>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -104,6 +139,9 @@ pub(crate) struct CreateColumnParams {
     /// Where on the board: "top" = leftmost, "bottom" = rightmost (default), or a 1-based number
     /// (1 = leftmost).
     pub position: Option<PositionArg>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -112,6 +150,9 @@ pub(crate) struct RenameColumnParams {
     pub column: String,
     /// The new name.
     pub new_name: String,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -120,6 +161,9 @@ pub(crate) struct MoveColumnParams {
     pub column: String,
     /// Where on the board: "top" = leftmost, "bottom" = rightmost, or a 1-based number (1 = leftmost).
     pub position: PositionArg,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -128,6 +172,31 @@ pub(crate) struct SetColumnColorParams {
     pub column: String,
     /// One of pencil, blue, yellow, green, pink, orange, red.
     pub color: String,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SetColumnDoneParams {
+    /// The column: id or name (case-insensitive).
+    pub column: String,
+    /// true: the column holds finished tasks (they get no due-date reminders); false: it does not.
+    pub done: bool,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListDueParams {
+    /// Today's date in the user's time zone, "YYYY-MM-DD".
+    pub today: String,
+    /// The last due date to include, "YYYY-MM-DD" (default: today). E.g. tomorrow's date for "due by tomorrow".
+    pub until: Option<String>,
+    /// Only this project (board): its id or name (case-insensitive; "Personal" is the user's own board; see
+    /// board_list_projects). Omit for every board.
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -137,6 +206,9 @@ pub(crate) struct DeleteColumnParams {
     /// Where its tasks go (id or name): required when the column still has tasks; they are added at the
     /// bottom of that column. Omit for an empty column.
     pub move_tasks_to: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -146,6 +218,9 @@ pub(crate) struct CreateTypeParams {
     /// Highlighter colour of its badge: one of pencil, blue, yellow, green, pink, orange, red. Default
     /// "yellow".
     pub color: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -157,6 +232,9 @@ pub(crate) struct UpdateTypeParams {
     pub new_name: Option<String>,
     /// New colour: one of pencil, blue, yellow, green, pink, orange, red. Omit to keep it.
     pub color: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -164,6 +242,76 @@ pub(crate) struct TypeParams {
     /// The type: id or name (case-insensitive).
     #[serde(rename = "type")]
     pub task_type: String,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListTrashParams {
+    /// true: the trash of every board at once (the personal board and every project), each task with its project.
+    /// Omit for one board's trash.
+    pub all_projects: Option<bool>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ProjectParams {
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateProjectParams {
+    /// The new project's name (1–100 characters; must not match another board's name, ignoring case).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct AddTaskUpdateParams {
+    /// The task's id (preferred) or its exact title (case-insensitive).
+    pub task: String,
+    /// What happened, in plain text (line breaks kept; at most 10000 characters).
+    pub text: String,
+    /// When it happened, ISO 8601: a date "2026-03-14" (counted as midday UTC) or a date and time
+    /// "2026-03-14T09:30" (UTC) / "2026-03-14T09:30+07:00". Default: now.
+    pub at: Option<String>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CreateFieldParams {
+    /// The field's name (1–100 characters; must not match another field of the board, ignoring case).
+    pub name: String,
+    /// What it holds: text, number, select (one option), multi_select (several options), date ("YYYY-MM-DD"),
+    /// checkbox (true/false) or url. Can't be changed later.
+    pub kind: String,
+    /// The choices of a select or multi_select field, by name, in order (colours are picked in turn). Omit for the
+    /// other kinds.
+    pub options: Option<Vec<String>>,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SetFieldValueParams {
+    /// The task's id (preferred) or its exact title (case-insensitive).
+    pub task: String,
+    /// The custom field: its id or name (case-insensitive; see board_list_fields).
+    pub field: String,
+    /// The value, by the field's kind: text or url a string; number a number; date "YYYY-MM-DD"; checkbox true or
+    /// false; select one option's name (or id); multi_select a list of option names (or ids), which replaces the
+    /// current list. null clears the field.
+    pub value: Value,
+    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// for the board the Workdesk app shows (see board_list_projects).
+    pub project: Option<String>,
 }
 
 // ----------------------------------------------------------------------------------------------- tools
@@ -171,13 +319,72 @@ pub(crate) struct TypeParams {
 #[tool_router(router = board_router, vis = "pub(crate)")]
 impl WorkdeskServer {
     #[tool(
+        description = "List the boards: the user's personal board and, for a signed-in Workdesk account, its \
+                       projects (boards shared with other people). Each has an id, name, whether it is the \
+                       personal one, whether it is the one the app shows (`current`: what board tools use \
+                       when `project` is omitted), the user's role (owner or editor), its members and pending \
+                       invitations, and whether the sync server knows it yet. Also lists invitations to the \
+                       user waiting to be accepted in the app.",
+        annotations(read_only_hint = true)
+    )]
+    async fn board_list_projects(&self) -> CallToolResult {
+        self.run(|s| {
+            let all = projects::list_projects(s)?;
+            let account = s.account_workspace_id()?.is_some();
+            let invitations: Vec<InvitationOut> = if account {
+                projects::invitations(s)?
+                    .iter()
+                    .map(InvitationOut::from)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut out = json!({
+                "projects": all.iter().map(ProjectOut::from).collect::<Vec<_>>(),
+                "invitations": invitations,
+            });
+            if !account {
+                out["note"] = json!(
+                    "Projects need a Workdesk account: the user can sign in from the Workdesk app to create \
+                     projects and share them."
+                );
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Create a project: a new board (with the default columns and types) owned by the \
+                       signed-in user, that they can share with other people from the Workdesk app. Needs a \
+                       signed-in Workdesk account. It is created here at once and registered on the sync server \
+                       at the app's next sync. Work on it by passing its name or id as `project` to the board \
+                       tools. Returns the project."
+    )]
+    async fn board_create_project(
+        &self,
+        Parameters(p): Parameters<CreateProjectParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let created = projects::create_project(s, &p.name)?;
+            Ok(json!({
+                "project": ProjectOut::from(&created),
+                "note": "The Workdesk app registers it on the sync server at its next sync (while it runs signed \
+                         in); then the user can invite people to it from the app.",
+            }))
+        })
+        .await
+    }
+
+    #[tool(
         description = "List the board's columns from left to right: id, name, colour, number of tasks and \
                        1-based position. Also says which column new tasks go to by default.",
         annotations(read_only_hint = true)
     )]
-    async fn board_list_columns(&self) -> CallToolResult {
-        self.run(|s| {
-            let columns = board::list_columns(s)?;
+    async fn board_list_columns(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref();
+            let columns = board::list_columns(s, project)?;
             let default = default_column(&columns).map(column_ref);
             Ok(json!({
                 "columns": columns_out(&columns),
@@ -192,15 +399,16 @@ impl WorkdeskServer {
                        bottom). All filters are optional and combine: column, assignee, type (ids or \
                        case-insensitive names) and query (words that must all appear in the title or \
                        description, ignoring case and accents). Returns each task's id, title, column \
-                       {id, name}, type {id, name, color} or null, source, assignees [{id, name}], 1-based \
-                       position in its column and the first 200 characters of its description (use \
-                       board_get_task for the full markdown). Returns at most `limit` tasks (default 50, \
-                       max 200) and says how many matched and were omitted. Tasks in the trash are not \
-                       included (see board_list_trash).",
+                       {id, name}, type {id, name, color} or null, source, assignees [{id, name}], start and \
+                       due dates, custom field values by field name, 1-based position in its column and the \
+                       first 200 characters of its description (use board_get_task for the full markdown). \
+                       Returns at most `limit` tasks (default 50, max 200) and says how many matched and were \
+                       omitted. Tasks in the trash are not included (see board_list_trash).",
         annotations(read_only_hint = true)
     )]
     async fn board_list_tasks(&self, Parameters(p): Parameters<ListTasksParams>) -> CallToolResult {
         self.run(move |s| {
+            let project = p.project.as_deref();
             let limit = p
                 .limit
                 .map_or(DEFAULT_LIMIT, |l| (l as usize).clamp(1, MAX_LIMIT));
@@ -211,12 +419,13 @@ impl WorkdeskServer {
                 text: p.query,
                 limit: None,
             };
-            let matched = board::list_tasks(s, &filter)?;
-            let positions = positions(s)?;
+            let matched = board::list_tasks(s, project, &filter)?;
+            let positions = positions(s, project)?;
+            let fields = board::list_fields(s, project, false)?;
             let tasks: Vec<TaskSummary> = matched
                 .iter()
                 .take(limit)
-                .map(|t| with_position(TaskSummary::from(t), &positions, &t.id))
+                .map(|t| with_position(TaskSummary::new(t, &fields), &positions, &t.id))
                 .collect();
             let omitted = matched.len() - tasks.len();
             let mut out = json!({
@@ -237,15 +446,17 @@ impl WorkdeskServer {
 
     #[tool(
         description = "Get one task with its full markdown description: id, title, column {id, name}, type, \
-                       source, assignees, 1-based position in its column, whether it is in the trash, and \
-                       created/updated times (UTC). The task can be given by id or by exact title \
-                       (case-insensitive); tasks in the trash can be fetched too.",
+                       source, assignees, start and due dates, custom field values by field name, 1-based \
+                       position in its column, whether it is in the trash, and created/updated times (UTC). The \
+                       task can be given by id or by exact title (case-insensitive); tasks in the trash can be \
+                       fetched too. Its timeline is listed by board_list_task_updates.",
         annotations(read_only_hint = true)
     )]
     async fn board_get_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let task = resolve_task_any(s, &p.task)?;
-            full_with_position(s, &task)
+            let project = p.project.as_deref();
+            let task = resolve_task_any(s, project, &p.task)?;
+            full_with_position(s, project, &task)
         })
         .await
     }
@@ -254,14 +465,16 @@ impl WorkdeskServer {
         description = "Create a task. Only `title` is required. It goes to the \"Pending\" column unless \
                        `column` is given, at the top unless `position` says otherwise. `description` is \
                        markdown. `type` and `column` take ids or case-insensitive names; `assignees` takes \
-                       names or ids, and a name nobody has yet creates that person. Returns the new task \
-                       with its id."
+                       names or ids, and a name nobody has yet creates that person. `start_date` and \
+                       `due_date` are calendar dates \"YYYY-MM-DD\". Custom field values are set afterwards with \
+                       board_set_field_value. Returns the new task with its id."
     )]
     async fn board_create_task(
         &self,
         Parameters(p): Parameters<CreateTaskParams>,
     ) -> CallToolResult {
         self.run(move |s| {
+            let project = p.project.as_deref();
             let input = NewTask {
                 title: p.title,
                 column: p.column,
@@ -270,9 +483,11 @@ impl WorkdeskServer {
                 description: p.description.unwrap_or_default(),
                 assignees: p.assignees.unwrap_or_default(),
                 position: position_or(p.position.as_ref(), Position::Top)?,
+                start_date: p.start_date,
+                due_date: p.due_date,
             };
-            let task = board::create_task(s, input)?;
-            full_with_position(s, &task)
+            let task = board::create_task(s, project, input)?;
+            full_with_position(s, project, &task)
         })
         .await
     }
@@ -281,8 +496,9 @@ impl WorkdeskServer {
         description = "Change a task's fields. Only the fields you pass change; omit the others. `type`: id \
                        or name, \"\" removes the type. `description`: markdown, replaces the whole \
                        description. `assignees`: the complete new list (names or ids; unknown names create \
-                       people), [] removes everyone. To change the column or order use board_move_task. \
-                       Returns the updated task."
+                       people), [] removes everyone. `start_date` / `due_date`: \"YYYY-MM-DD\", \"\" clears \
+                       the date. To change the column or order use board_move_task; for custom fields use \
+                       board_set_field_value. Returns the updated task."
     )]
     async fn board_update_task(
         &self,
@@ -294,21 +510,27 @@ impl WorkdeskServer {
                 && p.source.is_none()
                 && p.description.is_none()
                 && p.assignees.is_none()
+                && p.start_date.is_none()
+                && p.due_date.is_none()
             {
                 return Err(ToolError::new(
-                    "Nothing to change: pass at least one of title, type, source, description or \
-                     assignees. To move the task use board_move_task.",
+                    "Nothing to change: pass at least one of title, type, source, description, assignees, \
+                     start_date or due_date. To move the task use board_move_task; for custom fields use \
+                     board_set_field_value.",
                 ));
             }
+            let project = p.project.as_deref();
             let patch = TaskPatch {
                 title: p.title,
                 task_type: p.task_type,
                 source: p.source,
                 description: p.description,
                 assignees: p.assignees,
+                start_date: p.start_date,
+                due_date: p.due_date,
             };
-            let task = board::update_task(s, &p.task, patch)?;
-            full_with_position(s, &task)
+            let task = board::update_task(s, project, &p.task, patch)?;
+            full_with_position(s, project, &task)
         })
         .await
     }
@@ -321,12 +543,14 @@ impl WorkdeskServer {
     )]
     async fn board_move_task(&self, Parameters(p): Parameters<MoveTaskParams>) -> CallToolResult {
         self.run(move |s| {
+            let project = p.project.as_deref();
             let position = position_or(p.position.as_ref(), Position::Top)?;
-            let before = board::resolve_task(s, &p.task)?;
-            let task = board::move_task(s, &before.id, p.column.as_deref(), position)?;
-            let positions = positions(s)?;
+            let before = board::resolve_task(s, project, &p.task)?;
+            let task = board::move_task(s, project, &before.id, p.column.as_deref(), position)?;
+            let positions = positions(s, project)?;
+            let fields = board::list_fields(s, project, false)?;
             Ok(json!({
-                "task": with_position(TaskSummary::from(&task), &positions, &task.id),
+                "task": with_position(TaskSummary::new(&task, &fields), &positions, &task.id),
                 "moved_from": Ref { id: before.column_id, name: before.column_name },
             }))
         })
@@ -339,9 +563,11 @@ impl WorkdeskServer {
     )]
     async fn board_delete_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let task = board::delete_task(s, &p.task)?;
+            let project = p.project.as_deref();
+            let task = board::delete_task(s, project, &p.task)?;
+            let fields = board::list_fields(s, project, false)?;
             Ok(json!({
-                "moved_to_trash": TaskSummary::from(&task),
+                "moved_to_trash": TaskSummary::new(&task, &fields),
                 "hint": "board_restore_task brings it back.",
             }))
         })
@@ -355,27 +581,55 @@ impl WorkdeskServer {
     )]
     async fn board_restore_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let found = resolve_task_any(s, &p.task)?;
-            let task = board::restore_task(s, &found.id)?;
-            let positions = positions(s)?;
+            let project = p.project.as_deref();
+            let found = resolve_task_any(s, project, &p.task)?;
+            let task = board::restore_task(s, project, &found.id)?;
+            let positions = positions(s, project)?;
+            let fields = board::list_fields(s, project, false)?;
             Ok(json!({
-                "restored": with_position(TaskSummary::from(&task), &positions, &task.id),
+                "restored": with_position(TaskSummary::new(&task, &fields), &positions, &task.id),
             }))
         })
         .await
     }
 
     #[tool(
-        description = "List the tasks in the trash, most recently deleted first (updated_at is when they \
-                       were deleted). Same fields as board_list_tasks.",
+        description = "List the tasks in the trash, most recently trashed first (trashed_at: when each went \
+                       there). Same fields as board_list_tasks. all_projects: true lists the trash of every \
+                       board at once, each task with its project (pass that project to board_restore_task or \
+                       board_purge_task).",
         annotations(read_only_hint = true)
     )]
-    async fn board_list_trash(&self) -> CallToolResult {
-        self.run(|s| {
-            let tasks: Vec<TaskSummary> = board::list_trash(s)?
-                .iter()
-                .map(TaskSummary::from)
-                .collect();
+    async fn board_list_trash(&self, Parameters(p): Parameters<ListTrashParams>) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref().filter(|x| !x.trim().is_empty());
+            let mut tasks = if p.all_projects.unwrap_or(false) {
+                if project.is_some() {
+                    return Err(ToolError::new(
+                        "Pass either project (one board's trash) or all_projects (every board's), not both.",
+                    ));
+                }
+                let mut all = Vec::new();
+                for b in projects::list_projects(s)? {
+                    let tag = Ref {
+                        id: b.id.clone(),
+                        name: b.name.clone(),
+                    };
+                    match trash_of(s, Some(&b.id), Some(&tag)) {
+                        Ok(found) => all.extend(found),
+                        // Removed by a sync while we read: nothing of it to list.
+                        Err(Error::NotFound {
+                            kind: "project", ..
+                        }) => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                all
+            } else {
+                trash_of(s, project, None)?
+            };
+            tasks.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.task.id.cmp(&b.1.task.id)));
+            let tasks: Vec<TrashedOut> = tasks.into_iter().map(|(_, t)| t).collect();
             Ok(json!({ "count": tasks.len(), "tasks": tasks }))
         })
         .await
@@ -389,8 +643,9 @@ impl WorkdeskServer {
     )]
     async fn board_purge_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let task = resolve_task_any(s, &p.task)?;
-            board::purge_task(s, &task.id)?;
+            let project = p.project.as_deref();
+            let task = resolve_task_any(s, project, &p.task)?;
+            board::purge_task(s, project, &task.id)?;
             Ok(json!({ "purged": { "id": task.id, "title": task.title } }))
         })
         .await
@@ -401,9 +656,11 @@ impl WorkdeskServer {
                        tasks were removed.",
         annotations(destructive_hint = true)
     )]
-    async fn board_empty_trash(&self) -> CallToolResult {
-        self.run(|s| Ok(json!({ "purged_count": board::empty_trash(s)? })))
-            .await
+    async fn board_empty_trash(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        self.run(move |s| {
+            Ok(json!({ "purged_count": board::empty_trash(s, p.project.as_deref())? }))
+        })
+        .await
     }
 
     #[tool(
@@ -417,9 +674,10 @@ impl WorkdeskServer {
         Parameters(p): Parameters<CreateColumnParams>,
     ) -> CallToolResult {
         self.run(move |s| {
+            let project = p.project.as_deref();
             let position = p.position.as_ref().map(PositionArg::to_core).transpose()?;
-            let column = board::create_column(s, &p.name, p.color.as_deref(), position)?;
-            column_out(s, &column.id)
+            let column = board::create_column(s, project, &p.name, p.color.as_deref(), position)?;
+            column_out(s, project, &column.id)
         })
         .await
     }
@@ -433,8 +691,9 @@ impl WorkdeskServer {
         Parameters(p): Parameters<RenameColumnParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let column = board::rename_column(s, &p.column, &p.new_name)?;
-            column_out(s, &column.id)
+            let project = p.project.as_deref();
+            let column = board::rename_column(s, project, &p.column, &p.new_name)?;
+            column_out(s, project, &column.id)
         })
         .await
     }
@@ -449,8 +708,9 @@ impl WorkdeskServer {
         Parameters(p): Parameters<MoveColumnParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let column = board::move_column(s, &p.column, p.position.to_core()?)?;
-            column_out(s, &column.id)
+            let project = p.project.as_deref();
+            let column = board::move_column(s, project, &p.column, p.position.to_core()?)?;
+            column_out(s, project, &column.id)
         })
         .await
     }
@@ -464,8 +724,51 @@ impl WorkdeskServer {
         Parameters(p): Parameters<SetColumnColorParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let column = board::set_column_color(s, &p.column, &p.color)?;
-            column_out(s, &column.id)
+            let project = p.project.as_deref();
+            let column = board::set_column_color(s, project, &p.column, &p.color)?;
+            column_out(s, project, &column.id)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Mark a column as holding finished tasks (`done: true`) or not. Tasks in a done column \
+                       get no due-date reminders and are left out of board_list_due. The default \"Done\" \
+                       column starts done; any number of columns may be. Returns the column."
+    )]
+    async fn board_set_column_done(
+        &self,
+        Parameters(p): Parameters<SetColumnDoneParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref();
+            let column = board::set_column_done(s, project, &p.column, p.done)?;
+            column_out(s, project, &column.id)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List the tasks that are due, on every board (the personal one and every project): \
+                       overdue, due `today`, and due up to `until` (default: today); `project` narrows it to \
+                       one board. Tasks in the trash or in a done column are left out. Ordered by due date, \
+                       then board. Each has its id, title, \
+                       due and start dates, `when` (overdue, today or upcoming), column {id, name} and \
+                       project {id, name}; pass the project to the other board tools to work on a task.",
+        annotations(read_only_hint = true)
+    )]
+    async fn board_list_due(&self, Parameters(p): Parameters<ListDueParams>) -> CallToolResult {
+        self.run(move |s| {
+            let until = p.until.as_deref().unwrap_or(p.today.as_str());
+            let mut due = board::list_due_tasks(s, &p.today, until)?;
+            if let Some(project) = p.project.as_deref() {
+                let only = projects::resolve_project(s, project)?.id;
+                due.retain(|t| t.project_id == only);
+            }
+            Ok(json!({
+                "count": due.len(),
+                "tasks": due.iter().map(DueTaskOut::from).collect::<Vec<_>>(),
+            }))
         })
         .await
     }
@@ -481,14 +784,20 @@ impl WorkdeskServer {
         Parameters(p): Parameters<DeleteColumnParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let column = board::resolve_column(s, &p.column)?;
+            let project = p.project.as_deref();
+            let column = board::resolve_column(s, project, &p.column)?;
             let target = p
                 .move_tasks_to
                 .as_deref()
                 .filter(|t| !t.trim().is_empty())
-                .map(|t| board::resolve_column(s, t))
+                .map(|t| board::resolve_column(s, project, t))
                 .transpose()?;
-            board::delete_column(s, &column.id, target.as_ref().map(|t| t.id.as_str()))?;
+            board::delete_column(
+                s,
+                project,
+                &column.id,
+                target.as_ref().map(|t| t.id.as_str()),
+            )?;
             Ok(json!({
                 "deleted": column_ref(&column),
                 "tasks_moved": if target.is_some() { column.task_count } else { 0 },
@@ -503,9 +812,12 @@ impl WorkdeskServer {
                        colour.",
         annotations(read_only_hint = true)
     )]
-    async fn board_list_types(&self) -> CallToolResult {
-        self.run(|s| {
-            let types: Vec<TypeOut> = board::list_types(s)?.iter().map(TypeOut::from).collect();
+    async fn board_list_types(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        self.run(move |s| {
+            let types: Vec<TypeOut> = board::list_types(s, p.project.as_deref())?
+                .iter()
+                .map(TypeOut::from)
+                .collect();
             Ok(json!({ "types": types }))
         })
         .await
@@ -521,7 +833,7 @@ impl WorkdeskServer {
         Parameters(p): Parameters<CreateTypeParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let t = board::create_type(s, &p.name, p.color.as_deref())?;
+            let t = board::create_type(s, p.project.as_deref(), &p.name, p.color.as_deref())?;
             Ok(TypeOut::from(&t))
         })
         .await
@@ -542,7 +854,13 @@ impl WorkdeskServer {
                      orange, red) or both.",
                 ));
             }
-            let t = board::update_type(s, &p.task_type, p.new_name.as_deref(), p.color.as_deref())?;
+            let t = board::update_type(
+                s,
+                p.project.as_deref(),
+                &p.task_type,
+                p.new_name.as_deref(),
+                p.color.as_deref(),
+            )?;
             Ok(TypeOut::from(&t))
         })
         .await
@@ -555,8 +873,9 @@ impl WorkdeskServer {
     )]
     async fn board_delete_type(&self, Parameters(p): Parameters<TypeParams>) -> CallToolResult {
         self.run(move |s| {
-            let t = board::resolve_type(s, &p.task_type)?;
-            let affected = board::delete_type(s, &t.id)?;
+            let project = p.project.as_deref();
+            let t = board::resolve_type(s, project, &p.task_type)?;
+            let affected = board::delete_type(s, project, &t.id)?;
             Ok(json!({
                 "deleted": TypeOut::from(&t),
                 "tasks_left_without_type": affected,
@@ -566,16 +885,17 @@ impl WorkdeskServer {
     }
 
     #[tool(
-        description = "List the people known to the workspace (everyone who has been assigned to a task), \
+        description = "List the people known to the board (everyone who has been assigned to a task), \
                        with id and name, alphabetically, and how many live tasks each is assigned to. \
                        Assigning a new name in board_create_task or board_update_task creates a person.",
         annotations(read_only_hint = true)
     )]
-    async fn board_list_people(&self) -> CallToolResult {
-        self.run(|s| {
-            let people = board::list_people(s)?;
+    async fn board_list_people(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref();
+            let people = board::list_people(s, project)?;
             let mut counts: HashMap<String, usize> = HashMap::new();
-            for t in board::list_tasks(s, &TaskFilter::default())? {
+            for t in board::list_tasks(s, project, &TaskFilter::default())? {
                 for a in t.assignees {
                     *counts.entry(a.id).or_default() += 1;
                 }
@@ -588,6 +908,120 @@ impl WorkdeskServer {
                 })
                 .collect();
             Ok(json!({ "people": out }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List a task's updates: its timeline of what happened and when, newest first. Each has \
+                       an id, `at` (when it happened, UTC), the text and its author (\"Claude\" for updates \
+                       added here). The task can be given by id or exact title (case-insensitive).",
+        annotations(read_only_hint = true)
+    )]
+    async fn board_list_task_updates(
+        &self,
+        Parameters(p): Parameters<TaskParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref();
+            let task = resolve_task_any(s, project, &p.task)?;
+            let updates: Vec<UpdateOut> = board::list_task_updates(s, project, &task.id)?
+                .iter()
+                .map(UpdateOut::from)
+                .collect();
+            Ok(json!({
+                "task": { "id": task.id, "title": task.title },
+                "count": updates.len(),
+                "updates": updates,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add an update to a task's timeline: what happened (plain text) and when (`at`, ISO \
+                       8601: a date \"2026-03-14\" or a date and time \"2026-03-14T09:30+07:00\"; default now). \
+                       Use it for progress notes, decisions and events, rather than rewriting the description. \
+                       The update is signed \"Claude\". Not on a task in the trash. Returns the update."
+    )]
+    async fn board_add_task_update(
+        &self,
+        Parameters(p): Parameters<AddTaskUpdateParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let at = p.at.as_deref().map(parse_when).transpose()?;
+            let input = NewTaskUpdate {
+                at,
+                text: p.text,
+                author: UPDATE_AUTHOR.into(),
+            };
+            let update = board::add_task_update(s, p.project.as_deref(), &p.task, input)?;
+            Ok(UpdateOut::from(&update))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List the board's custom fields (task properties the user added, as in Notion), in \
+                       order: id, name, kind (text, number, select, multi_select, date, checkbox, url), the \
+                       options of select and multi_select fields, and whether the app shows it on task cards. \
+                       Tasks show their values by field name in `fields`; set them with board_set_field_value.",
+        annotations(read_only_hint = true)
+    )]
+    async fn board_list_fields(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
+        self.run(move |s| {
+            let fields: Vec<FieldOut> = board::list_fields(s, p.project.as_deref(), false)?
+                .iter()
+                .map(FieldOut::from)
+                .collect();
+            Ok(json!({ "fields": fields }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add a custom field to the board, at the end of its fields. `kind`: text, number, \
+                       select, multi_select, date, checkbox or url (it can't be changed later). `options`: the \
+                       choices of a select or multi_select field, by name. Field names are unique on a board, \
+                       ignoring case; a board has at most 50 fields. Returns the field."
+    )]
+    async fn board_create_field(
+        &self,
+        Parameters(p): Parameters<CreateFieldParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let kind: FieldKind = p.kind.parse()?;
+            let options = p
+                .options
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| FieldOptionInput {
+                    name,
+                    ..FieldOptionInput::default()
+                })
+                .collect();
+            let field = board::create_field(s, p.project.as_deref(), &p.name, kind, options)?;
+            Ok(FieldOut::from(&field))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Set a task's value of a custom field (field and select options by name or id; see \
+                       board_list_fields). `value` by the field's kind: a string for text and url, a number, \
+                       \"YYYY-MM-DD\" for a date, true or false for a checkbox, an option name for select, a \
+                       list of option names for multi_select (it replaces the list); null clears it. A wrong \
+                       option is an error that lists the valid ones. Returns the task with its field values by \
+                       field name."
+    )]
+    async fn board_set_field_value(
+        &self,
+        Parameters(p): Parameters<SetFieldValueParams>,
+    ) -> CallToolResult {
+        self.run(move |s| {
+            let project = p.project.as_deref();
+            let task = board::set_field_value(s, project, &p.task, &p.field, p.value)?;
+            full_with_position(s, project, &task)
         })
         .await
     }
@@ -613,8 +1047,31 @@ fn columns_out(columns: &[Column]) -> Vec<ColumnOut> {
 }
 
 /// The column with this id, with its 1-based position on the board.
-fn column_out(s: &Store, id: &str) -> Result<ColumnOut, ToolError> {
-    let columns = board::list_columns(s)?;
+/// `project`'s trash, each task with when it went there (ms: the stamp of its `deleted` flag, else `updated_at`) and
+/// tagged with its board when `tag` is given.
+fn trash_of(
+    s: &Store,
+    project: Option<&str>,
+    tag: Option<&Ref>,
+) -> Result<Vec<(i64, TrashedOut)>, Error> {
+    let fields = board::list_fields(s, project, false)?;
+    let at = board::trashed_at(s, project)?;
+    Ok(board::list_trash(s, project)?
+        .iter()
+        .map(|t| {
+            let ms = at.get(&t.id).copied().unwrap_or(t.updated_at);
+            let out = TrashedOut {
+                task: TaskSummary::new(t, &fields),
+                trashed_at: iso_utc(ms),
+                project: tag.cloned(),
+            };
+            (ms, out)
+        })
+        .collect())
+}
+
+fn column_out(s: &Store, project: Option<&str>, id: &str) -> Result<ColumnOut, ToolError> {
+    let columns = board::list_columns(s, project)?;
     columns
         .iter()
         .enumerate()
@@ -624,11 +1081,11 @@ fn column_out(s: &Store, id: &str) -> Result<ColumnOut, ToolError> {
 }
 
 /// 1-based position of every live task in its column.
-fn positions(s: &Store) -> Result<HashMap<String, usize>, ToolError> {
+fn positions(s: &Store, project: Option<&str>) -> Result<HashMap<String, usize>, ToolError> {
     let mut out = HashMap::new();
     let mut column = String::new();
     let mut index = 0;
-    for t in board::list_tasks(s, &TaskFilter::default())? {
+    for t in board::list_tasks(s, project, &TaskFilter::default())? {
         if t.column_id != column {
             column = t.column_id.clone();
             index = 0;
@@ -644,23 +1101,28 @@ fn with_position(mut t: TaskSummary, positions: &HashMap<String, usize>, id: &st
     t
 }
 
-fn full_with_position(s: &Store, task: &Task) -> Result<TaskFull, ToolError> {
-    let mut out = TaskFull::from(task);
+fn full_with_position(
+    s: &Store,
+    project: Option<&str>,
+    task: &Task,
+) -> Result<TaskFull, ToolError> {
+    let fields: Vec<Field> = board::list_fields(s, project, false)?;
+    let mut out = TaskFull::new(task, &fields);
     if !task.deleted {
-        out.position = positions(s)?.get(&task.id).copied();
+        out.position = positions(s, project)?.get(&task.id).copied();
     }
     Ok(out)
 }
 
 /// A task by id, or by exact title among live tasks and then among tasks in the trash (core only matches
 /// titles of live tasks).
-fn resolve_task_any(s: &Store, key: &str) -> Result<Task, ToolError> {
-    let not_found = match board::resolve_task(s, key) {
-        Err(e @ Error::NotFound { .. }) => e,
+fn resolve_task_any(s: &Store, project: Option<&str>, key: &str) -> Result<Task, ToolError> {
+    let not_found = match board::resolve_task(s, project, key) {
+        Err(e @ Error::NotFound { kind: "task", .. }) => e,
         other => return other.map_err(Into::into),
     };
     let k = name_key(key);
-    let mut hits: Vec<Task> = board::list_trash(s)?
+    let mut hits: Vec<Task> = board::list_trash(s, project)?
         .into_iter()
         .filter(|t| name_key(&t.title) == k)
         .collect();

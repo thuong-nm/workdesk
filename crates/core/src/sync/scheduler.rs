@@ -1,7 +1,8 @@
 //! Runs the sync engine in the background (`docs/sync-protocol.md` → Scheduler).
 //!
 //! A tokio task owned by a [`SyncScheduler`] runs a cycle at start, a few seconds after the last local change,
-//! every minute and on [`SyncScheduler::sync_now`]. Local changes — from the app's connection and from the MCP
+//! every minute (every 15 seconds while the database holds a project with another member) and on
+//! [`SyncScheduler::sync_now`]. Local changes — from the app's connection and from the MCP
 //! server alike — are noticed by polling `PRAGMA data_version` on the engine's own connection. Network and server
 //! errors back off exponentially with jitter; a lost session, an outdated protocol or a database of another
 //! account stop the scheduler. The current [`SyncStatus`] is published on a `watch` channel.
@@ -25,6 +26,8 @@ pub struct SchedulerConfig {
     pub debounce: Duration,
     /// Periodic sync.
     pub interval: Duration,
+    /// Periodic sync while the database holds a project with another member (a teammate's change shows up soon).
+    pub shared_interval: Duration,
     /// How often `PRAGMA data_version` is checked for local changes.
     pub poll: Duration,
     /// First retry delay after a network or server error.
@@ -40,6 +43,7 @@ impl Default for SchedulerConfig {
         Self {
             debounce: Duration::from_secs(3),
             interval: Duration::from_secs(60),
+            shared_interval: Duration::from_secs(15),
             poll: Duration::from_secs(1),
             min_backoff: Duration::from_secs(2),
             max_backoff: Duration::from_secs(300),
@@ -291,12 +295,17 @@ impl Worker {
         self.publish();
         let res = self.engine.sync_once().await;
         let next = match res {
-            Ok(_) => {
+            Ok(report) => {
                 self.attempt = 0;
                 self.status.state = SyncState::Idle;
                 self.status.last_error = None;
                 self.status.last_error_code = None;
-                Some(Instant::now() + self.config.interval)
+                let interval = if report.shared {
+                    self.config.shared_interval
+                } else {
+                    self.config.interval
+                };
+                Some(Instant::now() + interval)
             }
             Err(e) => {
                 tracing::info!(code = e.code(), "sync failed: {e}");

@@ -28,15 +28,20 @@ use workdesk_core::{Error, Store};
 pub const INSTRUCTIONS: &str = "Workdesk is the user's offline personal workspace; these tools read and \
 change its Board and its Notes. The Board (board_* tools) is a kanban board of columns (default: Pending, \
 Inprocess, Waiting confirm, Done, Blocking) holding tasks. Each task has a title, a markdown description, an \
-optional type (Bug, Feature, …), a free-text source (where it came from) and assignees (people). New tasks go \
-to the \"Pending\" column unless a column is given. Wherever a tool asks for a column, type or person you can \
-pass its id or its name (case-insensitive); a task can be named by its id or its exact title, so prefer ids \
-from board_list_tasks when titles may repeat. Deleting a task moves it to the trash (board_list_trash, \
-board_restore_task); only board_purge_task and board_empty_trash delete for good. Notes (notes_* tools) are \
-Markdown documents, each with a one-line title (like a file name) and a Markdown body; pinned notes are \
-listed first. notes_list searches them (every word must appear in the title or body, ignoring case and \
-accents); a note can be named by its id or its exact title, so prefer ids from notes_list. To add to a note \
-use notes_update with `append`; `body` replaces the whole note. Deleting a note moves it to the trash \
+optional type (Bug, Feature, …), a free-text source (where it came from), assignees (people), optional start and \
+due dates (\"YYYY-MM-DD\"), the values of the board's custom fields (board_list_fields, board_set_field_value) \
+and a timeline of updates (board_list_task_updates, board_add_task_update). New tasks go to the \"Pending\" \
+column unless a column is given. board_list_due lists the tasks overdue or due soon on every board; tasks in a \
+done column (board_set_column_done; the \"Done\" column by default) count as finished. Wherever a tool asks for a column, type, person or field you can pass its id or \
+its name (case-insensitive); a task can be named by its id or its exact title, so prefer ids from \
+board_list_tasks when titles may repeat. Deleting a task moves it to the trash (board_list_trash, \
+board_restore_task); only board_purge_task and board_empty_trash delete for good. A signed-in user may have \
+several boards: the personal one and projects shared with other people (board_list_projects). Every board tool \
+works on the board the Workdesk app shows unless you pass `project` (a project's name or id). Notes (notes_* \
+tools) are Markdown documents, each with a one-line title (like a file name) and a Markdown body; pinned notes \
+are listed first. notes_list searches them (every word must appear in the title or body, ignoring case and \
+accents); a note can be named by its id or its exact title, so prefer ids from notes_list. To add to a note use \
+notes_update with `append`; `body` replaces the whole note. Deleting a note moves it to the trash \
 (notes_list_trash, notes_restore). The Workdesk app shows changes made here within a few seconds.";
 
 /// The Workdesk MCP server. Cheap to clone (the store is shared).
@@ -208,6 +213,15 @@ impl From<Error> for ToolError {
             Error::NotFound { kind: "person", .. } => message.push_str(
                 " People exist once they have been assigned to a task; board_list_people lists them.",
             ),
+            Error::NotFound { kind: "project", .. } => {
+                message.push_str(" board_list_projects lists the boards.")
+            }
+            Error::NotFound { kind: "field", .. } => {
+                message.push_str(" board_list_fields lists the board's custom fields.")
+            }
+            Error::NotFound { kind: "update", .. } => message
+                .push_str(" board_list_task_updates lists a task's updates with their ids."),
+            Error::NeedsAccount => message.push_str(" Signing in is done in the Workdesk app."),
             Error::ColumnNotEmpty { .. } => {
                 message.push_str(" Pass that column as `move_tasks_to`.")
             }

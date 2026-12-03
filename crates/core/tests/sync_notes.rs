@@ -56,7 +56,7 @@ async fn notes_travel_between_devices() {
     let mut b = device(&server);
     a.sync().await;
     b.sync().await;
-    assert_eq!(a.state("pull_protocol").as_deref(), Some("2"));
+    assert_eq!(a.state("pull_protocol").as_deref(), Some("3"));
 
     // Create on A, with a pinned one.
     let n = notes::create_note(&mut a.app, note("Trip to Huế", "# Day 1\n- train\n")).unwrap();
@@ -155,7 +155,8 @@ async fn the_last_edit_of_a_note_wins_in_either_order() {
         first.sync().await;
         let rep = second.sync().await;
         if !a_first {
-            assert_eq!(rep.rejected, 1, "A's older edit is refused by the server");
+            // A's body is older than B's: the server keeps B's and sends its result back to merge.
+            assert_eq!((rep.merged, rep.rejected), (1, 0), "{rep:?}");
         }
         first.sync().await;
         second.sync().await;
@@ -229,6 +230,7 @@ async fn a_cursor_from_protocol_1_is_pulled_again_without_conflicts() {
     a.sync().await;
     board::create_task(
         &mut a.app,
+        None,
         NewTask {
             title: "A task".into(),
             assignees: vec!["An".into()],
@@ -270,7 +272,7 @@ async fn a_cursor_from_protocol_1_is_pulled_again_without_conflicts() {
     assert_eq!(dirty(&b), 0, "nothing to push");
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);
     assert_eq!(b.inbox(), 0);
-    assert_eq!(b.state("pull_protocol").as_deref(), Some("2"));
+    assert_eq!(b.state("pull_protocol").as_deref(), Some("3"));
     assert_eq!(notes::get_note(&b.app, &kept.id).unwrap(), kept);
     assert!(notes::get_note(&b.app, &trashed.id).unwrap().deleted);
     assert!(notes::get_note(&b.app, &purged.id).is_err());
@@ -303,7 +305,7 @@ async fn an_interrupted_re_pull_resumes_from_its_new_cursor() {
     assert_eq!(err.code(), "offline");
     let cursor: i64 = b.state("last_pulled_seq").unwrap().parse().unwrap();
     assert!(cursor > 0 && cursor < server.seq(), "{cursor}");
-    assert_eq!(b.state("pull_protocol").as_deref(), Some("2"));
+    assert_eq!(b.state("pull_protocol").as_deref(), Some("3"));
     assert_eq!(b.inbox(), 3, "the first page is staged");
 
     server.state().fail_pulls_after = None;

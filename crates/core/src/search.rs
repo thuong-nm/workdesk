@@ -13,7 +13,7 @@ use crate::{Result, Store};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ObjectKind {
-    /// A board task (title + markdown description).
+    /// A board task (title + markdown description + text and URL custom field values).
     Task,
     /// A note (title + markdown body).
     Note,
@@ -32,6 +32,10 @@ pub struct SearchQuery {
     pub kinds: Vec<ObjectKind>,
     /// Default 50.
     pub limit: Option<usize>,
+    /// The board whose tasks are searched: a project's id or name; `None` = the current project. Notes always come
+    /// from the personal workspace.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -46,7 +50,7 @@ pub struct SearchHit {
     pub snippet: Option<String>,
 }
 
-/// Searches live objects of the requested kinds; title matches rank first.
+/// Searches live objects of the requested kinds (the tasks of one board, the notes); title matches rank first.
 pub fn search(store: &Store, query: &SearchQuery) -> Result<Vec<SearchHit>> {
     let kinds: &[ObjectKind] = if query.kinds.is_empty() {
         ObjectKind::ALL
@@ -54,14 +58,15 @@ pub fn search(store: &Store, query: &SearchQuery) -> Result<Vec<SearchHit>> {
         &query.kinds
     };
     let limit = query.limit.unwrap_or(50);
+    let personal = store.workspace_id();
+    let board = crate::projects::scope(store.conn(), personal, query.project.as_deref())?;
     let mut hits = Vec::new();
     for kind in kinds {
-        hits.extend(search_kind(
-            store.conn(),
-            store.workspace_id(),
-            *kind,
-            &query.text,
-        )?);
+        let ws = match kind {
+            ObjectKind::Task => board.as_str(),
+            ObjectKind::Note => personal,
+        };
+        hits.extend(search_kind(store.conn(), ws, *kind, &query.text)?);
     }
     hits.sort_by_key(|(rank, _)| *rank);
     Ok(hits.into_iter().take(limit).map(|(_, h)| h).collect())
@@ -102,11 +107,20 @@ fn search_tasks(conn: &Connection, ws: &str, text: &str) -> Result<Vec<(u8, Sear
     if terms.is_empty() {
         return Ok(Vec::new());
     }
+    // The body: the description, then the task's text and URL custom field values (active fields), a line each.
     let mut stmt = conn.prepare_cached(
-        "SELECT t.id, t.title, t.description, c.name, wd_fold(t.title), wd_fold(t.description)
-         FROM board_tasks t JOIN board_columns c ON c.id = t.column_id
-         WHERE t.workspace_id = ?1 AND t.deleted = 0 AND c.deleted = 0
-         ORDER BY t.updated_at DESC, t.id",
+        "SELECT id, title, body, column_name, wd_fold(title), wd_fold(body) FROM (
+            SELECT t.id AS id, t.title AS title, c.name AS column_name, t.updated_at AS changed,
+                t.description || coalesce(char(10) || (
+                    SELECT group_concat(json_extract(v.value, '$'), char(10))
+                    FROM board_field_values v JOIN board_fields f ON f.id = v.field_id
+                    WHERE v.task_id = t.id AND v.deleted = 0 AND f.deleted = 0 AND f.kind IN ('text', 'url')
+                      AND json_valid(v.value) AND json_type(v.value) = 'text'
+                ), '') AS body
+            FROM board_tasks t JOIN board_columns c ON c.id = t.column_id
+            WHERE t.workspace_id = ?1 AND t.deleted = 0 AND c.deleted = 0
+         )
+         ORDER BY changed DESC, id",
     )?;
     let rows = stmt.query_map([ws], |r| {
         Ok((
@@ -230,6 +244,7 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         board::create_task(
             &mut s,
+            None,
             NewTask {
                 title: "Gọi chị Thuỳ Trâm".into(),
                 description: "Hỏi về hợp đồng ở Huế".into(),
@@ -239,6 +254,7 @@ mod tests {
         .unwrap();
         board::create_task(
             &mut s,
+            None,
             NewTask {
                 title: "Fix login bug".into(),
                 description: "Users in Huế can't sign in".into(),
@@ -253,6 +269,7 @@ mod tests {
                     text: text.into(),
                     kinds: vec![ObjectKind::Task],
                     limit: None,
+                    project: None,
                 },
             )
             .unwrap()

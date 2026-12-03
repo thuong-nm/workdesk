@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection};
 
 use super::Person;
+use crate::projects::scope;
 use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, Error, Result, Store};
 
@@ -18,8 +19,9 @@ pub(crate) fn list(conn: &Connection, ws: &str) -> Result<Vec<Person>> {
 }
 
 /// Everyone known to the workspace (people are created by assigning them).
-pub fn list_people(store: &Store) -> Result<Vec<Person>> {
-    list(store.conn(), store.workspace_id())
+pub fn list_people(store: &Store, project: Option<&str>) -> Result<Vec<Person>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    list(store.conn(), &ws)
 }
 
 /// Finds a person by id or case-insensitive name; `None` if nobody matches.
@@ -84,7 +86,14 @@ pub(crate) fn resolve_or_create(
 }
 
 /// Public wrapper of [`resolve_or_create`] in its own transaction.
-pub fn resolve_or_create_people(store: &mut Store, names: &[String]) -> Result<Vec<Person>> {
-    let ws = store.workspace_id().to_string();
-    store.write(|tx| resolve_or_create(tx, &ws, names))
+pub fn resolve_or_create_people(
+    store: &mut Store,
+    project: Option<&str>,
+    names: &[String],
+) -> Result<Vec<Person>> {
+    let personal = store.workspace_id().to_string();
+    store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
+        resolve_or_create(tx, &ws, names)
+    })
 }

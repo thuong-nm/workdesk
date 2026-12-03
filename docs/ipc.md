@@ -5,36 +5,83 @@ command is a thin wrapper over `workdesk-core`; tests mock `api.ts`. JSON is cam
 argument `move_tasks_to` to the JS key `moveTasksTo`.
 
 Errors reject with `{ code: string; message: string }` — `code` is one of `not_found`, `ambiguous`,
-`column_not_empty`, `invalid`, `storage`; `message` is a readable sentence that says how to fix it.
+`column_not_empty`, `invalid`, `storage` (and the codes of [Account & sync](#account--sync) and
+[Projects](#projects)); `message` is a readable sentence that says how to fix it.
 
 ## Types
 
 ```ts
 type Color = 'pencil' | 'blue' | 'yellow' | 'green' | 'pink' | 'orange' | 'red'; // palette roles, never hex
-interface Column { id: string; name: string; color: Color; sortKey: string; taskCount: number; createdAt: number; updatedAt: number }
+interface Column {
+  id: string; name: string; color: Color; sortKey: string; taskCount: number;
+  done: boolean; // its tasks are finished: no due-date notifications (the default "Done" column starts with it)
+  createdAt: number; updatedAt: number;
+}
 interface TaskType { id: string; name: string; color: Color; sortKey: string }
 interface Person { id: string; name: string }
 interface Task {
   id: string; title: string; columnId: string; columnName: string;
   typeId: string | null; typeName: string | null; typeColor: Color | null;
   source: string; description: string /* markdown */; assignees: Person[];
-  sortKey: string; createdAt: number; updatedAt: number; deleted: boolean;
+  sortKey: string;
+  startDate: string | null; dueDate: string | null; // calendar dates "YYYY-MM-DD" (no time, no zone); null = not set
+  values: Record<string, FieldValue>; // custom field values by field id: active fields only, never null
+  createdAt: number; updatedAt: number; deleted: boolean;
+}
+type FieldKind = 'text' | 'number' | 'select' | 'multi_select' | 'date' | 'checkbox' | 'url';
+interface FieldOption { id: string; name: string; color: Color }
+interface Field { // a custom task field of the current board (like a Notion property)
+  id: string; name: string; kind: FieldKind; options: FieldOption[] /* select / multi_select */;
+  showOnCard: boolean; sortKey: string; deleted: boolean /* soft-deleted: values kept */; createdAt: number; updatedAt: number;
+}
+// text / url: string; number: number; select: option id; multi_select: option ids; date: "YYYY-MM-DD";
+// checkbox: boolean; null = empty
+type FieldValue = string | number | boolean | string[] | null;
+interface NewField { name: string; kind: FieldKind; options?: { name: string; color: Color }[] }
+interface FieldChanges {
+  name?: string;
+  options?: { id?: string; name: string; color: Color }[]; // the full list in order; no id = new, missing = removed
+  showOnCard?: boolean;
 }
 type Position =
   | { kind: 'top' } | { kind: 'bottom' } | { kind: 'index'; value: number }
   | { kind: 'before'; value: string /* task or column id */ } | { kind: 'after'; value: string };
-interface NewTask { title: string; column?: string; taskType?: string; source?: string; description?: string; assignees?: string[]; position?: Position }
-interface TaskPatch { title?: string; taskType?: string /* "" clears */; source?: string; description?: string; assignees?: string[] /* replaces */ }
+interface NewTask {
+  title: string; column?: string; taskType?: string; source?: string; description?: string; assignees?: string[]; position?: Position;
+  startDate?: string; dueDate?: string; // "YYYY-MM-DD"; missing or "" = not set
+}
+interface TaskPatch {
+  title?: string; taskType?: string /* "" clears */; source?: string; description?: string; assignees?: string[] /* replaces */;
+  startDate?: string; dueDate?: string; // "YYYY-MM-DD"; "" clears
+}
+interface TaskUpdate { // one entry of a task's Updates timeline
+  id: string; taskId: string;
+  at: number /* ms epoch UTC: when it happened */; text: string /* plain text */;
+  author: string /* the signed-in account's name, filled in by Rust; may be "" */;
+  createdAt: number; updatedAt: number;
+}
 interface TaskFilter { column?: string; assignee?: string; taskType?: string; text?: string; limit?: number }
 interface SearchHit { kind: 'task' | 'note'; id: string; title: string; container: string | null; snippet: string | null }
 interface Note { id: string; title: string; body: string /* markdown */; pinned: boolean; createdAt: number; updatedAt: number; deleted: boolean }
 interface NewNote { title?: string /* empty or missing → "Untitled" */; body?: string; pinned?: boolean }
 interface NotePatch { title?: string /* empty → invalid */; body?: string; pinned?: boolean }
 interface NoteFilter { text?: string; limit?: number }
+interface DueTask { // a task of the notification bell's "Due" tab
+  id: string; title: string; dueDate: string /* "YYYY-MM-DD" */; startDate: string | null;
+  when: 'overdue' | 'today' | 'upcoming'; // the due date before, on or after the `today` sent
+  columnId: string; columnName: string; columnColor: Color;
+  projectId: string; projectName: string; personal: boolean /* the personal board */; role: 'owner' | 'editor';
+}
 ```
 
 Wherever a command takes `column`, `taskType`, `assignee` or `task`, it accepts an id (the UI always sends ids)
 or a name (case-insensitive) / exact task title.
+
+The `board_*` commands work on the **current project**'s board (the personal board unless `projects_set_current`
+chose a project, see [Projects](#projects)). The id of a task, field or update of another project rejects with
+`invalid` naming that project; names are only looked up on the current board. Exceptions, for the Trash view:
+`board_restore_task`, `board_purge_task` and `board_empty_trash` take an optional `project`, and
+`board_list_trash_all` covers every board (see [Trash](#trash)).
 
 ## Commands
 
@@ -47,13 +94,15 @@ or a name (case-insensitive) / exact task title.
 | `board_update_task` | `{ task, patch: TaskPatch }` | `Task` |
 | `board_move_task` | `{ task, column: string \| null, position: Position }` | `Task` |
 | `board_delete_task` | `{ task }` | `Task` (now in the trash) |
-| `board_restore_task` | `{ task }` | `Task` |
-| `board_purge_task` | `{ task }` | `null` (only from the trash) |
+| `board_restore_task` | `{ task, project? }` | `Task` |
+| `board_purge_task` | `{ task, project? }` | `null` (only from the trash) |
 | `board_list_trash` | — | `Task[]` |
-| `board_empty_trash` | — | `number` removed |
+| `board_empty_trash` | `{ project? }` | `number` removed |
+| `board_list_trash_all` | — | `TrashedTask[]`: the trash of every board, see [Trash](#trash) |
 | `board_create_column` | `{ name, color?: Color, position?: Position }` | `Column` (default: right end) |
 | `board_rename_column` | `{ column, name }` | `Column` |
 | `board_set_column_color` | `{ column, color }` | `Column` |
+| `board_set_column_done` | `{ column, done: boolean }` | `Column` |
 | `board_move_column` | `{ column, position }` | `Column` |
 | `board_delete_column` | `{ column, moveTasksTo?: string }` | `null`; `column_not_empty` if it has tasks and no target |
 | `board_list_types` | — | `TaskType[]` |
@@ -62,6 +111,19 @@ or a name (case-insensitive) / exact task title.
 | `board_delete_type` | `{ taskType }` | `number` of tasks left without a type |
 | `board_list_people` | — | `Person[]` |
 | `board_list_sources` | — | `string[]` (used Source values, most recent first) |
+| `board_list_fields` | `{ includeDeleted: boolean }` | `Field[]` (in order; deleted ones only with `includeDeleted`) |
+| `board_create_field` | `{ input: NewField }` | `Field` (at the end); `invalid` past 50 fields or for a name already used |
+| `board_update_field` | `{ field, changes: FieldChanges }` | `Field`; `invalid` for a name already used |
+| `board_move_field` | `{ field, position: Position }` | `Field` |
+| `board_delete_field` | `{ field }` | `Field` (`deleted: true`). Soft delete: the field disappears from tasks' `values`, its values are kept |
+| `board_restore_field` | `{ field }` | `Field`: the field (at the end) and its values are back; `invalid` when another field took its name or the board is full |
+| `board_set_field_value` | `{ task, field, value: FieldValue }` | `FieldValue` (stored value; `null` clears) |
+| `board_list_task_updates` | `{ task }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out) |
+| `board_add_task_update` | `{ task, at?: number /* default now */, text }` | `TaskUpdate` |
+| `board_update_task_update` | `{ update, at?: number, text?: string }` | `TaskUpdate` |
+| `board_delete_task_update` | `{ update }` | `null` (soft delete) |
+| `board_restore_task_update` | `{ update }` | `TaskUpdate` |
+| `board_move_task_to_project` | `{ task, project }` | `Task`: the **new** task in `project` (another project's id or name, the personal board included). See [Projects](#projects) |
 | `notes_list` | `{ filter: NoteFilter }` | `Note[]` (live notes: pinned first, then most recently updated) |
 | `notes_get` | `{ note }` | `Note` |
 | `notes_create` | `{ input: NewNote }` | `Note` |
@@ -73,6 +135,7 @@ or a name (case-insensitive) / exact task title.
 | `notes_empty_trash` | — | `number` removed |
 | `notes_export` | `{ note, path }` | `null`; writes the note's body to `path` (UTF-8, LF), replacing the file |
 | `notes_import` | `{ paths: string[] }` | `Note[]`, one per file (title = file name without the extension, body = the file); `invalid` naming the file when one is not UTF-8 or is over 1 MB, and then nothing is imported |
+| `notifications_due` | `{ today: string, until: string }` (`"YYYY-MM-DD"`) | `DueTask[]`: due on or before `until`, on **every** board of the open database (not only the current project) |
 | `search` | `{ query: { text, kinds?: ('task' \| 'note')[], limit? } }` | `SearchHit[]` |
 | `settings_get` | `{ key }` | `string \| null` |
 | `settings_set` | `{ key, value }` | `null` |
@@ -88,6 +151,8 @@ Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
 
 - `workdesk://data-changed` (no payload): another process (the MCP server) wrote to the database. The UI
   reloads what it shows. Emitted within ~1 s of the write; the app's own writes don't trigger it.
+- `workdesk://projects-changed` (payload `ProjectsState`, see [Projects](#projects)): such a write changed the
+  projects or the invitations.
 
 URLs (task Source, links in descriptions) open in the system browser with `openUrl` from
 `@tauri-apps/plugin-opener`.
@@ -99,6 +164,24 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
 - `TaskFilter.text`: every word must appear (substring) in the title or description, ignoring case and accents.
 - `Column.taskCount` excludes trashed tasks. `board_get_task` on a trashed task returns it with `deleted: true`.
 - `board_delete_type` returns the number of tasks (trashed ones included) that lost the type.
+- Custom fields: `field` is a field's id (the UI) or its name (case-insensitive, active fields). An unknown `kind`
+  rejects with `invalid` listing the kinds. `board_set_field_value` takes a select option by id or name and returns
+  the stored value: option ids, a checkbox as `true`/`false`, a number given as text as a number; a wrong option
+  rejects with `invalid` listing the field's options; a value of the wrong kind rejects with `invalid`.
+- `startDate` / `dueDate` are calendar days `YYYY-MM-DD` (a real day, no time). A malformed date, or a start date
+  after the due date, rejects with `invalid` and a sentence that says how to fix it; `""` in a `TaskPatch` clears the
+  date. The board can sort by due date in the UI; the commands' order stays the board order.
+- Task updates: `update` is the update's id. `text` is plain text (line breaks kept), not empty and at most 10 000
+  characters; `at` is any moment in a sensible range. Breaking a rule rejects with `invalid` and a readable sentence.
+  The author is the signed-in account's name (`""` on the local profile); the UI never sends it.
+- `Column.done`: any number of columns may be done; it syncs like the column's name and colour. A column named
+  "Done" in a database from before it existed starts done.
+- `notifications_due` (the bell's "Due" tab; in-app only, nothing is stored about having been seen): the UI sends
+  today's and the last day's dates **in local time** (for "overdue, today, tomorrow": `until` = tomorrow). Tasks
+  in the trash, in a done column or without a due date are left out. Order: by `dueDate` (so overdue first, then
+  today, then upcoming), then the personal board before the projects (in `projects_list` order), then by column and
+  place on the board. A malformed or missing date rejects with `invalid`. Call it again on
+  `workdesk://data-changed`, after the app's own writes and at midnight.
 - Updater commands reject with code `update`. `settings_get` returns `null` for a missing key.
 - Wherever a command takes `note`, it accepts an id (the UI always sends ids) or an exact title (case-insensitive).
   `NoteFilter.text` matches like `TaskFilter.text`, in the title or the body. A note's title is one line of at most
@@ -157,3 +240,127 @@ Events:
   (same database).
 - `workdesk://sync-status` (payload `SyncStatus`): whenever the sync status changes.
 - `workdesk://data-changed` (existing): also fires after a sync wrote pulled changes.
+- `workdesk://projects-changed` (payload `ProjectsState`, see [Projects](#projects)): also fires after a sync changed
+  the projects or the invitations.
+
+## Projects
+
+Shared boards (wire protocol and client rules: `docs/sync-protocol.md` → Projects, Projects on the client). An
+account's database holds its **personal** board (private, the only home of the notes) and its **projects**: boards
+that their owner shares with other Workdesk accounts by email address. The local profile has the personal board only.
+
+```ts
+type Role = 'owner' | 'editor';
+interface ProjectMember { userId: string; name: string; email: string; role: Role; joinedAt: number }
+interface ProjectInvite { email: string; invitedAt: number }  // pending: invited, not joined yet
+interface Project {
+  id: string;                 // its workspace id
+  name: string;
+  personal: boolean;          // the personal board: can't be shared, renamed, deleted or left
+  role: Role;                 // this account's role ('owner' for the personal board)
+  ownerId: string;            // "" while unknown (before the first sync, or a project created offline)
+  members: ProjectMember[];   // the owner first, then by joining time; [] for the personal board
+  invites: ProjectInvite[];   // oldest first
+  registered: boolean;        // the sync server knows it. false: created here and not synced yet (can't be shared
+                              // yet), and the personal board of the local profile
+  current: boolean;           // the board the board_* commands work on (exactly one)
+}
+interface Invitation {        // an invitation to this account, as of the last sync (so it shows offline)
+  projectId: string; projectName: string; invitedByName: string; invitedByEmail: string; invitedAt: number;
+}
+interface ProjectsState { projects: Project[]; invitations: Invitation[] }
+```
+
+Wherever a command takes `project`, it accepts an id (the UI always sends ids) or a name (case-insensitive), the
+personal board included.
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `projects_list` | — | `Project[]`: the personal board first, then the projects, oldest first. Local profile: the personal board only |
+| `projects_current` | — | `Project` (the personal board when none was chosen, or when the chosen one is gone) |
+| `projects_set_current` | `{ project }` | `Project`. The `board_*` commands work on it from now on (the UI reloads the board). Kept on this device only. Local profile: only the personal board exists |
+| `projects_create` | `{ name }` | `Project` (`role: 'owner'`, `registered: false`, the default columns and types). Works offline; a sync is asked for at once and registers it on the server (then `workdesk://projects-changed` shows `registered: true`). `invalid` for an empty or taken name, or one over 100 characters |
+| `projects_rename` | `{ project, name }` | `Project`. Owner only; `invalid` for the personal board or a taken name. Synced like any edit |
+| `projects_delete` | `{ project }` | `null`. Owner only; `invalid` for the personal board. Not registered yet: deleted on this device at once, no network needed. Registered: deleted on the server, for every member; the sync that follows removes it here |
+| `projects_invite` | `{ project, email }` | `ProjectInvite`. Owner only. The server sends no email: the UI tells the user to let the person know; they see the invitation in Workdesk once signed in with that address. Inviting the same address again answers the pending invite. `invalid` for a bad address, for someone who is already a member, and while `registered` is false (a sync is asked for: try again in a few seconds) |
+| `projects_cancel_invite` | `{ project, email }` | `null` (also when that address had no invitation). Owner only |
+| `projects_remove_member` | `{ project, member }` | `null`. Owner only. `member`: a user id, an email address or a name (case-insensitive); `not_found` lists the members, `ambiguous` when a name matches two; `invalid` for the owner (delete the project instead) |
+| `projects_leave` | `{ project }` | `null`. Editors only: `invalid` for the owner (who deletes instead) and for the personal board. The sync that follows removes the project from this device **with its changes not synced yet**: the UI confirms first |
+| `projects_invitations` | — | `Invitation[]` (as of the last sync; works offline). Local profile: `[]` |
+| `projects_join` | `{ project }` | `null`. Accepts an invitation (`project`: the invitation's `projectId`, or its project name). `not_found` when it is no longer pending. The project arrives with the sync that follows (`workdesk://projects-changed`); the UI can then make it current |
+| `projects_decline` | `{ project }` | `null` (also when there was no such invitation) |
+| `board_move_task_to_project` | `{ task, project }` | `Task`: the new task, see below |
+
+Rules and errors:
+
+- **Local profile**: every command above fails with `needs_account` ("Projects need a Workdesk account…") except
+  `projects_list`, `projects_current`, `projects_set_current` and `projects_invitations`.
+- **Owner-only** actions (rename, delete, invite, cancel an invitation, remove a member) asked by an editor fail with
+  `not_owner`; the message names the owner.
+- **Membership** commands (`projects_delete` of a registered project, `projects_invite`, `projects_cancel_invite`,
+  `projects_remove_member`, `projects_leave`, `projects_join`, `projects_decline`) are calls to the sync server, made
+  with the account's session. Offline they fail with `offline` and change nothing. Other errors: `auth` (the sign-in
+  has ended, or belongs to another account: sign in again), `server`, and the server's refusals as `not_found` (the
+  project is gone or this account is no longer a member of it; no pending invitation), `not_owner`, `invalid`. Each
+  returns once the server answered and asks for a sync at once; the local state follows with that sync, announced by
+  `workdesk://projects-changed` (usually within a second or two).
+- **Moving a task** (`board_move_task_to_project`, from the current board to `project`): a new task with a new id —
+  same title, source, description, creation time and dates; the column of the same name (else the default column),
+  at the top; the type of the same name (created when missing); the assignees by name; the live updates copied (same
+  time, text, author); each custom field value to the target's field of the same name and kind (the field is created
+  when missing, the value left out when that name has another kind there; select options matched by name) — and the
+  original goes to the trash of its board, in one step. `invalid` for the same project or a task in the trash;
+  `needs_account` in the local profile.
+
+Event:
+
+- `workdesk://projects-changed` (payload `ProjectsState`): another connection — a sync, or the MCP server (Claude
+  created a project) — changed the projects or the invitations: an invitation arrived or was withdrawn, a project was
+  joined, registered, renamed or deleted, this account left or was removed, members or invitations changed. The
+  payload is what `projects_list` and `projects_invitations` return now. When the current project is gone, `current`
+  is back on the personal board and the UI shows that board (`workdesk://data-changed` fires too). The app's own
+  commands don't send it by themselves; after a profile switch (`workdesk://profile-changed`) the UI re-reads
+  everything anyway.
+
+## Trash
+
+The UI's Trash view lists what is in the trash across the whole open database: the board tasks of every board (the
+personal board and every project) and the notes, newest trashed first, filtered by kind and by text.
+
+```ts
+interface TrashBoard { id: string; name: string; personal: boolean; role: Role }
+interface TrashedTask {
+  task: Task;          // deleted: true
+  board: TrashBoard;   // the board it is in; pass board.id as `project` to act on it
+  trashedAt: number;   // ms: when it went to the trash
+}
+```
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `board_list_trash_all` | — | `TrashedTask[]`, newest `trashedAt` first (ties: by task id). Local profile: the personal board only |
+| `board_restore_task` | `{ task, project? }` | `Task`: back at the top of its column (of the board's default column when its column is gone) |
+| `board_purge_task` | `{ task, project? }` | `null` |
+| `board_empty_trash` | `{ project? }` | `number` removed: that one board's trash |
+| `notes_list_trash` | — | `Note[]` (notes live on the personal board only) |
+| `notes_restore` / `notes_purge` / `notes_empty_trash` | see Commands → notes | unchanged |
+
+- `project` (the `TrashedTask.board.id`; a name works too) names the board the task is in, so the Trash view restores
+  or deletes a task of any board without `projects_set_current`; omitted or `""`, the current board, as before. The
+  app's own writes send no event, so the UI reloads the board view itself when the task was on the current board.
+- **`trashedAt` of a task** is the wall-clock part of the hybrid-clock stamp of its `deleted` flag (`field_hlcs`,
+  `docs/sync-protocol.md` → Local schema): the moment it was trashed, on whichever device did it, and a later edit of
+  the trashed task does not move it. A task row that was never stamped (written before sync existed and untouched
+  since) falls back to its `updatedAt`. Being a hybrid clock, it can run a little ahead of this computer's clock when
+  another device's clock did.
+- **A note's time in the trash is its `updatedAt`**: trashing sets it (as restoring does), and pinning never moves
+  it. Use it as the note's `trashedAt` to sort notes and tasks together (both are ms since the epoch). It moves if
+  the note's title or body is edited while it is in the trash.
+- `workdesk://data-changed` covers the Trash view too: reload the list on it.
+
+**Adding a kind of trash later** (a new module whose items are soft-deleted): its core module keeps `deleted` and the
+sync stamp like the others, and its commands follow the same shape — `<module>_list_trash_all` (or `<module>_list_trash`
+when the module lives on the personal board only) returning entries that carry the item, its board when it has one,
+and `trashedAt`, newest first; `<module>_restore` / `<module>_purge` taking the item's id (and `project` when it lives
+on a board); `<module>_empty_trash`. The Trash view then merges the lists by `trashedAt`, adds the kind to its type
+filter, and searches the item's title (and text). Nothing else changes: each kind keeps its own commands and rules.

@@ -18,6 +18,7 @@ fn fast() -> SchedulerConfig {
     SchedulerConfig {
         debounce: Duration::from_millis(150),
         interval: Duration::from_secs(60),
+        shared_interval: Duration::from_secs(60),
         poll: Duration::from_millis(20),
         min_backoff: Duration::from_millis(50),
         max_backoff: Duration::from_millis(400),
@@ -74,7 +75,7 @@ async fn syncs_at_start_and_after_a_change_made_by_another_connection() {
 
     // The MCP server (its own connection) creates a task: noticed through data_version, synced after the debounce.
     let mut mcp = Store::open(&dev.path).unwrap();
-    let t = board::create_task(&mut mcp, task("Created by Claude")).unwrap();
+    let t = board::create_task(&mut mcp, None, task("Created by Claude")).unwrap();
     assert!(
         wait_until(WAIT, || server.record("board_tasks", &t.id).is_some()).await,
         "the change was never pushed"
@@ -84,7 +85,7 @@ async fn syncs_at_start_and_after_a_change_made_by_another_connection() {
 
     // So does a change made through the app's connection.
     let mut app = Store::open_account(&dev.path, &server.workspace_id).unwrap();
-    let t2 = board::create_task(&mut app, task("Created in the app")).unwrap();
+    let t2 = board::create_task(&mut app, None, task("Created in the app")).unwrap();
     assert!(wait_until(WAIT, || server.record("board_tasks", &t2.id).is_some()).await);
     sched.stop().await;
     assert!(sched.is_finished());
@@ -101,7 +102,7 @@ async fn offline_backs_off_and_local_work_goes_on() {
     .await;
 
     server.state().offline = true;
-    let t = board::create_task(&mut dev.app, task("Written offline")).unwrap();
+    let t = board::create_task(&mut dev.app, None, task("Written offline")).unwrap();
     let s = wait_for(&sched, |s| s.state == SyncState::Offline).await;
     assert_eq!(s.last_error_code.as_deref(), Some("offline"));
     assert!(s
@@ -109,7 +110,7 @@ async fn offline_backs_off_and_local_work_goes_on() {
         .unwrap()
         .contains("Can't reach the sync server"));
     // Local work is never blocked.
-    board::create_task(&mut dev.app, task("Also offline")).unwrap();
+    board::create_task(&mut dev.app, None, task("Also offline")).unwrap();
     wait_for(&sched, |s| s.pending >= 2).await;
 
     // Retries back off: far fewer calls than one per poll or per debounce.

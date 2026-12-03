@@ -1,14 +1,18 @@
-//! One row of a synced table ↔ one sync record (`docs/sync-protocol.md` → Entities, Record).
+//! One row of a synced table ↔ one sync record (`docs/sync-protocol.md` → Entities, Record, Fields and conflicts).
 //!
 //! `data` holds exactly the fields of the protocol's entity table; the envelope (`id`, `workspace_id`, `version`,
-//! `hlc`, `deleted`, `device_id`) travels beside it. A task's `assignees` is the ordered list of its people's ids
-//! (`board_task_assignees` by `position`). Decoding ignores unknown fields and uses the column default for missing
-//! ones, so a newer client can add fields without breaking this one.
+//! `hlc`, `deleted`, `device_id`) travels beside it, and `fields` holds the stamp of every key of `data` and of
+//! `deleted` (the row's `field_hlcs`, written out completely). A task's `assignees` is the ordered list of its
+//! people's ids (`board_task_assignees` by `position`). Decoding ignores unknown fields and uses the column default
+//! for missing ones, so a newer client can add fields without breaking this one.
+
+use std::collections::BTreeMap;
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
+use super::fields::{is_valid_stamp, stamp, DELETED};
 use super::wire::SyncRecord;
 use crate::Result;
 
@@ -21,6 +25,10 @@ pub(crate) enum Kind {
     Int,
     /// Nullable `TEXT` (`null` when missing).
     OptText,
+    /// `TEXT NOT NULL` holding a JSON value (any JSON on the wire); the JSON text written when the field is missing.
+    Json(&'static str),
+    /// Nullable `TEXT` holding a JSON value; `NULL` = `null` (also when missing).
+    OptJson,
 }
 
 #[derive(Debug)]
@@ -47,7 +55,7 @@ const fn f(name: &'static str, kind: Kind) -> Field {
 /// A missing sort key becomes a valid one (an empty key would break later moves in that list).
 const DEFAULT_SORT_KEY: &str = "V";
 
-static SPECS: [EntitySpec; 6] = [
+static SPECS: [EntitySpec; 9] = [
     EntitySpec {
         table: "workspaces",
         has_workspace_column: false,
@@ -77,6 +85,8 @@ static SPECS: [EntitySpec; 6] = [
             f("sort_key", Kind::Text(DEFAULT_SORT_KEY)),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
+            // 0 / 1 (protocol 3).
+            f("done", Kind::Int),
         ],
         assignees: false,
     },
@@ -104,6 +114,9 @@ static SPECS: [EntitySpec; 6] = [
             f("sort_key", Kind::Text(DEFAULT_SORT_KEY)),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
+            // Calendar dates "YYYY-MM-DD" (null = not set); since migration 0005, protocol 3.
+            f("start_date", Kind::OptText),
+            f("due_date", Kind::OptText),
         ],
         assignees: true,
     },
@@ -120,11 +133,149 @@ static SPECS: [EntitySpec; 6] = [
         ],
         assignees: false,
     },
+    // A task's update (protocol 3).
+    EntitySpec {
+        table: "board_task_updates",
+        has_workspace_column: true,
+        fields: &[
+            f("task_id", Kind::Text("")),
+            // ms since the Unix epoch, UTC: when it happened.
+            f("at", Kind::Int),
+            f("text", Kind::Text("")),
+            f("author", Kind::Text("")),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
+    },
+    // A board's custom field (protocol 3).
+    EntitySpec {
+        table: "board_fields",
+        has_workspace_column: true,
+        fields: &[
+            f("name", Kind::Text("")),
+            f("kind", Kind::Text("text")),
+            // [{"id", "name", "color"}] for select and multi_select.
+            f("options", Kind::Json("[]")),
+            // 0 / 1.
+            f("show_on_card", Kind::Int),
+            f("sort_key", Kind::Text(DEFAULT_SORT_KEY)),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
+    },
+    // A task's value of a custom field (protocol 3); its id is deterministic (see `board::fields`).
+    EntitySpec {
+        table: "board_field_values",
+        has_workspace_column: true,
+        fields: &[
+            f("task_id", Kind::Text("")),
+            f("field_id", Kind::Text("")),
+            f("value", Kind::OptJson),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
+    },
 ];
 
 /// The codec spec of a wire entity, or `None` for an entity this client does not know.
 pub(crate) fn spec(entity: &str) -> Option<&'static EntitySpec> {
     SPECS.iter().find(|s| s.table == entity)
+}
+
+impl EntitySpec {
+    /// The keys of a row's `field_hlcs`: the `data` keys this client stores (a task's `assignees` included) and
+    /// `deleted`.
+    pub(crate) fn wire_keys(&self) -> Vec<&'static str> {
+        let mut keys: Vec<&'static str> = self.fields.iter().map(|f| f.name).collect();
+        if self.assignees {
+            keys.push(ASSIGNEES);
+        }
+        keys.push(DELETED);
+        keys
+    }
+}
+
+/// A row's `fields`: the stamp of every wire key from its `field_hlcs` (`''` or a missing key = the row's stamp). A
+/// stored stamp that is malformed or newer than the row's own is replaced by the row's stamp (the server refuses
+/// both, which would block the push for good).
+pub(crate) fn row_fields(
+    spec: &EntitySpec,
+    field_hlcs: &str,
+    hlc: &str,
+    device_id: &str,
+) -> BTreeMap<String, String> {
+    let row = stamp(hlc, device_id);
+    let stored: Map<String, Value> = match serde_json::from_str::<Value>(field_hlcs) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    spec.wire_keys()
+        .into_iter()
+        .map(|k| {
+            let s = stored
+                .get(k)
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_stamp(s) && *s <= row.as_str())
+                .map_or_else(|| row.clone(), str::to_string);
+            (k.to_string(), s)
+        })
+        .collect()
+}
+
+/// The `field_hlcs` of a row whose own stamp is `row_stamp`: the stamps of the wire keys in `fields` that differ
+/// from the row's stamp (keys this client does not store are left out; a key it lacks reads as the row's stamp).
+/// The same canonical form the stamping triggers write, so two devices holding the same version store the same text.
+pub(crate) fn field_hlcs_json(
+    spec: &EntitySpec,
+    fields: Option<&BTreeMap<String, String>>,
+    row_stamp: &str,
+) -> String {
+    let Some(fields) = fields else {
+        return String::new();
+    };
+    let kept: Map<String, Value> = spec
+        .wire_keys()
+        .into_iter()
+        .filter_map(|k| {
+            fields
+                .get(k)
+                .filter(|s| s.as_str() != row_stamp)
+                .map(|s| (k.to_string(), Value::String(s.clone())))
+        })
+        .collect();
+    if kept.is_empty() {
+        String::new()
+    } else {
+        Value::Object(kept).to_string()
+    }
+}
+
+/// `data` with the values of the fields this client stores written as the row would store them (the same JSON
+/// [`encode`] produces), so a remote version compares equal to the local one when they hold the same values.
+/// Unknown keys are kept as they are; missing keys stay missing.
+pub(crate) fn canonical(spec: &EntitySpec, data: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = data.clone();
+    for field in spec.fields {
+        if data.contains_key(field.name) {
+            let v = match (&field.kind, field_value(field, data)) {
+                (Kind::Json(_) | Kind::OptJson, SqlValue::Text(s)) => json_column(&s),
+                (_, SqlValue::Text(s)) => Value::String(replace_nul(s)),
+                (_, SqlValue::Integer(i)) => Value::from(i),
+                _ => Value::Null,
+            };
+            out.insert(field.name.to_string(), v);
+        }
+    }
+    if spec.assignees && data.contains_key(ASSIGNEES) {
+        out.insert(
+            ASSIGNEES.to_string(),
+            Value::Array(assignees_of(data).into_iter().map(Value::String).collect()),
+        );
+    }
+    out
 }
 
 /// The JSON object key of a task's ordered person ids.
@@ -136,6 +287,25 @@ fn replace_nul(s: String) -> String {
         s.replace('\0', "\u{FFFD}")
     } else {
         s
+    }
+}
+
+/// The JSON value a JSON column holds (unparseable text reads as `null`), NUL characters replaced.
+fn json_column(text: &str) -> Value {
+    scrub_nul(serde_json::from_str(text).unwrap_or(Value::Null))
+}
+
+/// `v` with U+0000 replaced by U+FFFD in every string and key (see [`replace_nul`]).
+fn scrub_nul(v: Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(replace_nul(s)),
+        Value::Array(items) => Value::Array(items.into_iter().map(scrub_nul).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (replace_nul(k), scrub_nul(v)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
@@ -152,35 +322,44 @@ pub(crate) fn encode(
     };
     let names: Vec<&str> = spec.fields.iter().map(|f| f.name).collect();
     let sql = format!(
-        "SELECT {ws_col}, version, hlc, deleted, device_id, dirty, {} FROM {} WHERE id = ?1",
+        "SELECT {ws_col}, version, hlc, deleted, device_id, dirty, field_hlcs, {} FROM {} WHERE id = ?1",
         names.join(", "),
         spec.table
     );
+    const FIRST: usize = 7;
     let row = conn
         .prepare_cached(&sql)?
         .query_row([id], |r| {
             let mut data = Map::new();
             for (i, field) in spec.fields.iter().enumerate() {
                 let v = match field.kind {
-                    Kind::Text(_) => Value::String(replace_nul(r.get::<_, String>(6 + i)?)),
-                    Kind::Int => Value::from(r.get::<_, i64>(6 + i)?),
-                    Kind::OptText => match r.get::<_, Option<String>>(6 + i)? {
+                    Kind::Text(_) => Value::String(replace_nul(r.get::<_, String>(FIRST + i)?)),
+                    Kind::Int => Value::from(r.get::<_, i64>(FIRST + i)?),
+                    Kind::OptText => match r.get::<_, Option<String>>(FIRST + i)? {
                         Some(s) => Value::String(replace_nul(s)),
+                        None => Value::Null,
+                    },
+                    Kind::Json(_) | Kind::OptJson => match r.get::<_, Option<String>>(FIRST + i)? {
+                        Some(s) => json_column(&s),
                         None => Value::Null,
                     },
                 };
                 data.insert(field.name.to_string(), v);
             }
+            let hlc: String = r.get(2)?;
+            let device_id: String = r.get(4)?;
+            let field_hlcs: String = r.get(6)?;
             Ok((
                 SyncRecord {
                     entity: spec.table.to_string(),
                     id: id.to_string(),
                     workspace_id: r.get(0)?,
                     data: Some(Value::Object(data)),
+                    fields: Some(row_fields(spec, &field_hlcs, &hlc, &device_id)),
                     version: r.get(1)?,
-                    hlc: r.get(2)?,
+                    hlc,
                     deleted: r.get::<_, i64>(3)? != 0,
-                    device_id: r.get(4)?,
+                    device_id,
                     server_seq: None,
                     updated_at: None,
                 },
@@ -247,6 +426,14 @@ pub(crate) fn field_value(field: &Field, data: &Map<String, Value>) -> SqlValue 
         Kind::Text(default) => SqlValue::Text(text(v, default)),
         Kind::Int => SqlValue::Integer(int(v)),
         Kind::OptText => opt_text(v).map_or(SqlValue::Null, SqlValue::Text),
+        Kind::Json(default) => match v {
+            None | Some(Value::Null) => SqlValue::Text(default.to_string()),
+            Some(v) => SqlValue::Text(v.to_string()),
+        },
+        Kind::OptJson => match v {
+            None | Some(Value::Null) => SqlValue::Null,
+            Some(v) => SqlValue::Text(v.to_string()),
+        },
     }
 }
 
@@ -263,6 +450,29 @@ pub(crate) fn text_field(
     }
 }
 
+/// Whether `person` is a person of the workspace `ws` here (a task may only name its own board's people).
+pub(crate) fn is_person_of(conn: &Connection, person: &str, ws: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM people WHERE id = ?1 AND workspace_id = ?2")?
+        .query_row([person, ws], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// The value a row stores for a wire key (a `data` key or a task's `assignees`) that a version lacks: its column
+/// default (an empty list for `assignees`).
+pub(crate) fn default_value(spec: &EntitySpec, key: &str) -> Value {
+    if key == ASSIGNEES {
+        return Value::Array(Vec::new());
+    }
+    match spec.fields.iter().find(|f| f.name == key) {
+        Some(field) => canonical(spec, &Map::from_iter([(key.to_string(), Value::Null)]))
+            .remove(field.name)
+            .unwrap_or(Value::Null),
+        None => Value::Null,
+    }
+}
+
 /// The ordered, de-duplicated person ids of a task's `data` (non-strings ignored).
 pub(crate) fn assignees_of(data: &Map<String, Value>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -276,13 +486,28 @@ pub(crate) fn assignees_of(data: &Map<String, Value>) -> Vec<String> {
     out
 }
 
-/// Writes a remote version as it is: the record's envelope, `dirty = 0`. The caller holds stamping suppression.
-/// For a task, the assignees are replaced (unknown person ids skipped); returns how many were skipped.
+/// Writes a remote version as it is: the record's envelope and field stamps, `dirty = 0`. The caller holds stamping
+/// suppression. For a task, the assignees are replaced (unknown person ids skipped); returns how many were skipped.
+#[cfg(test)]
 pub(crate) fn write_remote(
     conn: &Connection,
     spec: &EntitySpec,
     rec: &SyncRecord,
     data: &Map<String, Value>,
+) -> Result<usize> {
+    write_version(conn, spec, rec, data, false, true)
+}
+
+/// Writes a version of a row (a remote one, or the merge of the local and a remote one): its values, envelope and
+/// field stamps, with `dirty` as given. The caller holds stamping suppression. `replace_assignees`: for a task, its
+/// assignees become `data.assignees` (unknown person ids skipped; returns how many were skipped).
+pub(crate) fn write_version(
+    conn: &Connection,
+    spec: &EntitySpec,
+    rec: &SyncRecord,
+    data: &Map<String, Value>,
+    dirty: bool,
+    replace_assignees: bool,
 ) -> Result<usize> {
     let mut names: Vec<&str> = vec!["id"];
     let mut values: Vec<SqlValue> = vec![SqlValue::Text(rec.id.clone())];
@@ -294,13 +519,21 @@ pub(crate) fn write_remote(
         names.push(field.name);
         values.push(field_value(field, data));
     }
-    names.extend(["deleted", "hlc", "dirty", "version", "device_id"]);
+    names.extend([
+        "deleted",
+        "hlc",
+        "dirty",
+        "version",
+        "device_id",
+        "field_hlcs",
+    ]);
     values.extend([
         SqlValue::Integer(i64::from(rec.deleted)),
         SqlValue::Text(rec.hlc.clone()),
-        SqlValue::Integer(0),
+        SqlValue::Integer(i64::from(dirty)),
         SqlValue::Integer(rec.version),
         SqlValue::Text(rec.device_id.clone()),
+        SqlValue::Text(field_hlcs_json(spec, rec.fields.as_ref(), &rec.stamp())),
     ]);
     let placeholders: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
     let updates: Vec<String> = names[1..]
@@ -316,7 +549,7 @@ pub(crate) fn write_remote(
     );
     conn.prepare_cached(&sql)?
         .execute(params_from_iter(values))?;
-    if !spec.assignees {
+    if !spec.assignees || !replace_assignees {
         return Ok(0);
     }
     conn.prepare_cached("DELETE FROM board_task_assignees WHERE task_id = ?1")?
@@ -324,12 +557,7 @@ pub(crate) fn write_remote(
     let mut skipped = 0;
     let mut position = 0i64;
     for person in assignees_of(data) {
-        let known = conn
-            .prepare_cached("SELECT 1 FROM people WHERE id = ?1")?
-            .query_row([&person], |_| Ok(()))
-            .optional()?
-            .is_some();
-        if !known {
+        if !is_person_of(conn, &person, &rec.workspace_id)? {
             skipped += 1;
             continue;
         }
@@ -370,6 +598,7 @@ mod tests {
                 "dirty",
                 "version",
                 "device_id",
+                "field_hlcs",
             ];
             let mut data_cols: Vec<&str> = cols
                 .iter()
@@ -392,6 +621,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let t = board::create_task(
             &mut store,
+            None,
             NewTask {
                 title: "Ship\u{0}it".into(),
                 task_type: Some("Bug".into()),
@@ -415,8 +645,10 @@ mod tests {
                 "column_id",
                 "created_at",
                 "description",
+                "due_date",
                 "sort_key",
                 "source",
+                "start_date",
                 "title",
                 "type_id",
                 "updated_at"
@@ -450,6 +682,8 @@ mod tests {
                 SqlValue::Text(DEFAULT_SORT_KEY.into()),
                 SqlValue::Integer(0),
                 SqlValue::Integer(0),
+                SqlValue::Null,
+                SqlValue::Null,
             ]
         );
         assert_eq!(assignees_of(&data), ["p1", "p2"]);
@@ -463,6 +697,85 @@ mod tests {
             text_field(ty, &Map::new(), "color").as_deref(),
             Some("yellow")
         );
+    }
+
+    #[test]
+    fn task_dates_and_updates_round_trip() {
+        let mut a = Store::open_in_memory().unwrap();
+        let t = board::create_task(
+            &mut a,
+            None,
+            NewTask {
+                title: "Dated".into(),
+                start_date: Some("2026-03-01".into()),
+                due_date: Some("2026-03-14".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let u = board::add_task_update(
+            &mut a,
+            None,
+            &t.id,
+            board::NewTaskUpdate {
+                at: Some(1_773_446_400_000),
+                text: "Kick-off with \"Huế\" team\n- notes".into(),
+                author: "Ada".into(),
+            },
+        )
+        .unwrap();
+        let encoded = |store: &Store, entity: &str, id: &str| {
+            encode(store.conn(), spec(entity).unwrap(), id)
+                .unwrap()
+                .unwrap()
+        };
+        let (task_rec, _) = encoded(&a, "board_tasks", &t.id);
+        let task_data = task_rec.data.as_ref().unwrap();
+        assert_eq!(task_data["start_date"], "2026-03-01");
+        assert_eq!(task_data["due_date"], "2026-03-14");
+        let (update_rec, dirty) = encoded(&a, "board_task_updates", &u.id);
+        assert!(dirty);
+        assert_eq!(
+            update_rec.data,
+            Some(serde_json::json!({
+                "task_id": t.id,
+                "at": 1_773_446_400_000i64,
+                "text": "Kick-off with \"Huế\" team\n- notes",
+                "author": "Ada",
+                "created_at": u.created_at,
+                "updated_at": u.updated_at,
+            }))
+        );
+        let (column_rec, _) = encoded(&a, "board_columns", &t.column_id);
+
+        // Written as remote versions on another device (same workspace), then read back the same.
+        let mut b = Store::open_in_memory().unwrap();
+        b.set_workspace_id(a.workspace_id());
+        {
+            let _quiet = b.sync_suppression().suppress();
+            b.write(|tx| {
+                tx.execute(
+                    "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?1, 'W', 1, 1)",
+                    [a.workspace_id()],
+                )?;
+                for rec in [&column_rec, &task_rec, &update_rec] {
+                    let data = rec.data.as_ref().unwrap().as_object().unwrap();
+                    write_remote(tx, spec(&rec.entity).unwrap(), rec, data)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(board::get_task(&b, None, &t.id).unwrap(), t);
+        assert_eq!(
+            board::list_task_updates(&b, None, &t.id).unwrap(),
+            std::slice::from_ref(&u)
+        );
+        for rec in [&task_rec, &update_rec] {
+            let (back, dirty) = encoded(&b, &rec.entity, &rec.id);
+            assert!(!dirty, "a remote version is clean");
+            assert_eq!(&back, rec);
+        }
     }
 
     #[test]

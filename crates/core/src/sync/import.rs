@@ -2,10 +2,11 @@
 //! account, D28).
 //!
 //! Columns, types and people are matched **by name** (trimmed, case-insensitive: [`crate::text::name_key`])
-//! against the account's live rows; a match reuses the account's row, anything else is copied with its own id.
-//! Tasks and notes keep their ids (trash included), so a repeated copy never duplicates anything — and a task or note
-//! the account deleted for good (a purge pulled by the same sync cycle, or one waiting in `sync_purged`) is never
-//! copied back: the copy would carry a newer HLC than the purge and resurrect it everywhere. The copy is made of
+//! against the account's live rows, custom fields by name and kind; a match reuses the account's row, anything else is
+//! copied with its own id. Custom field values go to the account's field (options matched by name).
+//! Tasks, their updates and notes keep their ids (trash included), so a repeated copy never duplicates anything — and
+//! a task, update or note the account deleted for good (a purge pulled by the same sync cycle, or one waiting in
+//! `sync_purged`) is never copied back (nor the updates of such a task): the copy would carry a newer HLC than the purge and resurrect it everywhere. The copy is made of
 //! ordinary writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
 
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ use serde::Serialize;
 
 use super::merge::PurgedIds;
 use super::state;
-use crate::board::{DEFAULT_COLUMNS, DEFAULT_TYPES};
+use crate::board::{CarriedValue, Matched, TargetFields, DEFAULT_COLUMNS, DEFAULT_TYPES};
 use crate::text::name_key;
 use crate::{sortkey, Error, Result, Store};
 
@@ -68,6 +69,17 @@ pub struct ImportReport {
     pub notes_skipped: usize,
     /// Notes the account deleted for good (left out, so they don't come back).
     pub notes_purged: usize,
+    pub updates_copied: usize,
+    /// Task updates whose id the account already has (left alone).
+    pub updates_skipped: usize,
+    /// Task updates the account deleted for good, or whose task it deleted for good (left out).
+    pub updates_purged: usize,
+    /// Custom fields copied (with their own id).
+    pub fields_copied: usize,
+    /// Custom fields that matched one of the account's (same name and kind).
+    pub fields_merged: usize,
+    /// Custom field values copied (to tasks the account has; a value it already has is left alone).
+    pub values_copied: usize,
 }
 
 fn count(conn: &Connection, sql: &str, ws: &str) -> Result<u64> {
@@ -99,7 +111,12 @@ pub fn local_summary(local: &Store) -> Result<LocalSummary> {
     let conn = local.conn();
     let ws = local.workspace_id();
     let custom_board = live_name_keys(conn, "board_columns", ws)? != default_keys(DEFAULT_COLUMNS)
-        || live_name_keys(conn, "board_task_types", ws)? != default_keys(DEFAULT_TYPES);
+        || live_name_keys(conn, "board_task_types", ws)? != default_keys(DEFAULT_TYPES)
+        || count(
+            conn,
+            "SELECT count(*) FROM board_fields WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )? > 0;
     Ok(LocalSummary {
         tasks: count(
             conn,
@@ -151,6 +168,8 @@ struct NamedRow {
     id: String,
     name: String,
     color: String,
+    /// A column's done flag (`false` for the other tables).
+    done: bool,
     created_at: i64,
     updated_at: i64,
 }
@@ -163,6 +182,8 @@ struct LocalTask {
     source: String,
     description: String,
     sort_key: String,
+    start_date: Option<String>,
+    due_date: Option<String>,
     created_at: i64,
     updated_at: i64,
     deleted: bool,
@@ -179,12 +200,28 @@ struct LocalNote {
     deleted: i64,
 }
 
+struct LocalUpdate {
+    id: String,
+    task_id: String,
+    at: i64,
+    text: String,
+    author: String,
+    created_at: i64,
+    updated_at: i64,
+    deleted: i64,
+}
+
 struct LocalData {
     columns: Vec<NamedRow>,
     types: Vec<NamedRow>,
     people: Vec<NamedRow>,
     tasks: Vec<LocalTask>,
     notes: Vec<LocalNote>,
+    updates: Vec<LocalUpdate>,
+    /// The active custom fields.
+    fields: Vec<crate::board::Field>,
+    /// The non-empty values of the active fields, by task.
+    values: Vec<(String, Vec<CarriedValue>)>,
 }
 
 fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Result<Vec<NamedRow>> {
@@ -193,8 +230,13 @@ fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Resu
     } else {
         ("''", "created_at, id")
     };
+    let done = if table == "board_columns" {
+        "done"
+    } else {
+        "0"
+    };
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, name, {color}, created_at, updated_at FROM {table}
+        "SELECT id, name, {color}, created_at, updated_at, {done} FROM {table}
          WHERE workspace_id = ?1 AND deleted = 0 ORDER BY {order}"
     ))?;
     let rows = stmt.query_map([ws], |r| {
@@ -204,6 +246,7 @@ fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Resu
             color: r.get(2)?,
             created_at: r.get(3)?,
             updated_at: r.get(4)?,
+            done: r.get::<_, i64>(5)? != 0,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -225,7 +268,8 @@ fn read_local(local: &Store) -> Result<LocalData> {
     }
     let tasks = {
         let mut stmt = conn.prepare(
-            "SELECT id, column_id, title, type_id, source, description, sort_key, created_at, updated_at, deleted
+            "SELECT id, column_id, title, type_id, source, description, sort_key, created_at, updated_at, deleted,
+                    start_date, due_date
              FROM board_tasks WHERE workspace_id = ?1 ORDER BY deleted, column_id, sort_key, id",
         )?;
         let rows = stmt.query_map([ws], |r| {
@@ -240,6 +284,8 @@ fn read_local(local: &Store) -> Result<LocalData> {
                 created_at: r.get(7)?,
                 updated_at: r.get(8)?,
                 deleted: r.get::<_, i64>(9)? != 0,
+                start_date: r.get(10)?,
+                due_date: r.get(11)?,
                 assignees: Vec::new(),
             })
         })?;
@@ -267,12 +313,41 @@ fn read_local(local: &Store) -> Result<LocalData> {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+    let updates = {
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, at, text, author, created_at, updated_at, deleted
+             FROM board_task_updates WHERE workspace_id = ?1 ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map([ws], |r| {
+            Ok(LocalUpdate {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                at: r.get(2)?,
+                text: r.get(3)?,
+                author: r.get(4)?,
+                created_at: r.get(5)?,
+                updated_at: r.get(6)?,
+                deleted: r.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut values = Vec::new();
+    for t in &tasks {
+        let carried = crate::board::values_to_carry(conn, &t.id)?;
+        if !carried.is_empty() {
+            values.push((t.id.clone(), carried));
+        }
+    }
     Ok(LocalData {
+        fields: crate::board::list_fields(local, None, false)?,
+        values,
         columns: read_named(conn, "board_columns", ws, true)?,
         types: read_named(conn, "board_task_types", ws, true)?,
         people: read_named(conn, "people", ws, false)?,
         tasks,
         notes,
+        updates,
     })
 }
 
@@ -347,21 +422,39 @@ fn merge_named(
         }
         if sorted {
             let key = sortkey::between(last_key.as_deref(), None)?;
-            conn.execute(
-                &format!(
-                    "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
-                ),
-                params![
-                    row.id,
-                    ws,
-                    row.created_at,
-                    row.updated_at,
-                    row.name,
-                    row.color,
-                    key
-                ],
-            )?;
+            if table == "board_columns" {
+                // A column keeps its done flag.
+                conn.execute(
+                    "INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key, done)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        row.id,
+                        ws,
+                        row.created_at,
+                        row.updated_at,
+                        row.name,
+                        row.color,
+                        key,
+                        row.done
+                    ],
+                )?;
+            } else {
+                conn.execute(
+                    &format!(
+                        "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                    ),
+                    params![
+                        row.id,
+                        ws,
+                        row.created_at,
+                        row.updated_at,
+                        row.name,
+                        row.color,
+                        key
+                    ],
+                )?;
+            }
             last_key = Some(key);
         } else {
             conn.execute(
@@ -391,7 +484,8 @@ fn purged_here(conn: &Connection, entity: &str, id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// `purged`: ids of the tasks and notes the account deleted for good, as the apply step of this cycle saw them.
+/// `purged`: ids of the tasks, notes and task updates the account deleted for good, as the apply step of this cycle
+/// saw them.
 fn copy_into(
     conn: &Connection,
     ws: &str,
@@ -455,8 +549,8 @@ fn copy_into(
         };
         conn.execute(
             "INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, deleted, column_id, title, type_id,
-                                      source, description, sort_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                      source, description, sort_key, start_date, due_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 t.id,
                 ws,
@@ -468,7 +562,9 @@ fn copy_into(
                 type_id,
                 t.source,
                 t.description,
-                key
+                key,
+                t.start_date,
+                t.due_date
             ],
         )?;
         let mut position = 0i64;
@@ -510,6 +606,60 @@ fn copy_into(
             ],
         )?;
         r.notes_copied += 1;
+    }
+    for u in &src.updates {
+        if exists(conn, "board_task_updates", &u.id)? {
+            r.updates_skipped += 1;
+            continue;
+        }
+        // Its task is in the account unless the account deleted it for good (then it was left out above).
+        let task_here = conn
+            .query_row(
+                "SELECT 1 FROM board_tasks WHERE id = ?1 AND workspace_id = ?2",
+                [&u.task_id, ws],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !task_here
+            || purged.updates.contains(&u.id)
+            || purged_here(conn, "board_task_updates", &u.id)?
+        {
+            r.updates_purged += 1;
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
+                                             deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                u.id,
+                ws,
+                u.task_id,
+                u.at,
+                u.text,
+                u.author,
+                u.created_at,
+                u.updated_at,
+                u.deleted
+            ],
+        )?;
+        r.updates_copied += 1;
+    }
+    // Custom fields: matched by name and kind (a field whose name the account uses for another kind is left out, with
+    // its values), else copied with their own id; then the values of the tasks the account has.
+    let mut fields = TargetFields::of(conn, ws)?;
+    for f in &src.fields {
+        match fields.ensure(conn, f, Some(&f.id))? {
+            Matched::Existing(_) => r.fields_merged += 1,
+            Matched::Created(_) => r.fields_copied += 1,
+            Matched::None => {}
+        }
+    }
+    for (task, values) in &src.values {
+        if exists(conn, "board_tasks", task)? {
+            r.values_copied += fields.carry(conn, task, values)?;
+        }
     }
     Ok(r)
 }

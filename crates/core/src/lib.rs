@@ -9,6 +9,7 @@ pub mod board;
 mod error;
 pub mod notes;
 pub mod profile;
+pub mod projects;
 pub mod search;
 pub mod settings;
 pub mod sortkey;

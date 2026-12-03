@@ -15,6 +15,11 @@
 //! takes a new baseline whenever the store is swapped ([`Db::data_version`]), so the switch itself is not reported
 //! as an outside change.
 //!
+//! Projects (`docs/ipc.md` → Projects; `profiles/projects.rs`): membership actions are server calls made with the
+//! session's client, then a sync. [`Db`] keeps the projects and invitations as last reported to the UI; the change
+//! watcher calls [`Profiles::notice_outside_change`] on every outside write (a sync, the MCP server), which sends
+//! `workdesk://projects-changed` when they differ.
+//!
 //! Nothing here makes local work wait for the network: the board commands only use [`Db`], startup never calls the
 //! server, sync runs in the background, and ending a session (sign-out, a cancelled or abandoned sign-in) signs out
 //! on this device at once and ends the session on the server in the background ([`ApiClient::sign_out_detached`]).
@@ -32,8 +37,9 @@ use workdesk_core::account::{
 };
 use workdesk_core::profile::{DataDir, Profile};
 use workdesk_core::sync::{
-    self, BoxFuture, LocalSummary, PullResponse, PushResponse, SchedulerConfig, SyncEngine,
-    SyncRecord, SyncScheduler, SyncState, SyncStatus, SyncTransport, TransportError,
+    self, BoxFuture, LocalSummary, ProjectList, PullResponse, PushResponse, SchedulerConfig,
+    ServerProject, SyncEngine, SyncRecord, SyncScheduler, SyncState, SyncStatus, SyncTransport,
+    TransportError,
 };
 use workdesk_core::Store;
 
@@ -43,6 +49,9 @@ use crate::error::{CmdError, CmdResult};
 pub const PROFILE_CHANGED_EVENT: &str = "workdesk://profile-changed";
 /// Event: the sync status changed (payload [`SyncStatus`]).
 pub const SYNC_STATUS_EVENT: &str = "workdesk://sync-status";
+/// Event: the projects or the invitations to this account changed after a sync or another process's write (payload
+/// [`ProjectsState`]).
+pub const PROJECTS_CHANGED_EVENT: &str = "workdesk://projects-changed";
 
 /// How long `account_providers` waits for a server (the Settings field asks while the user types).
 const PROVIDERS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -54,6 +63,8 @@ pub enum AppEvent {
     ProfileChanged,
     /// `workdesk://sync-status`.
     SyncStatus(SyncStatus),
+    /// `workdesk://projects-changed`.
+    ProjectsChanged(ProjectsState),
 }
 
 impl AppEvent {
@@ -62,6 +73,7 @@ impl AppEvent {
         match self {
             AppEvent::ProfileChanged => PROFILE_CHANGED_EVENT,
             AppEvent::SyncStatus(_) => SYNC_STATUS_EVENT,
+            AppEvent::ProjectsChanged(_) => PROJECTS_CHANGED_EVENT,
         }
     }
 }
@@ -199,15 +211,20 @@ struct DbSlot {
     store: Result<Store, String>,
     path: Option<PathBuf>,
     generation: u64,
+    /// The projects and invitations as last read on this connection (taken when it was opened), to tell the UI when
+    /// another connection changed them ([`Db::projects_changed`]).
+    projects: Option<ProjectsState>,
 }
 
 impl Db {
     fn new(store: Result<Store, String>, path: Option<PathBuf>) -> Db {
+        let projects = store.as_ref().ok().and_then(ProjectsState::read);
         Db {
             slot: Mutex::new(DbSlot {
                 store,
                 path,
                 generation: 0,
+                projects,
             }),
         }
     }
@@ -223,6 +240,32 @@ impl Db {
             Ok(store) => Ok(f(store)?),
             Err(e) => Err(CmdError::new("storage", e.clone())),
         }
+    }
+
+    /// Runs `f` with the store when it is an account database; the local profile gets `needs_account` (it has no
+    /// projects).
+    pub fn with_account<T>(
+        &self,
+        f: impl FnOnce(&mut Store) -> workdesk_core::Result<T>,
+    ) -> CmdResult<T> {
+        let mut slot = self.lock();
+        match slot.store.as_mut() {
+            Ok(store) if store.account_workspace_id()?.is_none() => Err(needs_account()),
+            Ok(store) => Ok(f(store)?),
+            Err(e) => Err(CmdError::new("storage", e.clone())),
+        }
+    }
+
+    /// The projects and invitations when they differ from the last reading on this connection (the first one was
+    /// taken when it was opened); `None` when nothing changed.
+    pub fn projects_changed(&self) -> Option<ProjectsState> {
+        let mut slot = self.lock();
+        let now = ProjectsState::read(slot.store.as_ref().ok()?)?;
+        if slot.projects.as_ref() == Some(&now) {
+            return None;
+        }
+        slot.projects = Some(now.clone());
+        Some(now)
     }
 
     /// The file of the active database.
@@ -246,10 +289,19 @@ impl Db {
 
     fn replace(&self, store: Result<Store, String>, path: PathBuf) {
         let mut slot = self.lock();
+        slot.projects = store.as_ref().ok().and_then(ProjectsState::read);
         slot.store = store;
         slot.path = Some(path);
         slot.generation += 1;
     }
+}
+
+/// The error of a project command in the local profile.
+pub fn needs_account() -> CmdError {
+    CmdError::new(
+        "needs_account",
+        "Projects need a Workdesk account: a project lives on the sync server so it can be shared. Sign in first.",
+    )
 }
 
 fn open_error(e: &workdesk_core::Error, path: &Path) -> String {
@@ -364,15 +416,45 @@ impl SyncTransport for AccountTransport {
         })
     }
 
-    fn pull(
-        &self,
+    fn pull<'a>(
+        &'a self,
+        workspace: Option<&'a str>,
         since: i64,
         limit: usize,
-    ) -> BoxFuture<'_, Result<PullResponse, TransportError>> {
+    ) -> BoxFuture<'a, Result<PullResponse, TransportError>> {
         Box::pin(async move {
             self.verify().await?;
-            SyncTransport::pull(self.client.as_ref(), since, limit).await
+            SyncTransport::pull(self.client.as_ref(), workspace, since, limit).await
         })
+    }
+
+    fn projects(&self) -> BoxFuture<'_, Result<ProjectList, TransportError>> {
+        Box::pin(async move {
+            self.verify().await?;
+            SyncTransport::projects(self.client.as_ref()).await
+        })
+    }
+
+    fn register_project<'a>(
+        &'a self,
+        id: &'a str,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<ServerProject, TransportError>> {
+        Box::pin(async move {
+            self.verify().await?;
+            SyncTransport::register_project(self.client.as_ref(), id, name).await
+        })
+    }
+
+    fn delete_project<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), TransportError>> {
+        Box::pin(async move {
+            self.verify().await?;
+            SyncTransport::delete_project(self.client.as_ref(), id).await
+        })
+    }
+
+    fn user(&self) -> Option<User> {
+        self.client.user()
     }
 }
 
@@ -1105,6 +1187,9 @@ fn new_client(
 ) -> Result<Arc<ApiClient>, ApiError> {
     ApiClient::with_options(url, creds.clone(), options.clone()).map(Arc::new)
 }
+
+mod projects;
+pub use projects::ProjectsState;
 
 #[cfg(test)]
 mod tests;

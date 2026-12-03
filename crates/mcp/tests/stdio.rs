@@ -175,12 +175,21 @@ const EXPECTED_TOOLS: &[&str] = &[
     "board_rename_column",
     "board_move_column",
     "board_set_column_color",
+    "board_set_column_done",
     "board_delete_column",
     "board_list_types",
     "board_create_type",
     "board_update_type",
     "board_delete_type",
     "board_list_people",
+    "board_list_due",
+    "board_list_projects",
+    "board_create_project",
+    "board_list_task_updates",
+    "board_add_task_update",
+    "board_list_fields",
+    "board_create_field",
+    "board_set_field_value",
     "notes_list",
     "notes_get",
     "notes_create",
@@ -239,6 +248,26 @@ fn speaks_mcp_over_stdio() {
         .as_str()
         .unwrap()
         .contains("Pending"));
+    // Every board tool but the project ones takes an optional `project`.
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        if !name.starts_with("board_") || name.ends_with("_project") || name.ends_with("_projects")
+        {
+            continue;
+        }
+        let project = &tool["inputSchema"]["properties"]["project"];
+        assert!(
+            project["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("board_list_projects")),
+            "{name}: {tool}"
+        );
+        let required = tool["inputSchema"]["required"].as_array();
+        assert!(
+            !required.is_some_and(|r| r.contains(&json!("project"))),
+            "{name}"
+        );
+    }
 
     // Create → move by name → list by (lower-case) column name.
     let task = server.call_ok(
@@ -531,6 +560,7 @@ fn follows_the_active_profile() {
     let mut account = workdesk_core::Store::open(&account_db).unwrap();
     workdesk_core::board::create_task(
         &mut account,
+        None,
         workdesk_core::board::NewTask {
             title: "Account task".into(),
             ..Default::default()
@@ -580,4 +610,362 @@ fn follows_the_active_profile() {
         stderr.contains("the active Workdesk database changed"),
         "{stderr}"
     );
+}
+
+#[test]
+fn dates_updates_and_custom_fields_over_stdio() {
+    let mut server = Server::start();
+    server.handshake();
+
+    // Dates on create and update.
+    let task = server.call_ok(
+        "board_create_task",
+        json!({ "title": "Launch page", "start_date": "2026-03-02", "due_date": "2026-03-14" }),
+    );
+    let id = task["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (task["start_date"].clone(), task["due_date"].clone()),
+        (json!("2026-03-02"), json!("2026-03-14"))
+    );
+    assert_eq!(task["fields"], json!({}));
+    let (is_error, text) = server.call(
+        "board_create_task",
+        json!({ "title": "Bad", "due_date": "14/03/2026" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("YYYY-MM-DD"), "{text}");
+    let (is_error, text) = server.call(
+        "board_update_task",
+        json!({ "task": id, "start_date": "2026-04-01" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("after the due date"), "{text}");
+    let up = server.call_ok("board_update_task", json!({ "task": id, "due_date": "" }));
+    assert!(up["due_date"].is_null());
+    assert_eq!(up["start_date"], "2026-03-02");
+
+    // Custom fields: create, list, set by names; a wrong option lists the valid ones.
+    let priority = server.call_ok(
+        "board_create_field",
+        json!({ "name": "Priority", "kind": "select", "options": ["Low", "High"] }),
+    );
+    assert_eq!(priority["kind"], "select");
+    assert_eq!(priority["options"][1]["name"], "High");
+    server.call_ok(
+        "board_create_field",
+        json!({ "name": "Points", "kind": "number" }),
+    );
+    let (is_error, text) = server.call(
+        "board_create_field",
+        json!({ "name": "Size", "kind": "tshirt" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("multi_select"), "{text}");
+    let fields = server.call_ok("board_list_fields", json!({}));
+    assert_eq!(fields["fields"].as_array().unwrap().len(), 2);
+    assert!(fields["fields"][1].get("options").is_none());
+
+    let set = server.call_ok(
+        "board_set_field_value",
+        json!({ "task": "launch page", "field": "priority", "value": "high" }),
+    );
+    assert_eq!(set["fields"], json!({ "Priority": "High" }));
+    server.call_ok(
+        "board_set_field_value",
+        json!({ "task": id, "field": "Points", "value": 5 }),
+    );
+    let (is_error, text) = server.call(
+        "board_set_field_value",
+        json!({ "task": id, "field": "Priority", "value": "Urgent" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("Options: Low, High"), "{text}");
+    let (is_error, text) = server.call(
+        "board_set_field_value",
+        json!({ "task": id, "field": "Owner", "value": "Ada" }),
+    );
+    assert!(is_error);
+    assert!(
+        text.contains("Valid fields: Priority, Points") && text.contains("board_list_fields"),
+        "{text}"
+    );
+    let listed = server.call_ok("board_list_tasks", json!({}));
+    assert_eq!(
+        listed["tasks"][0]["fields"],
+        json!({ "Priority": "High", "Points": 5 })
+    );
+    let cleared = server.call_ok(
+        "board_set_field_value",
+        json!({ "task": id, "field": "Points", "value": null }),
+    );
+    assert_eq!(cleared["fields"], json!({ "Priority": "High" }));
+
+    // Task updates, signed "Claude".
+    let update = server.call_ok(
+        "board_add_task_update",
+        json!({ "task": id, "text": "Copy approved", "at": "2026-03-14T09:30+07:00" }),
+    );
+    assert_eq!(
+        (
+            update["at"].clone(),
+            update["text"].clone(),
+            update["author"].clone()
+        ),
+        (
+            json!("2026-03-14T02:30:00Z"),
+            json!("Copy approved"),
+            json!("Claude")
+        )
+    );
+    server.call_ok(
+        "board_add_task_update",
+        json!({ "task": id, "text": "Kick-off" , "at": "2026-03-02" }),
+    );
+    let (is_error, text) = server.call(
+        "board_add_task_update",
+        json!({ "task": id, "text": "When?", "at": "last week" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("ISO 8601"), "{text}");
+    let updates = server.call_ok("board_list_task_updates", json!({ "task": "Launch page" }));
+    assert_eq!(updates["count"], 2);
+    assert_eq!(updates["updates"][0]["text"], "Copy approved");
+    assert_eq!(updates["updates"][1]["at"], "2026-03-02T12:00:00Z");
+
+    // The app's database holds what Claude wrote.
+    let store = workdesk_core::Store::open(&server.dir().join("workdesk.db")).unwrap();
+    let updates = workdesk_core::board::list_task_updates(&store, None, &id).unwrap();
+    assert_eq!(updates[0].author, "Claude");
+    drop(store);
+    server.finish();
+}
+
+#[test]
+fn projects_over_stdio() {
+    const UID: &str = "0190a2b4-5c6d-7e8f-9a0b-1c2d3e4f5a6b";
+    const WS: &str = "0190a2b4-5c6d-7e8f-9a0b-1c2d3e4f5a01";
+    let mut server = Server::start();
+    server.handshake();
+    let dir = server.dir().to_path_buf();
+
+    // Local profile: only the personal board, and no projects.
+    let listed = server.call_ok("board_list_projects", json!({}));
+    assert_eq!(listed["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["projects"][0]["personal"], true);
+    assert_eq!(listed["projects"][0]["current"], true);
+    assert!(listed["note"].as_str().unwrap().contains("sign in"));
+    let (is_error, text) = server.call("board_create_project", json!({ "name": "Website" }));
+    assert!(is_error);
+    assert!(
+        text.contains("Workdesk account") && text.contains("Workdesk app"),
+        "{text}"
+    );
+    // A tool called without arguments still works (the project is optional).
+    let id = server.next_id;
+    server.next_id += 1;
+    server.send(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                        "params": { "name": "board_list_columns" } }));
+    let response = loop {
+        let message = server.read_message();
+        if message["id"] == id {
+            break message;
+        }
+    };
+    assert_eq!(response["result"]["isError"], false, "{response}");
+
+    // An account database (the app created it at sign-in; its first sync gave the personal board a column) holding a
+    // project.
+    let account_db = dir.join("accounts").join(UID).join("workdesk.db");
+    std::fs::create_dir_all(account_db.parent().unwrap()).unwrap();
+    let mut account = workdesk_core::Store::open_account(&account_db, WS).unwrap();
+    workdesk_core::board::create_column(&mut account, None, "Pending", None, None).unwrap();
+    workdesk_core::projects::create_project(&mut account, "Website").unwrap();
+    drop(account);
+    write_profile(&dir, &format!(r#"{{"active_user_id": "{UID}"}}"#));
+
+    let listed = server.call_ok("board_list_projects", json!({}));
+    let names: Vec<&str> = listed["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Personal", "Website"]);
+    assert_eq!(listed["projects"][1]["role"], "owner");
+    assert_eq!(listed["projects"][1]["on_server"], false);
+    assert!(listed.get("note").is_none());
+
+    // `project` picks the board; without it, the board the app shows (the personal one).
+    let created = server.call_ok(
+        "board_create_task",
+        json!({ "title": "Hero image", "project": "website", "column": "Inprocess" }),
+    );
+    assert_eq!(created["column"]["name"], "Inprocess");
+    server.call_ok("board_create_task", json!({ "title": "Mine" }));
+    assert_eq!(titles(&mut server), ["Mine"]);
+    let site = server.call_ok("board_list_tasks", json!({ "project": "Website" }));
+    assert_eq!(site["tasks"][0]["title"], "Hero image");
+    let got = server.call_ok(
+        "board_get_task",
+        json!({ "task": "hero image", "project": "Website" }),
+    );
+    assert_eq!(got["id"], created["id"]);
+    let (is_error, text) = server.call("board_get_task", json!({ "task": "hero image" }));
+    assert!(is_error, "not on the personal board: {text}");
+    let (is_error, text) = server.call("board_list_columns", json!({ "project": "Nope" }));
+    assert!(is_error);
+    assert!(
+        text.contains("Valid projects: Personal, Website") && text.contains("board_list_projects"),
+        "{text}"
+    );
+
+    // The trash of every board at once, newest trashed first; a task is restored by naming its project.
+    server.call_ok("board_delete_task", json!({ "task": "Mine" }));
+    thread::sleep(Duration::from_millis(5));
+    server.call_ok(
+        "board_delete_task",
+        json!({ "task": "Hero image", "project": "Website" }),
+    );
+    let personal = server.call_ok("board_list_trash", json!({}));
+    assert_eq!(personal["count"], 1);
+    assert!(personal["tasks"][0].get("project").is_none());
+    let all = server.call_ok("board_list_trash", json!({ "all_projects": true }));
+    let trashed: Vec<(&str, &str)> = all["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["title"].as_str().unwrap(),
+                t["project"]["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(trashed, [("Hero image", "Website"), ("Mine", "Personal")]);
+    assert!(all["tasks"][0]["trashed_at"]
+        .as_str()
+        .unwrap()
+        .ends_with('Z'));
+    let (is_error, text) = server.call(
+        "board_list_trash",
+        json!({ "all_projects": true, "project": "Website" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("not both"), "{text}");
+    let hero = &all["tasks"][0];
+    let restored = server.call_ok(
+        "board_restore_task",
+        json!({ "task": hero["id"], "project": hero["project"]["id"] }),
+    );
+    assert_eq!(restored["restored"]["title"], "Hero image");
+
+    // A new project: created here, registered by the app's next sync.
+    let launch = server.call_ok("board_create_project", json!({ "name": "Launch" }));
+    assert_eq!(launch["project"]["name"], "Launch");
+    assert_eq!(launch["project"]["on_server"], false);
+    assert!(launch["note"].as_str().unwrap().contains("next sync"));
+    let columns = server.call_ok("board_list_columns", json!({ "project": "Launch" }));
+    assert_eq!(columns["columns"].as_array().unwrap().len(), 5);
+    let (is_error, text) = server.call("board_create_project", json!({ "name": "launch" }));
+    assert!(is_error);
+    assert!(text.contains("already a project"), "{text}");
+    server.finish();
+}
+
+#[test]
+fn due_tasks_and_done_columns_over_stdio() {
+    let mut server = Server::start();
+    server.handshake();
+
+    let columns = server.call_ok("board_list_columns", json!({}));
+    let done: Vec<(String, bool)> = columns["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["done"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        done,
+        [
+            ("Pending".to_string(), false),
+            ("Inprocess".to_string(), false),
+            ("Waiting confirm".to_string(), false),
+            ("Done".to_string(), true),
+            ("Blocking".to_string(), false),
+        ]
+    );
+
+    for (title, column, due) in [
+        ("Tomorrow", "Pending", "2026-12-04"),
+        ("Today", "Inprocess", "2026-12-03"),
+        ("Overdue", "Pending", "2026-12-01"),
+        ("Finished", "Done", "2026-11-01"),
+        ("Later", "Pending", "2026-12-20"),
+    ] {
+        server.call_ok(
+            "board_create_task",
+            json!({ "title": title, "column": column, "due_date": due }),
+        );
+    }
+    let due = server.call_ok(
+        "board_list_due",
+        json!({ "today": "2026-12-03", "until": "2026-12-04" }),
+    );
+    assert_eq!(due["count"], 3);
+    let got: Vec<(&str, &str)> = due["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["title"].as_str().unwrap(), t["when"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Overdue", "overdue"),
+            ("Today", "today"),
+            ("Tomorrow", "upcoming")
+        ]
+    );
+    let today = &due["tasks"][1];
+    assert_eq!(today["due_date"], "2026-12-03");
+    assert_eq!(today["column"]["name"], "Inprocess");
+    assert_eq!(today["project"]["name"], "Personal");
+    assert_eq!(today["personal"], true);
+    // `until` defaults to today; `project` narrows it to one board.
+    let due = server.call_ok("board_list_due", json!({ "today": "2026-12-03" }));
+    assert_eq!(due["count"], 2);
+    let due = server.call_ok(
+        "board_list_due",
+        json!({ "today": "2026-12-03", "project": "personal" }),
+    );
+    assert_eq!(due["count"], 2);
+    let (is_error, text) = server.call(
+        "board_list_due",
+        json!({ "today": "2026-12-03", "project": "Nope" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("board_list_projects"), "{text}");
+
+    // A done column takes its tasks off the list.
+    let column = server.call_ok(
+        "board_set_column_done",
+        json!({ "column": "inprocess", "done": true }),
+    );
+    assert_eq!(
+        (column["name"].clone(), column["done"].clone()),
+        (json!("Inprocess"), json!(true))
+    );
+    let due = server.call_ok("board_list_due", json!({ "today": "2026-12-03" }));
+    assert_eq!(due["count"], 1);
+    assert_eq!(due["tasks"][0]["title"], "Overdue");
+
+    let (is_error, text) = server.call("board_list_due", json!({ "today": "03/12/2026" }));
+    assert!(is_error);
+    assert!(text.contains("YYYY-MM-DD"), "{text}");
+    server.finish();
 }

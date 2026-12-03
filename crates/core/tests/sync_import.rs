@@ -33,30 +33,31 @@ fn the_local_summary_says_whether_there_is_anything_to_copy() {
     );
 
     // Colours alone don't count; names do.
-    board::set_column_color(&mut local, "Done", "pink").unwrap();
+    board::set_column_color(&mut local, None, "Done", "pink").unwrap();
     assert!(!local_summary(&local).unwrap().has_data());
-    board::rename_column(&mut local, "Done", "Finished").unwrap();
+    board::rename_column(&mut local, None, "Done", "Finished").unwrap();
     assert!(local_summary(&local).unwrap().has_data());
-    board::rename_column(&mut local, "Finished", "done").unwrap();
+    board::rename_column(&mut local, None, "Finished", "done").unwrap();
     assert!(
         !local_summary(&local).unwrap().has_data(),
         "case-insensitive"
     );
-    board::delete_type(&mut local, "Question").unwrap();
+    board::delete_type(&mut local, None, "Question").unwrap();
     assert!(local_summary(&local).unwrap().has_data());
-    board::create_type(&mut local, "Question", None).unwrap();
+    board::create_type(&mut local, None, "Question", None).unwrap();
     assert!(!local_summary(&local).unwrap().has_data());
 
     // A task in the trash counts.
     let t = board::create_task(
         &mut local,
+        None,
         NewTask {
             title: "Old".into(),
             ..Default::default()
         },
     )
     .unwrap();
-    board::delete_task(&mut local, &t.id).unwrap();
+    board::delete_task(&mut local, None, &t.id).unwrap();
     let s = local_summary(&local).unwrap();
     assert_eq!(s.tasks, 1);
     assert!(s.has_data());
@@ -163,10 +164,13 @@ async fn local_notes_are_copied_and_a_purged_one_never_comes_back() {
 
 /// A local profile with a bit of everything.
 fn fill_local(local: &mut Store) -> (String, String, String) {
-    board::create_column(local, "Review", Some("orange"), None).unwrap();
-    board::create_type(local, "Chore", Some("pink")).unwrap();
+    board::create_column(local, None, "Review", Some("orange"), None).unwrap();
+    // A column of finished tasks: its flag is copied with it.
+    board::set_column_done(local, None, "Review", true).unwrap();
+    board::create_type(local, None, "Chore", Some("pink")).unwrap();
     let bug = board::create_task(
         local,
+        None,
         NewTask {
             title: "Fix the login".into(),
             task_type: Some("Bug".into()),
@@ -179,6 +183,7 @@ fn fill_local(local: &mut Store) -> (String, String, String) {
     .unwrap();
     let review = board::create_task(
         local,
+        None,
         NewTask {
             title: "Review the spec".into(),
             column: Some("Review".into()),
@@ -189,6 +194,7 @@ fn fill_local(local: &mut Store) -> (String, String, String) {
     .unwrap();
     let trashed = board::create_task(
         local,
+        None,
         NewTask {
             title: "Never mind".into(),
             column: Some("Done".into()),
@@ -196,7 +202,7 @@ fn fill_local(local: &mut Store) -> (String, String, String) {
         },
     )
     .unwrap();
-    board::delete_task(local, &trashed.id).unwrap();
+    board::delete_task(local, None, &trashed.id).unwrap();
     (bug.id, review.id, trashed.id)
 }
 
@@ -228,7 +234,7 @@ async fn local_data_is_copied_into_a_new_account() {
     let app = &dev.app;
     let ws = &server.workspace_id;
     assert_eq!(
-        names(board::list_columns(app).unwrap(), |c| c.name.clone()),
+        names(board::list_columns(app, None).unwrap(), |c| c.name.clone()),
         [
             "Pending",
             "Inprocess",
@@ -238,7 +244,7 @@ async fn local_data_is_copied_into_a_new_account() {
             "Review"
         ]
     );
-    let t = board::get_task(app, &bug).unwrap();
+    let t = board::get_task(app, None, &bug).unwrap();
     assert_eq!(t.column_id, seed_id(ws, "board_columns", "Pending"));
     assert_eq!(t.type_id, Some(seed_id(ws, "board_task_types", "Bug")));
     assert_eq!(
@@ -249,27 +255,33 @@ async fn local_data_is_copied_into_a_new_account() {
         (t.source.as_str(), t.description.as_str()),
         ("Email", "Steps…")
     );
-    let r = board::get_task(app, &review).unwrap();
+    let r = board::get_task(app, None, &review).unwrap();
     assert_eq!(r.column_name, "Review");
+    assert!(board::resolve_column(app, None, "Review").unwrap().done);
+    assert!(board::resolve_column(app, None, "Done").unwrap().done);
+    assert!(!board::resolve_column(app, None, "Pending").unwrap().done);
     assert_eq!(r.type_name.as_deref(), Some("Chore"));
-    let trash = board::list_trash(app).unwrap();
+    let trash = board::list_trash(app, None).unwrap();
     assert_eq!(
         names(trash, |t| t.id.clone()),
         std::slice::from_ref(&trashed)
     );
-    assert_eq!(board::get_task(app, &trashed).unwrap().column_name, "Done");
+    assert_eq!(
+        board::get_task(app, None, &trashed).unwrap().column_name,
+        "Done"
+    );
 
     // The local profile is left as it was.
     assert_eq!(local_summary(&local).unwrap(), before);
     assert_ne!(
-        board::resolve_column(&local, "Pending").unwrap().id,
+        board::resolve_column(&local, None, "Pending").unwrap().id,
         seed_id(ws, "board_columns", "Pending")
     );
 
     // Another device of the account gets all of it.
     let other = device(&server);
     other.sync().await;
-    assert_eq!(board::get_task(&other.app, &bug).unwrap(), t);
+    assert_eq!(board::get_task(&other.app, None, &bug).unwrap(), t);
     assert_same_data(&dev, &other);
 }
 
@@ -278,9 +290,10 @@ async fn local_data_merges_by_name_into_an_existing_account() {
     let server = FakeServer::new();
     let mut first = device(&server);
     first.sync().await;
-    board::update_type(&mut first.app, "Bug", Some("bug"), None).unwrap();
+    board::update_type(&mut first.app, None, "Bug", Some("bug"), None).unwrap();
     board::create_task(
         &mut first.app,
+        None,
         NewTask {
             title: "From the other device".into(),
             assignees: vec!["An".into()],
@@ -302,12 +315,12 @@ async fn local_data_merges_by_name_into_an_existing_account() {
     assert_eq!((imported.people_copied, imported.people_merged), (1, 1));
 
     let app = &dev.app;
-    assert_eq!(board::list_columns(app).unwrap().len(), 6);
-    let types = names(board::list_types(app).unwrap(), |t| t.name.clone());
+    assert_eq!(board::list_columns(app, None).unwrap().len(), 6);
+    let types = names(board::list_types(app, None).unwrap(), |t| t.name.clone());
     assert_eq!(types, ["bug", "Feature", "Task", "Question", "Chore"]);
-    let people = names(board::list_people(app).unwrap(), |p| p.name.clone());
+    let people = names(board::list_people(app, None).unwrap(), |p| p.name.clone());
     assert_eq!(people, ["An", "Chi"]);
-    let t = board::get_task(app, &bug).unwrap();
+    let t = board::get_task(app, None, &bug).unwrap();
     assert_eq!(t.type_name.as_deref(), Some("bug"));
     assert_eq!(names(t.assignees, |p| p.name.clone()), ["An", "Chi"]);
 
@@ -323,14 +336,15 @@ async fn local_data_merges_by_name_into_an_existing_account() {
         ),
         (0, 0, 0)
     );
-    assert_eq!(board::list_columns(&dev.app).unwrap().len(), 6);
-    assert_eq!(board::list_types(&dev.app).unwrap().len(), 5);
-    assert_eq!(board::list_people(&dev.app).unwrap().len(), 2);
+    assert_eq!(board::list_columns(&dev.app, None).unwrap().len(), 6);
+    assert_eq!(board::list_types(&dev.app, None).unwrap().len(), 5);
+    assert_eq!(board::list_people(&dev.app, None).unwrap().len(), 2);
     assert_eq!(dev.count("SELECT count(*) FROM board_tasks"), 4);
 
     // An edit made in the account since is not overwritten by another copy.
     board::update_task(
         &mut dev.app,
+        None,
         &bug,
         TaskPatch {
             title: Some("Fixed in the account".into()),
@@ -340,7 +354,7 @@ async fn local_data_merges_by_name_into_an_existing_account() {
     .unwrap();
     copy_local_into_account(&local, &mut dev.app).unwrap();
     assert_eq!(
-        board::get_task(&dev.app, &bug).unwrap().title,
+        board::get_task(&dev.app, None, &bug).unwrap().title,
         "Fixed in the account"
     );
 
@@ -368,13 +382,13 @@ async fn a_second_copy_never_brings_back_a_task_the_account_purged() {
     assert_eq!(a.sync().await.imported.unwrap().tasks_copied, 3);
 
     // The trashed task is deleted for good in the account. Not pushed yet, a copy on A leaves it out too.
-    board::purge_task(&mut a.app, &trashed).unwrap();
+    board::purge_task(&mut a.app, None, &trashed).unwrap();
     let again = copy_local_into_account(&local, &mut a.app).unwrap();
     assert_eq!(
         (again.tasks_copied, again.tasks_skipped, again.tasks_purged),
         (0, 2, 1)
     );
-    assert!(board::get_task(&a.app, &trashed).is_err());
+    assert!(board::get_task(&a.app, None, &trashed).is_err());
     a.sync().await;
     assert!(server.record("board_tasks", &trashed).unwrap().is_purge());
 
@@ -397,9 +411,9 @@ async fn a_second_copy_never_brings_back_a_task_the_account_purged() {
     assert_eq!(rep.pushed, 0, "nothing to push: {rep:?}");
     a.sync().await;
     for d in [&a, &c] {
-        assert!(board::get_task(&d.app, &trashed).is_err());
-        assert!(board::get_task(&d.app, &bug).is_ok());
-        assert!(board::get_task(&d.app, &review).is_ok());
+        assert!(board::get_task(&d.app, None, &trashed).is_err());
+        assert!(board::get_task(&d.app, None, &bug).is_ok());
+        assert!(board::get_task(&d.app, None, &review).is_ok());
     }
     assert!(server.record("board_tasks", &trashed).unwrap().is_purge());
     assert_same_data(&a, &c);
@@ -417,7 +431,7 @@ async fn a_pending_import_without_a_local_database_is_dropped() {
         !local_db(dev.dir.path()).exists(),
         "no local database is created"
     );
-    assert_eq!(board::list_columns(&dev.app).unwrap().len(), 5);
+    assert_eq!(board::list_columns(&dev.app, None).unwrap().len(), 5);
 }
 
 #[test]

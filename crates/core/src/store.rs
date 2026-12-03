@@ -33,6 +33,7 @@ pub const MIGRATION_SOURCES: &[&str] = &[
     include_str!("../migrations/0002_app_settings.sql"),
     include_str!("../migrations/0003_sync.sql"),
     include_str!("../migrations/0004_notes.sql"),
+    include_str!("../migrations/0005_projects.sql"),
 ];
 
 /// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
@@ -177,7 +178,8 @@ impl Store {
         &self.suppression
     }
 
-    /// The current (only) workspace. The column exists so several workspaces or sync can come later.
+    /// The personal workspace (the only one of the local profile; an account database may also hold projects,
+    /// see [`crate::projects`]).
     pub fn workspace_id(&self) -> &str {
         &self.workspace_id
     }
@@ -357,7 +359,7 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations().validate().unwrap();
-        assert_eq!(MIGRATION_SOURCES.len(), 4);
+        assert_eq!(MIGRATION_SOURCES.len(), 5);
     }
 
     #[test]

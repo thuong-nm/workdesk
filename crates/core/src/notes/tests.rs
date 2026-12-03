@@ -573,6 +573,7 @@ fn search_finds_notes() {
     .unwrap();
     crate::board::create_task(
         &mut s,
+        None,
         crate::board::NewTask {
             title: "Call about the Huế contract".into(),
             ..Default::default()
@@ -586,6 +587,7 @@ fn search_finds_notes() {
                 text: text.into(),
                 kinds,
                 limit: None,
+                project: None,
             },
         )
         .unwrap()

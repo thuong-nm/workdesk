@@ -22,7 +22,7 @@ fn names(list: impl IntoIterator<Item = String>) -> Vec<String> {
 
 fn column_names(store: &Store) -> Vec<String> {
     names(
-        board::list_columns(store)
+        board::list_columns(store, None)
             .unwrap()
             .into_iter()
             .map(|c| c.name),
@@ -31,7 +31,7 @@ fn column_names(store: &Store) -> Vec<String> {
 
 fn assignee_names(store: &Store, id: &str) -> Vec<String> {
     names(
-        board::get_task(store, id)
+        board::get_task(store, None, id)
             .unwrap()
             .assignees
             .into_iter()
@@ -55,6 +55,7 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     // Create on A.
     let t = board::create_task(
         &mut a.app,
+        None,
         NewTask {
             title: "Write the sync engine".into(),
             task_type: Some("Feature".into()),
@@ -67,11 +68,12 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     .unwrap();
     a.sync().await;
     b.sync().await;
-    assert_eq!(board::get_task(&b.app, &t.id).unwrap(), t);
+    assert_eq!(board::get_task(&b.app, None, &t.id).unwrap(), t);
 
     // Edit and move on A.
     board::update_task(
         &mut a.app,
+        None,
         &t.id,
         TaskPatch {
             title: Some("Write the sync engine (v2)".into()),
@@ -80,30 +82,30 @@ async fn changes_on_one_device_reach_the_other_and_back() {
         },
     )
     .unwrap();
-    let moved = board::move_task(&mut a.app, &t.id, Some("Done"), Position::Top).unwrap();
+    let moved = board::move_task(&mut a.app, None, &t.id, Some("Done"), Position::Top).unwrap();
     a.sync().await;
     b.sync().await;
-    let on_b = board::get_task(&b.app, &t.id).unwrap();
+    let on_b = board::get_task(&b.app, None, &t.id).unwrap();
     assert_eq!(on_b, moved);
     assert_eq!(on_b.column_name, "Done");
     assert_eq!(on_b.type_id, None);
 
     // Delete (trash) on B reaches A …
-    board::delete_task(&mut b.app, &t.id).unwrap();
+    board::delete_task(&mut b.app, None, &t.id).unwrap();
     b.sync().await;
     a.sync().await;
-    assert!(board::get_task(&a.app, &t.id).unwrap().deleted);
-    assert_eq!(board::list_trash(&a.app).unwrap().len(), 1);
+    assert!(board::get_task(&a.app, None, &t.id).unwrap().deleted);
+    assert_eq!(board::list_trash(&a.app, None).unwrap().len(), 1);
 
     // … restore on A reaches B …
-    board::restore_task(&mut a.app, &t.id).unwrap();
+    board::restore_task(&mut a.app, None, &t.id).unwrap();
     a.sync().await;
     b.sync().await;
-    assert!(!board::get_task(&b.app, &t.id).unwrap().deleted);
+    assert!(!board::get_task(&b.app, None, &t.id).unwrap().deleted);
 
     // … and a purge on B reaches A.
-    board::delete_task(&mut b.app, &t.id).unwrap();
-    board::purge_task(&mut b.app, &t.id).unwrap();
+    board::delete_task(&mut b.app, None, &t.id).unwrap();
+    board::purge_task(&mut b.app, None, &t.id).unwrap();
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 1);
     b.sync().await;
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);
@@ -111,15 +113,16 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     let rep = a.sync().await;
     assert_eq!(rep.purged, 1);
     assert!(matches!(
-        board::get_task(&a.app, &t.id),
+        board::get_task(&a.app, None, &t.id),
         Err(Error::NotFound { .. })
     ));
 
     // The reverse direction: a column, a type and a task in it, created on B.
-    board::create_column(&mut b.app, "Review", Some("orange"), None).unwrap();
-    board::create_type(&mut b.app, "Chore", Some("pink")).unwrap();
+    board::create_column(&mut b.app, None, "Review", Some("orange"), None).unwrap();
+    board::create_type(&mut b.app, None, "Chore", Some("pink")).unwrap();
     let t2 = board::create_task(
         &mut b.app,
+        None,
         NewTask {
             title: "Review the PR".into(),
             column: Some("Review".into()),
@@ -131,7 +134,7 @@ async fn changes_on_one_device_reach_the_other_and_back() {
     .unwrap();
     b.sync().await;
     a.sync().await;
-    assert_eq!(board::get_task(&a.app, &t2.id).unwrap(), t2);
+    assert_eq!(board::get_task(&a.app, None, &t2.id).unwrap(), t2);
     assert_eq!(
         column_names(&a.app).last().map(String::as_str),
         Some("Review")
@@ -155,7 +158,7 @@ async fn two_new_devices_create_the_default_board_once() {
     );
     assert!(!b.sync().await.seeded);
     for d in [&a, &b] {
-        let cols = board::list_columns(&d.app).unwrap();
+        let cols = board::list_columns(&d.app, None).unwrap();
         assert_eq!(cols.len(), 5);
         for c in &cols {
             assert_eq!(
@@ -163,7 +166,7 @@ async fn two_new_devices_create_the_default_board_once() {
                 seed_id(&server.workspace_id, "board_columns", &c.name)
             );
         }
-        let types = board::list_types(&d.app).unwrap();
+        let types = board::list_types(&d.app, None).unwrap();
         assert_eq!(types.len(), 4);
         for t in &types {
             assert_eq!(
@@ -190,7 +193,7 @@ async fn two_new_devices_that_both_pulled_first_still_get_five_columns() {
         let err = d.engine.sync_once().await.unwrap_err();
         assert_eq!(err.code(), "offline");
         assert_eq!(d.state("first_pull_done").as_deref(), Some("1"));
-        assert_eq!(board::list_columns(&d.app).unwrap().len(), 5);
+        assert_eq!(board::list_columns(&d.app, None).unwrap().len(), 5);
         assert_eq!(sync::pending_changes(&d.app).unwrap(), 10);
     }
     server.state().push_offline = false;
@@ -198,8 +201,8 @@ async fn two_new_devices_that_both_pulled_first_still_get_five_columns() {
     b.sync().await;
     a.sync().await;
     for d in [&a, &b] {
-        assert_eq!(board::list_columns(&d.app).unwrap().len(), 5);
-        assert_eq!(board::list_types(&d.app).unwrap().len(), 4);
+        assert_eq!(board::list_columns(&d.app, None).unwrap().len(), 5);
+        assert_eq!(board::list_types(&d.app, None).unwrap().len(), 4);
         assert_eq!(sync::pending_changes(&d.app).unwrap(), 0);
     }
     assert_eq!(server.live("board_columns").len(), 5);
@@ -237,7 +240,7 @@ async fn a_default_seeded_later_never_beats_an_edit_made_earlier() {
         }
     }
     // Still offline, A renames a default column.
-    board::rename_column(&mut a.app, "Pending", "Inbox").unwrap();
+    board::rename_column(&mut a.app, None, "Pending", "Inbox").unwrap();
 
     // Later, B signs in to the still empty account and seeds it too; its defaults reach the server first.
     server.state().push_offline = false;
@@ -248,11 +251,11 @@ async fn a_default_seeded_later_never_beats_an_edit_made_earlier() {
 
     let pending_id = seed_id(&server.workspace_id, "board_columns", "Pending");
     for d in [&a, &b] {
-        let cols = board::list_columns(&d.app).unwrap();
+        let cols = board::list_columns(&d.app, None).unwrap();
         assert_eq!(column_names(&d.app)[0], "Inbox", "the rename wins");
         assert_eq!(cols[0].id, pending_id);
         assert_eq!(cols.len(), 5);
-        assert_eq!(board::list_types(&d.app).unwrap().len(), 4);
+        assert_eq!(board::list_types(&d.app, None).unwrap().len(), 4);
         assert_eq!(sync::pending_changes(&d.app).unwrap(), 0);
     }
     assert_eq!(
@@ -275,13 +278,14 @@ async fn the_same_task_edited_offline_on_both_devices_converges_in_either_order(
         let mut b = device(&server);
         a.sync().await;
         b.sync().await;
-        let t = board::create_task(&mut a.app, task("Shared")).unwrap();
+        let t = board::create_task(&mut a.app, None, task("Shared")).unwrap();
         a.sync().await;
         b.sync().await;
 
         // Both edit while offline; B's edit is the later one.
         board::update_task(
             &mut a.app,
+            None,
             &t.id,
             TaskPatch {
                 title: Some("From A".into()),
@@ -291,9 +295,10 @@ async fn the_same_task_edited_offline_on_both_devices_converges_in_either_order(
             },
         )
         .unwrap();
-        board::move_task(&mut a.app, &t.id, Some("Done"), Position::Top).unwrap();
+        board::move_task(&mut a.app, None, &t.id, Some("Done"), Position::Top).unwrap();
         board::update_task(
             &mut b.app,
+            None,
             &t.id,
             TaskPatch {
                 title: Some("From B".into()),
@@ -306,17 +311,19 @@ async fn the_same_task_edited_offline_on_both_devices_converges_in_either_order(
         let (first, second) = if a_first { (&a, &b) } else { (&b, &a) };
         first.sync().await;
         let rep = second.sync().await;
-        if !a_first {
-            assert_eq!(rep.rejected, 1, "A's older edit is refused by the server");
-        }
+        // Each pushed a newer value of some fields than the other: the second push is merged, never refused.
+        assert_eq!((rep.merged, rep.rejected), (1, 0), "{rep:?}");
         first.sync().await;
         second.sync().await;
 
         assert_same_data(&a, &b);
         for d in [&a, &b] {
-            let got = board::get_task(&d.app, &t.id).unwrap();
+            let got = board::get_task(&d.app, None, &t.id).unwrap();
+            // Last writer wins per field: B's later title and assignees, A's move and description (B didn't touch
+            // them).
             assert_eq!(got.title, "From B", "a_first = {a_first}");
-            assert_eq!(got.column_name, "Pending");
+            assert_eq!(got.column_name, "Done");
+            assert_eq!(got.description, "A's notes");
             assert_eq!(assignee_names(&d.app, &t.id), ["Bình"]);
             assert_eq!(sync::pending_changes(&d.app).unwrap(), 0);
         }
@@ -331,6 +338,7 @@ async fn reordered_assignees_keep_their_order_on_the_other_device() {
     a.sync().await;
     let t = board::create_task(
         &mut a.app,
+        None,
         NewTask {
             title: "Pair".into(),
             assignees: vec!["An".into(), "Bình".into(), "Chi".into()],
@@ -343,6 +351,7 @@ async fn reordered_assignees_keep_their_order_on_the_other_device() {
     assert_eq!(assignee_names(&b.app, &t.id), ["An", "Bình", "Chi"]);
     board::update_task(
         &mut a.app,
+        None,
         &t.id,
         TaskPatch {
             assignees: Some(vec!["Chi".into(), "An".into(), "Bình".into()]),
@@ -361,10 +370,11 @@ async fn records_that_reference_later_pages_are_applied_in_dependency_order() {
     let server = FakeServer::new();
     let mut a = device(&server);
     a.sync().await;
-    let col = board::create_column(&mut a.app, "Review", None, None).unwrap();
-    board::create_type(&mut a.app, "Chore", None).unwrap();
+    let col = board::create_column(&mut a.app, None, "Review", None, None).unwrap();
+    board::create_type(&mut a.app, None, "Chore", None).unwrap();
     let t = board::create_task(
         &mut a.app,
+        None,
         NewTask {
             title: "In review".into(),
             column: Some("Review".into()),
@@ -375,8 +385,8 @@ async fn records_that_reference_later_pages_are_applied_in_dependency_order() {
     )
     .unwrap();
     // Renamed later: on the server the column now comes after the task.
-    board::rename_column(&mut a.app, "Review", "Under review").unwrap();
-    board::update_type(&mut a.app, "Chore", Some("Chores"), None).unwrap();
+    board::rename_column(&mut a.app, None, "Review", "Under review").unwrap();
+    board::update_type(&mut a.app, None, "Chore", Some("Chores"), None).unwrap();
     a.sync().await;
     let seq = |e: &str, id: &str| server.record(e, id).unwrap().server_seq.unwrap();
     assert!(seq("board_columns", &col.id) > seq("board_tasks", &t.id));
@@ -387,7 +397,7 @@ async fn records_that_reference_later_pages_are_applied_in_dependency_order() {
     assert!(rep.pull_pages >= 12, "{rep:?}");
     assert_eq!(rep.parked, 0);
     assert_eq!(c.inbox(), 0);
-    let got = board::get_task(&c.app, &t.id).unwrap();
+    let got = board::get_task(&c.app, None, &t.id).unwrap();
     assert_eq!(got.column_name, "Under review");
     assert_eq!(got.type_name.as_deref(), Some("Chores"));
     assert_eq!(assignee_names(&c.app, &t.id), ["An"]);
@@ -410,6 +420,7 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
             "column_id": column_id, "title": "Orphan", "type_id": null, "source": "", "description": "",
             "sort_key": "V", "assignees": [], "created_at": 1, "updated_at": 1, "from_a_newer_client": true
         })),
+        fields: None,
         version: 1,
         hlc: now_hlc(),
         deleted: false,
@@ -421,7 +432,7 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
         let rep = a.sync().await;
         assert_eq!(rep.parked, 1);
         assert_eq!(a.inbox(), 1);
-        assert!(board::get_task(&a.app, &task_id).is_err());
+        assert!(board::get_task(&a.app, None, &task_id).is_err());
     }
     // The column shows up (with a field this client does not know, and without `color`).
     server.inject(SyncRecord {
@@ -429,6 +440,7 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
         id: column_id.clone(),
         workspace_id: ws,
         data: Some(json!({"name": "Late", "sort_key": "x", "created_at": 1, "updated_at": 1, "icon": "🦀"})),
+        fields: None,
         version: 1,
         hlc: now_hlc(),
         deleted: false,
@@ -439,10 +451,10 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
     let rep = a.sync().await;
     assert_eq!(rep.parked, 0);
     assert_eq!(a.inbox(), 0);
-    let got = board::get_task(&a.app, &task_id).unwrap();
+    let got = board::get_task(&a.app, None, &task_id).unwrap();
     assert_eq!(got.column_name, "Late");
     assert_eq!(
-        board::resolve_column(&a.app, "Late").unwrap().color,
+        board::resolve_column(&a.app, None, "Late").unwrap().color,
         "pencil"
     );
 }
@@ -454,14 +466,15 @@ async fn a_task_added_to_a_column_deleted_elsewhere_moves_to_the_default_column(
         let mut a = device(&server);
         let mut b = device(&server);
         a.sync().await;
-        board::create_task(&mut a.app, task("Already in Pending")).unwrap();
-        board::create_column(&mut a.app, "Review", None, None).unwrap();
+        board::create_task(&mut a.app, None, task("Already in Pending")).unwrap();
+        board::create_column(&mut a.app, None, "Review", None, None).unwrap();
         a.sync().await;
         b.sync().await;
 
-        board::delete_column(&mut a.app, "Review", None).unwrap();
+        board::delete_column(&mut a.app, None, "Review", None).unwrap();
         let t = board::create_task(
             &mut b.app,
+            None,
             NewTask {
                 title: "Added offline".into(),
                 column: Some("Review".into()),
@@ -481,10 +494,11 @@ async fn a_task_added_to_a_column_deleted_elsewhere_moves_to_the_default_column(
         b.sync().await;
         a.sync().await;
         for d in [&a, &b] {
-            let got = board::get_task(&d.app, &t.id).unwrap();
+            let got = board::get_task(&d.app, None, &t.id).unwrap();
             assert_eq!(got.column_name, "Pending");
             let pending: Vec<String> = board::list_tasks(
                 &d.app,
+                None,
                 &TaskFilter {
                     column: Some("Pending".into()),
                     ..Default::default()
@@ -510,15 +524,15 @@ async fn columns_deleted_on_two_devices_never_leave_the_board_without_a_column()
         let mut a = device(&server);
         let mut b = device(&server);
         a.sync().await;
-        let first = board::create_task(&mut a.app, task("In Pending")).unwrap();
+        let first = board::create_task(&mut a.app, None, task("In Pending")).unwrap();
         a.sync().await;
         b.sync().await;
 
         for column in ["Pending", "Inprocess", "Waiting confirm", "Done"] {
-            board::delete_column(&mut a.app, column, Some("Blocking")).unwrap();
+            board::delete_column(&mut a.app, None, column, Some("Blocking")).unwrap();
         }
-        board::delete_column(&mut b.app, "Blocking", None).unwrap();
-        let second = board::create_task(&mut b.app, task("Made on B meanwhile")).unwrap();
+        board::delete_column(&mut b.app, None, "Blocking", None).unwrap();
+        let second = board::create_task(&mut b.app, None, task("Made on B meanwhile")).unwrap();
         let (x, y) = if a_syncs_first { (&a, &b) } else { (&b, &a) };
         x.sync().await;
         y.sync().await;
@@ -528,7 +542,7 @@ async fn columns_deleted_on_two_devices_never_leave_the_board_without_a_column()
         for d in [&a, &b] {
             // "Blocking" was deleted last (B's change is newer than A's), so it comes back.
             assert_eq!(column_names(&d.app), ["Blocking"]);
-            let mut titles: Vec<String> = board::list_tasks(&d.app, &TaskFilter::default())
+            let mut titles: Vec<String> = board::list_tasks(&d.app, None, &TaskFilter::default())
                 .unwrap()
                 .into_iter()
                 .map(|t| t.title)
@@ -536,11 +550,15 @@ async fn columns_deleted_on_two_devices_never_leave_the_board_without_a_column()
             titles.sort();
             assert_eq!(titles, ["In Pending", "Made on B meanwhile"]);
             assert_eq!(
-                board::get_task(&d.app, &first.id).unwrap().column_name,
+                board::get_task(&d.app, None, &first.id)
+                    .unwrap()
+                    .column_name,
                 "Blocking"
             );
             assert_eq!(
-                board::get_task(&d.app, &second.id).unwrap().column_name,
+                board::get_task(&d.app, None, &second.id)
+                    .unwrap()
+                    .column_name,
                 "Blocking"
             );
         }
@@ -556,19 +574,19 @@ async fn a_purge_and_a_newer_restore_on_another_device_keep_the_task() {
         let mut a = device(&server);
         let mut b = device(&server);
         a.sync().await;
-        let t = board::create_task(&mut a.app, task("Maybe")).unwrap();
-        board::delete_task(&mut a.app, &t.id).unwrap();
+        let t = board::create_task(&mut a.app, None, task("Maybe")).unwrap();
+        board::delete_task(&mut a.app, None, &t.id).unwrap();
         a.sync().await;
         b.sync().await;
 
-        board::purge_task(&mut a.app, &t.id).unwrap();
-        board::restore_task(&mut b.app, &t.id).unwrap(); // later than the purge: wins
+        board::purge_task(&mut a.app, None, &t.id).unwrap();
+        board::restore_task(&mut b.app, None, &t.id).unwrap(); // later than the purge: wins
         let (first, second) = if a_first { (&a, &b) } else { (&b, &a) };
         first.sync().await;
         second.sync().await;
         first.sync().await;
         for d in [&a, &b] {
-            assert!(!board::get_task(&d.app, &t.id).unwrap().deleted);
+            assert!(!board::get_task(&d.app, None, &t.id).unwrap().deleted);
             assert_eq!(d.count("SELECT count(*) FROM sync_purged"), 0);
         }
         assert_same_data(&a, &b);
@@ -578,12 +596,13 @@ async fn a_purge_and_a_newer_restore_on_another_device_keep_the_task() {
     let mut a = device(&server);
     let mut b = device(&server);
     a.sync().await;
-    let t = board::create_task(&mut a.app, task("Gone")).unwrap();
-    board::delete_task(&mut a.app, &t.id).unwrap();
+    let t = board::create_task(&mut a.app, None, task("Gone")).unwrap();
+    board::delete_task(&mut a.app, None, &t.id).unwrap();
     a.sync().await;
     b.sync().await;
     board::update_task(
         &mut b.app,
+        None,
         &t.id,
         TaskPatch {
             description: Some("edited in the trash".into()),
@@ -591,12 +610,12 @@ async fn a_purge_and_a_newer_restore_on_another_device_keep_the_task() {
         },
     )
     .unwrap();
-    board::purge_task(&mut a.app, &t.id).unwrap();
+    board::purge_task(&mut a.app, None, &t.id).unwrap();
     b.sync().await;
     a.sync().await;
     b.sync().await;
     for d in [&a, &b] {
-        assert!(board::get_task(&d.app, &t.id).is_err());
+        assert!(board::get_task(&d.app, None, &t.id).is_err());
         assert_eq!(d.count("SELECT count(*) FROM sync_purged"), 0);
     }
     assert_same_data(&a, &b);
@@ -611,11 +630,11 @@ async fn writes_from_another_connection_are_pushed() {
     let mut mcp = Store::open(&a.path).unwrap();
     assert_eq!(mcp.workspace_id(), server.workspace_id);
     assert_eq!(
-        board::list_columns(&mcp).unwrap().len(),
+        board::list_columns(&mcp, None).unwrap().len(),
         5,
         "not seeded again"
     );
-    let t = board::create_task(&mut mcp, task("Created by Claude")).unwrap();
+    let t = board::create_task(&mut mcp, None, task("Created by Claude")).unwrap();
     let rep = a.sync().await;
     assert_eq!(rep.accepted, 1);
     assert_eq!(
@@ -630,7 +649,7 @@ async fn an_interrupted_pull_resumes_from_its_cursor() {
     let mut a = device(&server);
     a.sync().await;
     for i in 0..6 {
-        board::create_task(&mut a.app, task(&format!("Task {i}"))).unwrap();
+        board::create_task(&mut a.app, None, task(&format!("Task {i}"))).unwrap();
     }
     a.sync().await;
     let total = server.state().records.len();
@@ -681,7 +700,7 @@ async fn a_lost_push_answer_is_retried_without_duplicates() {
     let server = FakeServer::new();
     let mut a = device(&server);
     a.sync().await;
-    let t = board::create_task(&mut a.app, task("Pushed twice")).unwrap();
+    let t = board::create_task(&mut a.app, None, task("Pushed twice")).unwrap();
     server.state().lose_push_responses = 1;
     let err = a.engine.sync_once().await.unwrap_err();
     assert_eq!(err.code(), "offline");
@@ -717,7 +736,7 @@ async fn rows_without_a_valid_hlc_are_stamped_before_the_push() {
     let server = FakeServer::new();
     let mut a = device(&server);
     a.sync().await;
-    let t = board::create_task(&mut a.app, task("Old row")).unwrap();
+    let t = board::create_task(&mut a.app, None, task("Old row")).unwrap();
     // As a row written before the sync migration looks: never stamped. (A connection whose
     // `wd_sync_suppressed()` says 1 writes without the triggers.)
     let raw = rusqlite::Connection::open(&a.path).unwrap();
@@ -726,6 +745,7 @@ async fn rows_without_a_valid_hlc_are_stamped_before_the_push() {
         .unwrap();
     raw.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
         .unwrap();
+    sync::stamp::register_fields_function(&raw).unwrap();
     raw.execute(
         "UPDATE board_tasks SET hlc = '', device_id = '' WHERE id = ?1",
         [&t.id],

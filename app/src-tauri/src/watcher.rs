@@ -1,5 +1,6 @@
 //! Notices writes made by other connections — the MCP server, and the sync engine after a pull — and tells the UI
-//! to reload.
+//! to reload; when such a write changed the projects or the invitations, it also sends `workdesk://projects-changed`
+//! ([`crate::profiles::Profiles::notice_outside_change`]).
 //!
 //! SQLite's `PRAGMA data_version` changes whenever another connection commits; polling it is a cheap read
 //! with no file-system watcher (works the same on every OS and with WAL). When the app switches database (sign-in,
@@ -34,6 +35,7 @@ pub fn spawn(app: AppHandle) {
                 if changed(last, now) {
                     tracing::debug!("database changed by another connection");
                     let _ = app.emit(DATA_CHANGED, ());
+                    app.state::<AppState>().profiles.notice_outside_change();
                 }
                 last = Some(now);
             }

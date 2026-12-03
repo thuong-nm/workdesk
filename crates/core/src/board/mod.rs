@@ -2,24 +2,42 @@
 //!
 //! Functions take a "reference" string wherever a column, type, person or task is named: an id, or a name
 //! (case-insensitive; for tasks, an exact title). The UI passes ids; Claude (MCP) can pass names.
+//!
+//! Every function works on one board: its `project` argument is a project's id or case-insensitive name (the
+//! personal workspace included, e.g. "Personal"), or `None` for the current project (see [`crate::projects`]).
 
 mod columns;
+mod dates;
+mod due;
+mod fields;
 mod people;
 mod tasks;
 mod types;
+mod updates;
 
 use serde::{Deserialize, Serialize};
 
 pub use columns::{
     create_column, delete_column, get_column, list_columns, move_column, rename_column,
-    resolve_column, set_column_color,
+    resolve_column, set_column_color, set_column_done,
+};
+pub use due::{list_due_tasks, DueTask, DueWhen};
+pub use fields::{
+    create_field, delete_field, field_value_id, list_fields, move_field, resolve_field,
+    restore_field, set_field_value, update_field, Field, FieldKind, FieldOption, FieldOptionInput,
+    FieldPatch, FieldValue, MAX_FIELDS, MAX_FIELD_NAME, MAX_OPTIONS, MAX_TEXT_VALUE, MAX_URL_VALUE,
 };
 pub use people::{list_people, resolve_or_create_people};
 pub use tasks::{
     create_task, delete_task, empty_trash, get_task, list_sources, list_tasks, list_trash,
-    move_task, purge_task, resolve_task, restore_task, update_task,
+    move_task, move_task_to_project, purge_task, resolve_task, restore_task, trashed_at,
+    update_task,
 };
 pub use types::{create_type, delete_type, list_types, resolve_type, update_type};
+pub use updates::{
+    add_task_update, delete_task_update, list_task_updates, restore_task_update,
+    update_task_update, MAX_UPDATE_TEXT,
+};
 
 /// The columns a new workspace starts with, in order, with their status colours.
 pub const DEFAULT_COLUMNS: &[(&str, &str)] = &[
@@ -41,6 +59,9 @@ pub const DEFAULT_TYPES: &[(&str, &str)] = &[
 /// The column new tasks go to when none is given (falls back to the first column).
 pub const DEFAULT_COLUMN_NAME: &str = "Pending";
 
+/// The default column whose tasks are finished: seeded with `done` set (see [`Column::done`]).
+pub const DONE_COLUMN_NAME: &str = "Done";
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
@@ -51,6 +72,8 @@ pub struct Column {
     pub sort_key: String,
     /// Tasks in the column (not counting the trash).
     pub task_count: i64,
+    /// Its tasks are finished: they get no due-date reminders. The default "Done" column starts with it set.
+    pub done: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -87,10 +110,16 @@ pub struct Task {
     pub description: String,
     pub assignees: Vec<Person>,
     pub sort_key: String,
+    /// Calendar date `YYYY-MM-DD` (no time, no zone); `None` = not set.
+    pub start_date: Option<String>,
+    /// Calendar date `YYYY-MM-DD`; `None` = not set. Never before `start_date` when both are set.
+    pub due_date: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     /// In the trash.
     pub deleted: bool,
+    /// Custom field values by field id: active fields only, empty values left out (see [`FieldValue`]).
+    pub values: std::collections::BTreeMap<String, FieldValue>,
 }
 
 /// Where to put a task or column in its list.
@@ -125,6 +154,12 @@ pub struct NewTask {
     pub assignees: Vec<String>,
     #[serde(default)]
     pub position: Position,
+    /// `YYYY-MM-DD`; `None` or "" = not set.
+    #[serde(default)]
+    pub start_date: Option<String>,
+    /// `YYYY-MM-DD`; `None` or "" = not set. Not before the start date.
+    #[serde(default)]
+    pub due_date: Option<String>,
 }
 
 /// A partial update: `None` leaves a field as it is.
@@ -138,6 +173,47 @@ pub struct TaskPatch {
     pub description: Option<String>,
     /// Replaces the whole list (names or ids; unknown names create people); `[]` clears it.
     pub assignees: Option<Vec<String>>,
+    /// `YYYY-MM-DD`; "" clears it.
+    pub start_date: Option<String>,
+    /// `YYYY-MM-DD`; "" clears it.
+    pub due_date: Option<String>,
+}
+
+/// An entry of a task's timeline: when something happened (chosen by the person) and what.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdate {
+    pub id: String,
+    pub task_id: String,
+    /// When it happened: ms since the Unix epoch, UTC.
+    pub at: i64,
+    /// Markdown.
+    pub text: String,
+    /// Display name of who wrote it; may be empty.
+    pub author: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTaskUpdate {
+    /// When it happened (ms since the Unix epoch, UTC); default: now.
+    #[serde(default)]
+    pub at: Option<i64>,
+    /// Markdown; trimmed, not empty, at most [`MAX_UPDATE_TEXT`] characters.
+    pub text: String,
+    /// Display name of who writes it; may be empty.
+    #[serde(default)]
+    pub author: String,
+}
+
+/// A partial update of a task update: `None` leaves a field as it is.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdatePatch {
+    pub at: Option<i64>,
+    pub text: Option<String>,
 }
 
 /// Filters for [`list_tasks`]; empty = everything.
@@ -177,13 +253,29 @@ pub(crate) fn seed_with_ids(
         let keys = crate::sortkey::spread(defaults.len());
         for ((name, color), key) in defaults.iter().zip(keys) {
             let id = id_for(table, name);
-            let n = conn.execute(
-                &format!(
-                    "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
-                     VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING"
-                ),
-                rusqlite::params![id, workspace_id, now, name, color, key],
-            )?;
+            let n = if table == "board_columns" {
+                conn.execute(
+                    "INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key, done)
+                     VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING",
+                    rusqlite::params![
+                        id,
+                        workspace_id,
+                        now,
+                        name,
+                        color,
+                        key,
+                        *name == DONE_COLUMN_NAME
+                    ],
+                )?
+            } else {
+                conn.execute(
+                    &format!(
+                        "INSERT INTO {table} (id, workspace_id, created_at, updated_at, name, color, sort_key)
+                         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING"
+                    ),
+                    rusqlite::params![id, workspace_id, now, name, color, key],
+                )?
+            };
             if n > 0 {
                 inserted.push((table, id));
             }
@@ -215,6 +307,7 @@ pub(crate) fn bottom_task_key(
 }
 
 pub(crate) use columns::restore_one_if_none_left as restore_a_column_if_none_left;
+pub(crate) use fields::{values_to_carry, CarriedValue, Matched, TargetFields};
 pub(crate) use tasks::rehome_orphan_tasks;
 
 /// Finds the place for an item in `ordered` (sort keys, ascending, without the item itself) and returns a

@@ -25,6 +25,14 @@ impl AppState {
         self.profiles.db().with(f)
     }
 
+    /// Runs `f` with the active database when it is an account's; the local profile gets `needs_account`.
+    pub fn with_account<T>(
+        &self,
+        f: impl FnOnce(&mut Store) -> workdesk_core::Result<T>,
+    ) -> CmdResult<T> {
+        self.profiles.db().with_account(f)
+    }
+
     /// The file of the active database.
     pub fn db_path(&self) -> Option<PathBuf> {
         self.profiles.db().path()
@@ -55,7 +63,7 @@ mod tests {
         );
         let state = AppState::new(Profiles::open_in(Ok(DataDir::new(dir.path())), options));
         let cols = state
-            .with(|s| workdesk_core::board::list_columns(s))
+            .with(|s| workdesk_core::board::list_columns(s, None))
             .unwrap();
         assert_eq!(cols.len(), 5);
         assert_eq!(state.db_path(), Some(dir.path().join("workdesk.db")));

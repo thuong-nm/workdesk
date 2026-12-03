@@ -1,6 +1,8 @@
-//! Sync wire types (`docs/sync-protocol.md` → Sync endpoints; `snake_case` JSON).
+//! Sync wire types (`docs/sync-protocol.md` → Sync endpoints, Projects; `snake_case` JSON).
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// One record as pushed by a client or returned by the server.
@@ -12,14 +14,18 @@ pub struct SyncRecord {
     pub workspace_id: String,
     /// The row's fields (see the protocol's entity table). `None` (`null`) = purged (deleted for good).
     pub data: Option<Value>,
+    /// Protocol 3: the stamp (`"<hlc>/<device_id>"`) of each key of `data` and of `"deleted"`. A key it does not name
+    /// has the record's stamp (see [`super::fields`]). Sent complete for records with `data`; omitted when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
     pub version: i64,
     pub hlc: String,
     pub deleted: bool,
     pub device_id: String,
-    /// Set by the server (pull, rejected).
+    /// Set by the server (pull, merged, rejected).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_seq: Option<i64>,
-    /// Set by the server (pull, rejected): when it stored this version.
+    /// Set by the server (pull, merged, rejected): when it stored this version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<i64>,
 }
@@ -37,6 +43,7 @@ pub struct PushRequest {
     pub records: Vec<SyncRecord>,
 }
 
+/// The pushed version won everything it sent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PushAccepted {
     pub entity: String,
@@ -44,11 +51,32 @@ pub struct PushAccepted {
     pub server_seq: i64,
 }
 
+/// Some or all of the stored version won: the client applies `server_record` like a pulled record (merging it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PushMerged {
+    pub entity: String,
+    pub id: String,
+    pub server_record: SyncRecord,
+}
+
+/// The change is not allowed (an editor renaming a project, deleting a project's `workspaces` record): the client
+/// replaces its row with `server_record` as it is, without merging.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PushRejected {
     pub entity: String,
     pub id: String,
     pub server_record: SyncRecord,
+}
+
+/// The caller may not write that workspace (`reason: "not_member"`): nothing was stored; the client leaves the row as
+/// it is and refreshes its projects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PushRefused {
+    pub entity: String,
+    pub id: String,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// `POST /v1/sync/push` response.
@@ -57,7 +85,11 @@ pub struct PushResponse {
     #[serde(default)]
     pub accepted: Vec<PushAccepted>,
     #[serde(default)]
+    pub merged: Vec<PushMerged>,
+    #[serde(default)]
     pub rejected: Vec<PushRejected>,
+    #[serde(default)]
+    pub refused: Vec<PushRefused>,
 }
 
 /// `GET /v1/sync/pull` response.
@@ -68,6 +100,110 @@ pub struct PullResponse {
     pub next_seq: i64,
     #[serde(default)]
     pub has_more: bool,
+}
+
+/// A member's role in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Registered the project: renames and deletes it, invites and removes members. Exactly one.
+    Owner,
+    /// Joined by invitation: edits the whole board, may leave. An unknown role reads as this one.
+    #[serde(other)]
+    Editor,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Editor => "editor",
+        }
+    }
+
+    pub fn parse(s: &str) -> Role {
+        if s == "owner" {
+            Role::Owner
+        } else {
+            Role::Editor
+        }
+    }
+}
+
+fn null_as_empty<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+/// A member of a project, as the server lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerMember {
+    pub user_id: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub email: String,
+    pub role: Role,
+    #[serde(default)]
+    pub joined_at: i64,
+}
+
+/// A pending invitation of a project, as its members see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInvite {
+    pub email: String,
+    #[serde(default)]
+    pub invited_at: i64,
+}
+
+/// A project as the caller sees it (`docs/sync-protocol.md` → Projects → Objects).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerProject {
+    /// = the project's `workspace_id`.
+    pub id: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub name: String,
+    /// The caller's role.
+    pub role: Role,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub owner_id: String,
+    /// The owner first, then by `joined_at`.
+    #[serde(default)]
+    pub members: Vec<ServerMember>,
+    /// Pending, oldest first.
+    #[serde(default)]
+    pub invites: Vec<ServerInvite>,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// Who sent an invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct InvitedBy {
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub email: String,
+}
+
+/// An invitation addressed to the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInvitation {
+    pub project_id: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub project_name: String,
+    #[serde(default)]
+    pub invited_by: InvitedBy,
+    #[serde(default)]
+    pub invited_at: i64,
+}
+
+/// `GET /v1/projects` response.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProjectList {
+    #[serde(default)]
+    pub projects: Vec<ServerProject>,
+    #[serde(default)]
+    pub invitations: Vec<ServerInvitation>,
 }
 
 #[cfg(test)]
@@ -81,6 +217,7 @@ mod tests {
         let r: SyncRecord = serde_json::from_str(json).unwrap();
         assert!(r.is_purge());
         assert_eq!(r.server_seq, Some(7));
+        assert_eq!(r.fields, None);
         let out = serde_json::to_value(SyncRecord {
             server_seq: None,
             updated_at: None,
@@ -91,6 +228,43 @@ mod tests {
             out.get("server_seq").is_none(),
             "clients don't send server fields"
         );
+        assert!(out.get("fields").is_none(), "omitted when there are none");
         assert_eq!(out["workspace_id"], "w");
+    }
+
+    #[test]
+    fn push_outcomes_and_projects_read_the_wire_names() {
+        let resp: PushResponse = serde_json::from_str(
+            r#"{"accepted":[],"merged":[{"entity":"board_tasks","id":"t","server_record":{"entity":"board_tasks",
+            "id":"t","workspace_id":"w","data":{"title":"x"},"fields":{"title":"001731340800000-00007/d",
+            "deleted":"001731340800000-00007/d"},"version":3,"hlc":"001731340800000-00007","deleted":false,
+            "device_id":"d","server_seq":4,"updated_at":1}}],
+            "refused":[{"entity":"notes","id":"n","workspace_id":"p","reason":"not_member"}]}"#,
+        )
+        .unwrap();
+        assert!(resp.rejected.is_empty());
+        assert_eq!(
+            resp.merged[0].server_record.fields.as_ref().unwrap().len(),
+            2
+        );
+        assert_eq!(resp.refused[0].reason, "not_member");
+        let list: ProjectList = serde_json::from_str(
+            r#"{"projects":[{"id":"p","name":"Website","role":"editor","owner_id":"u1",
+            "members":[{"user_id":"u1","name":null,"email":"a@x.com","role":"owner","joined_at":1},
+                       {"user_id":"u2","name":"Bo","email":"b@x.com","role":"admin","joined_at":2}],
+            "invites":[{"email":"c@x.com","invited_at":3}],"created_at":1}],
+            "invitations":[{"project_id":"q","project_name":"Shop","invited_by":{"name":"Ada","email":"a@x.com"},
+            "invited_at":5}]}"#,
+        )
+        .unwrap();
+        let p = &list.projects[0];
+        assert_eq!(p.role, Role::Editor);
+        assert_eq!(p.members[0].name, "");
+        assert_eq!(
+            p.members[1].role,
+            Role::Editor,
+            "unknown roles read as editor"
+        );
+        assert_eq!(list.invitations[0].invited_by.name, "Ada");
     }
 }

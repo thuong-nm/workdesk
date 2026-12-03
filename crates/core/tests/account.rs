@@ -516,7 +516,9 @@ async fn error_answers_become_typed_errors() {
         json!({ "error": { "code": "internal", "message": "Something went wrong." } }),
     );
     assert_eq!(
-        SyncTransport::pull(c.as_ref(), 0, 500).await.unwrap_err(),
+        SyncTransport::pull(c.as_ref(), None, 0, 500)
+            .await
+            .unwrap_err(),
         TransportError::Server {
             status: 500,
             code: "internal".into(),
@@ -644,7 +646,9 @@ async fn a_rejected_refresh_signs_out() {
     let calls = m.refresh_calls();
     assert!(c.me().await.unwrap_err().is_signed_out());
     assert_eq!(
-        SyncTransport::pull(c.as_ref(), 0, 500).await.unwrap_err(),
+        SyncTransport::pull(c.as_ref(), None, 0, 500)
+            .await
+            .unwrap_err(),
         TransportError::SignedOut
     );
     assert_eq!(m.refresh_calls(), calls);
@@ -708,7 +712,7 @@ async fn offline_errors_and_probe() {
     let e = c.providers().await.unwrap_err();
     assert!(e.is_offline(), "{e:?}");
     assert!(c.probe().await.unwrap_err().is_offline());
-    match SyncTransport::pull(c.as_ref(), 0, 500).await {
+    match SyncTransport::pull(c.as_ref(), None, 0, 500).await {
         Err(TransportError::Offline(msg)) => assert!(!msg.contains("SECRET"), "{msg}"),
         other => panic!("expected offline, got {other:?}"),
     }
@@ -739,7 +743,7 @@ async fn sync_transport_push_and_pull() {
         "clients don't send server fields"
     );
 
-    let pulled = transport.pull(41, 200).await.unwrap();
+    let pulled = transport.pull(None, 41, 200).await.unwrap();
     assert_eq!(pulled.next_seq, 42);
     assert!(!pulled.has_more);
     assert_eq!(pulled.records[0].server_seq, Some(42));
@@ -750,7 +754,7 @@ async fn sync_transport_push_and_pull() {
     // A 401 is retried once after a refresh.
     m.expire_access_tokens();
     let calls = m.refresh_calls();
-    transport.pull(0, 500).await.unwrap();
+    transport.pull(None, 0, 500).await.unwrap();
     assert_eq!(m.refresh_calls(), calls + 1);
 }
 

@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection};
 
 use super::TaskType;
+use crate::projects::scope;
 use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, sortkey, validate_color, Error, Result, Store};
 
@@ -21,8 +22,9 @@ pub(crate) fn list(conn: &Connection, ws: &str) -> Result<Vec<TaskType>> {
 }
 
 /// The editable list of task types (Bug, Feature, Task, Question by default).
-pub fn list_types(store: &Store) -> Result<Vec<TaskType>> {
-    list(store.conn(), store.workspace_id())
+pub fn list_types(store: &Store, project: Option<&str>) -> Result<Vec<TaskType>> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    list(store.conn(), &ws)
 }
 
 pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<TaskType> {
@@ -35,8 +37,28 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<TaskType
         .ok_or_else(|| Error::not_found("type", key, all.iter().map(|t| t.name.clone()).collect()))
 }
 
-pub fn resolve_type(store: &Store, key: &str) -> Result<TaskType> {
-    resolve(store.conn(), store.workspace_id(), key)
+pub fn resolve_type(store: &Store, project: Option<&str>, key: &str) -> Result<TaskType> {
+    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    resolve(store.conn(), &ws, key)
+}
+
+/// Finds a live type by case-insensitive name; `None` when there is none.
+pub(crate) fn find_by_name(conn: &Connection, ws: &str, name: &str) -> Result<Option<TaskType>> {
+    let k = name_key(name);
+    Ok(list(conn, ws)?.into_iter().find(|t| name_key(&t.name) == k))
+}
+
+/// Inserts a type at the end of the list (the name is valid and free).
+pub(crate) fn insert(conn: &Connection, ws: &str, name: &str, color: &str) -> Result<String> {
+    let last = list(conn, ws)?.last().map(|t| t.sort_key.clone());
+    let key = sortkey::between(last.as_deref(), None)?;
+    let id = crate::new_id();
+    conn.execute(
+        "INSERT INTO board_task_types (id, workspace_id, created_at, updated_at, name, color, sort_key)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
+        params![id, ws, now_ms(), name, color, key],
+    )?;
+    Ok(id)
 }
 
 fn valid_name(conn: &Connection, ws: &str, name: &str, except: Option<&str>) -> Result<String> {
@@ -62,33 +84,34 @@ fn valid_name(conn: &Connection, ws: &str, name: &str, except: Option<&str>) -> 
 }
 
 /// Adds a type at the end of the list.
-pub fn create_type(store: &mut Store, name: &str, color: Option<&str>) -> Result<TaskType> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+pub fn create_type(
+    store: &mut Store,
+    project: Option<&str>,
+    name: &str,
+    color: Option<&str>,
+) -> Result<TaskType> {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let name = valid_name(tx, &ws, name, None)?;
         let color = validate_color(color.unwrap_or("yellow"))?;
-        let last = list(tx, &ws)?.last().map(|t| t.sort_key.clone());
-        let key = sortkey::between(last.as_deref(), None)?;
-        let id = crate::new_id();
-        tx.execute(
-            "INSERT INTO board_task_types (id, workspace_id, created_at, updated_at, name, color, sort_key)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
-            params![id, ws, now_ms(), name, color, key],
-        )?;
-        Ok(id)
+        let id = insert(tx, &ws, &name, &color)?;
+        Ok((ws, id))
     })?;
-    resolve_type(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Renames and/or recolours a type.
 pub fn update_type(
     store: &mut Store,
+    project: Option<&str>,
     task_type: &str,
     name: Option<&str>,
     color: Option<&str>,
 ) -> Result<TaskType> {
-    let ws = store.workspace_id().to_string();
-    let id = store.write(|tx| {
+    let personal = store.workspace_id().to_string();
+    let (ws, id) = store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task_type)?;
         let name = match name {
             Some(n) => valid_name(tx, &ws, n, Some(&t.id))?,
@@ -102,15 +125,16 @@ pub fn update_type(
             "UPDATE board_task_types SET name = ?2, color = ?3, updated_at = ?4 WHERE id = ?1",
             params![t.id, name, color, now_ms()],
         )?;
-        Ok(t.id)
+        Ok((ws, t.id))
     })?;
-    resolve_type(store, &id)
+    resolve(store.conn(), &ws, &id)
 }
 
 /// Deletes a type; tasks of that type are left without a type. Returns how many tasks were affected.
-pub fn delete_type(store: &mut Store, task_type: &str) -> Result<usize> {
-    let ws = store.workspace_id().to_string();
+pub fn delete_type(store: &mut Store, project: Option<&str>, task_type: &str) -> Result<usize> {
+    let personal = store.workspace_id().to_string();
     store.write(|tx| {
+        let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task_type)?;
         let now = now_ms();
         let n = tx.execute(

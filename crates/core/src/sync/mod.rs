@@ -1,18 +1,21 @@
 //! Sync with the Workdesk server (contract: `docs/sync-protocol.md`).
 //!
-//! - [`hlc`]: the hybrid logical clock that orders versions of a record (last writer wins).
-//! - [`stamp`]: the SQL functions behind the stamping triggers of migration `0003_sync.sql`.
-//! - [`wire`]: the records and bodies of the sync endpoints.
-//! - [`transport`]: push / pull as the engine sees them ([`crate::account`] implements it over HTTP).
+//! - [`hlc`]: the hybrid logical clock that orders versions of a record.
+//! - [`fields`]: field stamps and the per-field merge (last writer wins, per field).
+//! - [`stamp`]: the SQL functions behind the stamping triggers of migrations `0003_sync.sql` / `0005_projects.sql`.
+//! - [`wire`]: the records and bodies of the sync and project endpoints.
+//! - [`transport`]: push / pull / projects as the engine sees them ([`crate::account`] implements it over HTTP).
 //! - [`state`]: per-database bookkeeping (`sync_state`: cursor, device id, first pull, pending import).
-//! - `codec` (crate-private): a row ↔ a record's `data`.
-//! - `merge` (crate-private): the local steps of a cycle (push results, staged pulls, apply, repair, seed).
+//! - `codec` (crate-private): a row ↔ a record's `data` and `fields`.
+//! - `merge` (crate-private): the local steps of a cycle (push results, staged pulls, apply, repair, seed, the
+//!   projects' refresh and removal).
 //! - [`import`]: copying the local profile into an account database.
 //! - [`engine`]: one sync cycle ([`SyncEngine`]).
 //! - [`scheduler`]: runs the engine in the background and publishes a [`SyncStatus`].
 
 pub(crate) mod codec;
 pub mod engine;
+pub mod fields;
 pub mod hlc;
 pub mod import;
 pub(crate) mod merge;
@@ -23,6 +26,7 @@ pub mod transport;
 pub mod wire;
 
 pub use engine::{SyncEngine, SyncReport};
+pub use fields::{covers, merge_records};
 pub use hlc::{Hlc, HlcClock};
 pub use import::{
     copy_local_into_account, local_summary, pending_import, set_pending_import, ImportReport,
@@ -33,39 +37,53 @@ pub use scheduler::{SchedulerConfig, SyncScheduler, SyncState, SyncStatus};
 pub use stamp::{SuppressGuard, Suppression};
 pub use state::{last_sync_at, pending_changes};
 pub use transport::{BoxFuture, SyncTransport, TransportError};
-pub use wire::{PullResponse, PushAccepted, PushRejected, PushRequest, PushResponse, SyncRecord};
+pub use wire::{
+    InvitedBy, ProjectList, PullResponse, PushAccepted, PushMerged, PushRefused, PushRejected,
+    PushRequest, PushResponse, Role, ServerInvitation, ServerInvite, ServerMember, ServerProject,
+    SyncRecord,
+};
 
 /// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning). Version 2
-/// added the `notes` entity. A pull cursor built with an older version is pulled again from the start once (see
-/// [`state::PULL_PROTOCOL`]).
-pub const PROTOCOL_VERSION: u32 = 2;
+/// added the `notes` entity; version 3 projects (`GET /pull?workspace=`) and the per-field merge (record `fields`,
+/// push outcomes `merged` and `refused`). A pull cursor built with an older version is pulled again from the start
+/// once (see [`state::PULL_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Maximum records per push request and per pull page.
 pub const BATCH_SIZE: usize = 500;
 
 /// Tables synced with the server, in dependency order (a record only references entities listed before it). The
 /// wire `entity` name is the table name.
-pub const SYNCED_TABLES: [&str; 6] = [
+pub const SYNCED_TABLES: [&str; 9] = [
     "workspaces",
     "people",
     "board_columns",
     "board_task_types",
     "board_tasks",
     "notes",
+    // Since protocol 3.
+    "board_task_updates",
+    "board_fields",
+    "board_field_values",
 ];
 
 /// Tables whose rows travel inside a synced entity: `board_task_assignees` is the `assignees` list of its task.
 pub const EMBEDDED_TABLES: [(&str, &str); 1] = [("board_task_assignees", "board_tasks")];
 
 /// Tables that never leave the device.
-pub const LOCAL_ONLY_TABLES: [&str; 4] =
-    ["app_settings", "sync_state", "sync_purged", "sync_inbox"];
+pub const LOCAL_ONLY_TABLES: [&str; 5] = [
+    "app_settings",
+    "sync_state",
+    "sync_purged",
+    "sync_inbox",
+    "projects",
+];
 
 /// Rows deleted for good, waiting to be pushed as purge records.
 pub const TOMBSTONE_TABLE: &str = "sync_purged";
 
 /// The columns every synced table has besides its own.
-pub const SYNC_COLUMNS: [&str; 4] = ["hlc", "dirty", "version", "device_id"];
+pub const SYNC_COLUMNS: [&str; 5] = ["hlc", "dirty", "version", "device_id", "field_hlcs"];
 
 /// The position of a synced entity in [`SYNCED_TABLES`] (its apply order), or `None` for an unknown entity.
 pub fn entity_rank(entity: &str) -> Option<usize> {
