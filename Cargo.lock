@@ -6194,7 +6194,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workdesk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "hostname",
@@ -6220,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "workdesk-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -6245,7 +6245,7 @@ dependencies = [
 
 [[package]]
 name = "workdesk-e2e"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -6263,7 +6263,7 @@ dependencies = [
 
 [[package]]
 name = "workdesk-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "rmcp",
@@ -6279,7 +6279,7 @@ dependencies = [
 
 [[package]]
 name = "workdesk-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",

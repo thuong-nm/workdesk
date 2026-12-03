@@ -136,8 +136,8 @@ Signing in is optional and never needed for anything but sync. In **Settings →
 
 Conflicts are settled per item: when the same task or note is changed on two computers before they sync, the
 later change wins and every computer ends up with the same result. Deleting, restoring and emptying the trash sync as well.
-Notes sync between computers whose Workdesk has the Notes module; a copy from before it (0.1.0) keeps syncing the
-board and picks up every note once it is updated.
+Notes sync between computers on Workdesk 0.1.1 or newer; a copy still on 0.1.0 keeps syncing the board and picks
+up every note once it is updated.
 
 The sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS Keychain, Secret Service
 on Linux). Where there is none, the sign-in lasts until the app quits. Workdesk never stores tokens in a file.
