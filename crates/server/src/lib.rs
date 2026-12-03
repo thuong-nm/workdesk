@@ -9,12 +9,14 @@
 //! | `POST /v1/auth/google/exchange` | one-time code + PKCE verifier → Tokens |
 //! | `POST /v1/auth/refresh` | refresh-token rotation with reuse detection ([`auth`]) |
 //! | `POST /v1/auth/logout`, `GET /v1/auth/me` | Bearer |
-//! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins by `(hlc, device_id)` ([`sync`]) |
-//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":2}` / `503 {"status":"unavailable",…}` |
+//! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project |
+//! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` | Bearer, version 3; shared workspaces ([`projects`]) |
+//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":3}` / `503 {"status":"unavailable",…}` |
 //!
-//! Every response carries `Workdesk-Protocol: 2`; version-1 requests are still served (without the entities added in
-//! version 2), and a `/v1/*` request announcing any other version gets `426 unsupported_protocol` ([`protocol`]).
-//! Request bodies are limited to 5 MiB (`413 payload_too_large`).
+//! Every response carries `Workdesk-Protocol: 3`; version-2 requests are still served (the personal workspace only,
+//! without field stamps), and a `/v1/*` request announcing any other version, or none, gets `426
+//! unsupported_protocol` ([`protocol`]); the browser routes of the Google sign-in are not versioned. Request bodies
+//! are limited to 5 MiB (`413 payload_too_large`).
 //!
 //! # Configuration (environment)
 //!
@@ -52,7 +54,9 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod merge;
 pub mod oauth;
+pub mod projects;
 pub mod protocol;
 pub mod security;
 pub mod state;
@@ -69,7 +73,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use futures_core::Stream;
 use sqlx::PgPool;
@@ -105,10 +109,26 @@ pub fn build_app(state: AppState) -> Router {
     let sync = Router::new()
         .route("/push", post(sync::push))
         .route("/pull", get(sync::pull));
+    let projects = Router::new()
+        .route("/v1/projects", get(projects::list).post(projects::register))
+        .route("/v1/projects/{id}", delete(projects::delete))
+        .route("/v1/projects/{id}/invites", post(projects::invite))
+        .route(
+            "/v1/projects/{id}/invites/{email}",
+            delete(projects::cancel_invite),
+        )
+        .route("/v1/projects/{id}/join", post(projects::join))
+        .route("/v1/projects/{id}/decline", post(projects::decline))
+        .route(
+            "/v1/projects/{id}/members/{user_id}",
+            delete(projects::remove_member),
+        )
+        .route_layer(axum::middleware::from_fn(projects::require_version));
 
     Router::new()
         .nest("/v1/auth", auth)
         .nest("/v1/sync", sync)
+        .merge(projects)
         .route("/healthz", get(web::healthz))
         .fallback(web::not_found)
         .with_state(state)

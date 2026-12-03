@@ -1,26 +1,33 @@
-//! `/v1/sync/*` — push (last writer wins by `(hlc, device_id)`, `data` merged key by key) and pull (by
-//! `server_seq`).
+//! `/v1/sync/*` — push (every record merged field by field, see [`crate::merge`]) and pull (by `server_seq`), for
+//! the personal workspace and the projects the caller is a member of.
 //!
-//! Records are stored under the user id of the access token (primary key `(user_id, entity, id)`); no query of this
-//! module takes a user or workspace id from the request.
+//! Personal records are stored under the user id of the access token (primary key `(user_id, entity, id)`); project
+//! records under their project (primary key `(project_id, entity, id)`). A record reaches a project only when the
+//! caller is a member of it at that moment ([`crate::projects`]); no query of this module takes a user id from the
+//! request.
 //!
 //! Each entity carries the protocol version that introduced it ([`ENTITIES`]). A request in an older version
 //! ([`ClientProtocol`]) may not push such an entity (`400 validation`, like an unknown one) and never pulls its
 //! records: the pull query only selects the entities that version knows, so `limit`, `has_more` and `next_seq` count
-//! only those.
+//! only those. A version-2 request reaches the personal workspace only, never sends or receives field stamps, and
+//! gets `accepted` / `rejected` answers only (docs/sync-protocol.md → Version-2 requests).
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 
 use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sqlx::postgres::PgRow;
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
-use crate::protocol::ClientProtocol;
+use crate::merge::{is_valid_field_stamp, merge, stamp, won_everything, Fields, Version, DELETED};
+use crate::projects::{self, Role};
+use crate::protocol::{ClientProtocol, FIELDS_SINCE, PROJECTS_SINCE};
 use crate::state::AppState;
 
 /// A synced entity: the client's table name and the protocol version that introduced it.
@@ -33,7 +40,7 @@ pub struct Entity {
 }
 
 /// Entity allow-list, in dependency order (a record may only reference records of entities listed before it).
-pub const ENTITIES: [Entity; 6] = [
+pub const ENTITIES: [Entity; 9] = [
     Entity {
         name: "workspaces",
         since: 1,
@@ -58,6 +65,21 @@ pub const ENTITIES: [Entity; 6] = [
         name: "notes",
         since: 2,
     },
+    // A task's timeline entries (each its own record, so two members adding one at once both keep theirs).
+    Entity {
+        name: "board_task_updates",
+        since: 3,
+    },
+    // A board's custom task fields, then each task's value of one (its own record, so two fields filled in at once
+    // are both kept).
+    Entity {
+        name: "board_fields",
+        since: 3,
+    },
+    Entity {
+        name: "board_field_values",
+        since: 3,
+    },
 ];
 
 /// Whether a request in protocol `version` may push and pull `entity`: it is allow-listed and not newer than
@@ -77,14 +99,18 @@ pub fn known_entities(version: u32) -> Vec<&'static str> {
         .collect()
 }
 
-/// The entity whose single record's `id` is the account's `workspace_id`.
+/// The entity whose single record per workspace has the workspace's id as its `id`.
 pub const WORKSPACES: &str = "workspaces";
+/// The entity that belongs to the personal workspace only.
+pub const NOTES: &str = "notes";
 /// Maximum records per push.
 pub const MAX_PUSH_RECORDS: usize = 500;
 /// Default and maximum page size of a pull.
 pub const MAX_PULL_LIMIT: i64 = 500;
-/// Longest `id` / `device_id`, in characters.
+/// Longest `id` / `workspace_id` / `device_id`, in characters.
 pub const MAX_ID_CHARS: usize = 64;
+/// `reason` of a refused record: its workspace is neither the caller's nor a project the caller is a member of.
+pub const NOT_MEMBER: &str = "not_member";
 
 /// `^\d{15}-\d{5}$` (ASCII digits only).
 pub fn is_valid_hlc(hlc: &str) -> bool {
@@ -93,6 +119,13 @@ pub fn is_valid_hlc(hlc: &str) -> bool {
         && b[15] == b'-'
         && b[..15].iter().all(u8::is_ascii_digit)
         && b[16..].iter().all(u8::is_ascii_digit)
+}
+
+/// A workspace id that names a project: a UUID in its canonical form (lowercase, with hyphens), as clients create
+/// them and as the server writes workspace ids.
+pub fn parse_workspace_id(s: &str) -> Option<Uuid> {
+    let id = Uuid::parse_str(s).ok()?;
+    (id.hyphenated().to_string() == s).then_some(id)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -106,11 +139,28 @@ pub struct PushRecord {
     pub id: String,
     pub workspace_id: String,
     /// A JSON object, or `None` (`null`) for a purged record.
-    pub data: Option<Value>,
+    pub data: Option<Map<String, Value>>,
+    /// The field stamps the record names (version 3); `None` when it has none (every version-2 record).
+    pub fields: Option<Fields>,
     pub version: i64,
     pub hlc: String,
     pub deleted: bool,
     pub device_id: String,
+}
+
+impl PushRecord {
+    /// The pushed version with its field stamps written out.
+    fn to_version(&self) -> Version {
+        Version {
+            data: self.data.clone(),
+            fields: self.fields.clone().unwrap_or_default(),
+            deleted: self.deleted,
+            version: self.version,
+            hlc: self.hlc.clone(),
+            device_id: self.device_id.clone(),
+        }
+        .complete()
+    }
 }
 
 /// `{"records": [Record]}`. Records stay raw JSON until [`validate`] so every error names its record and field.
@@ -119,13 +169,16 @@ pub struct PushBody {
     pub records: Vec<Value>,
 }
 
-/// A record as returned by the server (pull, rejected push).
-#[derive(Debug, Serialize)]
+/// A record as returned by the server (pull, merged, rejected).
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ServerRecord {
     pub entity: String,
     pub id: String,
     pub workspace_id: String,
     pub data: Option<Value>,
+    /// Complete field stamps, for version-3 requests only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Fields>,
     pub version: i64,
     pub hlc: String,
     pub deleted: bool,
@@ -135,23 +188,6 @@ pub struct ServerRecord {
     pub updated_at: i64,
 }
 
-impl ServerRecord {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Ok(ServerRecord {
-            entity: row.try_get("entity")?,
-            id: row.try_get("id")?,
-            workspace_id: row.try_get("workspace_id")?,
-            data: row.try_get("data")?,
-            version: row.try_get("version")?,
-            hlc: row.try_get("hlc")?,
-            deleted: row.try_get("deleted")?,
-            device_id: row.try_get("device_id")?,
-            server_seq: row.try_get("server_seq")?,
-            updated_at: row.try_get("updated_at")?,
-        })
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub struct Accepted {
     pub entity: String,
@@ -159,17 +195,43 @@ pub struct Accepted {
     pub server_seq: i64,
 }
 
+/// A `merged` or `rejected` answer: the stored result.
 #[derive(Debug, Serialize)]
-pub struct Rejected {
+pub struct WithServerRecord {
     pub entity: String,
     pub id: String,
     pub server_record: ServerRecord,
 }
 
 #[derive(Debug, Serialize)]
+pub struct Refused {
+    pub entity: String,
+    pub id: String,
+    pub workspace_id: String,
+    pub reason: &'static str,
+}
+
+/// Version 3: all four lists. Version 2: `accepted` and `rejected` only.
+#[derive(Debug, Serialize)]
 pub struct PushResponse {
     pub accepted: Vec<Accepted>,
-    pub rejected: Vec<Rejected>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged: Option<Vec<WithServerRecord>>,
+    pub rejected: Vec<WithServerRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Vec<Refused>>,
+}
+
+impl PushResponse {
+    fn new(version: u32, capacity: usize) -> Self {
+        let v3 = version >= FIELDS_SINCE;
+        PushResponse {
+            accepted: Vec::with_capacity(capacity),
+            merged: v3.then(Vec::new),
+            rejected: Vec::new(),
+            refused: (version >= PROJECTS_SINCE).then(Vec::new),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -203,12 +265,13 @@ pub fn replace_nul(v: &mut Value) {
     }
 }
 
-/// Validates a whole push in protocol `version` for the account whose workspace id is `workspace_id`. The first
-/// invalid record rejects the request: `400 validation` naming that record's first invalid field (e.g.
-/// `records[3].hlc`). An entity newer than `version` is invalid exactly like an unknown one.
+/// Validates a whole push in protocol `version` for the account whose personal workspace id is `personal`. The
+/// first invalid record rejects the request: `400 validation` naming that record's first invalid field (e.g.
+/// `records[3].hlc`, `records[0].fields.title`). An entity newer than `version` is invalid exactly like an unknown
+/// one. Whether the caller may write a project's records is decided later, per record (`refused`), not here.
 pub fn validate(
     records: Vec<Value>,
-    workspace_id: &str,
+    personal: &str,
     version: u32,
 ) -> Result<Vec<PushRecord>, ApiError> {
     if records.len() > MAX_PUSH_RECORDS {
@@ -221,8 +284,8 @@ pub fn validate(
         .into_iter()
         .enumerate()
         .map(|(i, record)| {
-            parse_record(record, workspace_id, version)
-                .map_err(|(field, problem)| invalid_field(i, field, problem))
+            parse_record(record, personal, version)
+                .map_err(|(field, problem)| invalid_field(i, &field, problem))
         })
         .collect()
 }
@@ -237,7 +300,12 @@ fn invalid_field(i: usize, field: &str, problem: &str) -> ApiError {
     ApiError::field(name, message)
 }
 
-type FieldError = (&'static str, &'static str);
+/// The field (relative to the record) and a sentence fragment about it.
+type FieldError = (Cow<'static, str>, &'static str);
+
+fn err(field: &'static str, problem: &'static str) -> FieldError {
+    (Cow::Borrowed(field), problem)
+}
 
 fn string_field<'a>(
     map: &'a Map<String, Value>,
@@ -246,9 +314,9 @@ fn string_field<'a>(
     let s = map
         .get(field)
         .and_then(Value::as_str)
-        .ok_or((field, "must be a string."))?;
+        .ok_or(err(field, "must be a string."))?;
     if s.contains('\0') {
-        return Err((field, "must not contain NUL characters."));
+        return Err(err(field, "must not contain NUL characters."));
     }
     Ok(s)
 }
@@ -256,7 +324,7 @@ fn string_field<'a>(
 fn id_field<'a>(map: &'a Map<String, Value>, field: &'static str) -> Result<&'a str, FieldError> {
     let s = string_field(map, field)?;
     if s.is_empty() || s.chars().count() > MAX_ID_CHARS {
-        return Err((
+        return Err(err(
             field,
             "must be a non-empty string of at most 64 characters.",
         ));
@@ -264,40 +332,57 @@ fn id_field<'a>(map: &'a Map<String, Value>, field: &'static str) -> Result<&'a 
     Ok(s)
 }
 
-fn parse_record(record: Value, workspace_id: &str, version: u32) -> Result<PushRecord, FieldError> {
+fn parse_record(record: Value, personal: &str, version: u32) -> Result<PushRecord, FieldError> {
     let Value::Object(mut map) = record else {
-        return Err(("", "must be a JSON object."));
+        return Err(err("", "must be a JSON object."));
     };
+    let projects = version >= PROJECTS_SINCE;
     let entity = string_field(&map, "entity")?;
     if !entity_known(entity, version) {
-        return Err(("entity", "is not a known entity."));
+        return Err(err("entity", "is not a known entity."));
     }
     let id = id_field(&map, "id")?;
-    if string_field(&map, "workspace_id")? != workspace_id {
-        return Err(("workspace_id", "must be this account's workspace_id."));
-    }
+    let workspace_id = if projects {
+        id_field(&map, "workspace_id")?
+    } else {
+        let workspace_id = string_field(&map, "workspace_id")?;
+        if workspace_id != personal {
+            return Err(err("workspace_id", "must be this account's workspace_id."));
+        }
+        workspace_id
+    };
     if entity == WORKSPACES && id != workspace_id {
-        return Err((
+        return Err(err(
             "id",
-            "of a workspaces record must be this account's workspace_id.",
+            if projects {
+                "of a workspaces record must be its workspace_id."
+            } else {
+                "of a workspaces record must be this account's workspace_id."
+            },
+        ));
+    }
+    if entity == NOTES && workspace_id != personal {
+        return Err(err(
+            "entity",
+            "is notes, which belongs to the personal workspace only.",
         ));
     }
     if !matches!(map.get("data"), Some(Value::Object(_) | Value::Null)) {
-        return Err(("data", "must be a JSON object or null."));
+        return Err(err("data", "must be a JSON object or null."));
     }
-    let version = map
+    let record_version = map
         .get("version")
         .and_then(Value::as_i64)
         .filter(|v| *v >= 0)
-        .ok_or(("version", "must be an integer ≥ 0."))?;
+        .ok_or(err("version", "must be an integer ≥ 0."))?;
     let hlc = string_field(&map, "hlc")?;
     if !is_valid_hlc(hlc) {
-        return Err(("hlc", "is not a valid HLC."));
+        return Err(err("hlc", "is not a valid HLC."));
     }
     let deleted = map
         .get("deleted")
         .and_then(Value::as_bool)
-        .ok_or(("deleted", "must be true or false."))?;
+        .ok_or(err("deleted", "must be true or false."))?;
     let device_id = id_field(&map, "device_id")?;
 
     let (entity, id, workspace_id, hlc, device_id) = (
@@ -308,157 +393,452 @@ fn parse_record(record: Value, workspace_id: &str, version: u32) -> Result<PushR
         device_id.to_string(),
     );
     let data = match map.remove("data") {
-        Some(Value::Null) | None => None,
         Some(mut object) => {
             replace_nul(&mut object);
-            Some(object)
+            match object {
+                Value::Object(object) => Some(object),
+                _ => None,
+            }
         }
+        None => None,
+    };
+    // Version 2 never sends field stamps; anything it sends under that name is ignored, as before.
+    let fields = if version >= FIELDS_SINCE {
+        parse_fields(
+            map.remove("fields"),
+            data.as_ref(),
+            &stamp(&hlc, &device_id),
+        )?
+    } else {
+        None
     };
     Ok(PushRecord {
         entity,
         id,
         workspace_id,
         data,
-        version,
+        fields,
+        version: record_version,
         hlc,
         deleted,
         device_id,
     })
 }
 
+/// `fields` (absent or `null` = none): an object of field stamps, each valid, at most the record's stamp, and only
+/// for keys of `data` or `deleted`.
+fn parse_fields(
+    raw: Option<Value>,
+    data: Option<&Map<String, Value>>,
+    record_stamp: &str,
+) -> Result<Option<Fields>, FieldError> {
+    const NOT_STAMPS: &str = "must be an object of field stamps.";
+    let map = match raw {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err(err("fields", NOT_STAMPS)),
+    };
+    let mut fields = Fields::new();
+    for (key, value) in map {
+        // Keys follow `data`'s, whose NUL characters became U+FFFD.
+        let key = if key.contains('\0') {
+            key.replace('\0', "\u{FFFD}")
+        } else {
+            key
+        };
+        let Value::String(field_stamp) = value else {
+            return Err(err("fields", NOT_STAMPS));
+        };
+        let name = || Cow::Owned(format!("fields.{key}"));
+        if !is_valid_field_stamp(&field_stamp) {
+            return Err((name(), "is not a valid field stamp."));
+        }
+        if field_stamp.as_str() > record_stamp {
+            return Err((name(), "is newer than the record's stamp."));
+        }
+        if key != DELETED && !data.is_some_and(|d| d.contains_key(&key)) {
+            return Err((name(), "names a key that the record's data does not have."));
+        }
+        fields.insert(key, field_stamp);
+    }
+    Ok(Some(fields))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
-// Handlers
+// Storage
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Insert, or replace when the incoming `(hlc, device_id)` is strictly greater (byte-wise: "C" collation). Returns
-/// a row only when the change was applied. `nextval` runs for every statement, so ignored versions leave gaps in
-/// the (global) sequence; the numbers a user sees still strictly increase.
-///
-/// `data` is merged key by key (top level): the pushed keys win, a stored key the push lacks is kept. A client one
-/// protocol version older does not know fields added since and leaves them out; replacing `data` wholesale would
-/// erase them on every device. A purge (`data: null`) replaces, and so does the first version after a purge.
-const UPSERT_SQL: &str = "\
-INSERT INTO records (user_id, entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nextval('records_server_seq'), $10)
-ON CONFLICT (user_id, entity, id) DO UPDATE SET
-    workspace_id = EXCLUDED.workspace_id,
-    data = CASE WHEN EXCLUDED.data IS NULL OR records.data IS NULL THEN EXCLUDED.data
-                ELSE records.data || EXCLUDED.data END,
-    version = EXCLUDED.version,
-    hlc = EXCLUDED.hlc,
-    deleted = EXCLUDED.deleted,
-    device_id = EXCLUDED.device_id,
-    server_seq = EXCLUDED.server_seq,
-    updated_at = EXCLUDED.updated_at
-WHERE (records.hlc, records.device_id) < (EXCLUDED.hlc, EXCLUDED.device_id)
-RETURNING server_seq";
+/// Where records live: the caller's personal workspace (`records`, keyed by the user id) or a project
+/// (`project_records`, keyed by the project id).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Stream {
+    Personal(Uuid),
+    Project(Uuid),
+}
 
-const SELECT_ONE_SQL: &str = "\
-SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at
-FROM records WHERE user_id = $1 AND entity = $2 AND id = $3";
+/// The statements of one table.
+struct Statements {
+    /// The stored versions of `($2[i], $3[i])` pairs.
+    select: &'static str,
+    /// Stores a version with a new `server_seq`; returns it.
+    upsert: &'static str,
+    /// A pull page, see [`PULL_PAGE_BYTES`].
+    pull: &'static str,
+}
 
-/// Only the entities the request's protocol version knows (`$4`), so the `LIMIT` (and with it `has_more` and
-/// `next_seq`) counts only records that version may see.
+macro_rules! statements {
+    ($table:literal, $key:literal) => {
+        Statements {
+            select: concat!(
+                "SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted, ",
+                "device_id, server_seq, updated_at FROM ", $table, " WHERE ", $key, " = $1 ",
+                "AND (entity, id) IN (SELECT e, i FROM unnest($2::text[], $3::text[]) AS t (e, i))"
+            ),
+            upsert: concat!(
+                "INSERT INTO ", $table, " (", $key, ", entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, ",
+                "version, hlc, deleted, device_id, server_seq, updated_at) ",
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nextval('records_server_seq'), $12) ",
+                "ON CONFLICT (", $key, ", entity, id) DO UPDATE SET ",
+                "workspace_id = EXCLUDED.workspace_id, data = EXCLUDED.data, field_hlcs = EXCLUDED.field_hlcs, ",
+                "field_hlcs_stamp = EXCLUDED.field_hlcs_stamp, version = EXCLUDED.version, hlc = EXCLUDED.hlc, ",
+                "deleted = EXCLUDED.deleted, device_id = EXCLUDED.device_id, server_seq = EXCLUDED.server_seq, ",
+                "updated_at = EXCLUDED.updated_at ",
+                "RETURNING server_seq"
+            ),
+            // The next page: up to `$3` records (`limit + 1`, to know whether more follow) of the entities `$4`, cut
+            // where the running total of `data` sizes passes `$5` (the first record always stays). `page_rows` is
+            // how many records the uncut page had, so `has_more` also covers a page cut by size. Only the entities
+            // the request's version knows, so the `LIMIT` (and with it `has_more` and `next_seq`) counts only records
+            // that version may see.
+            pull: concat!(
+                "SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted, ",
+                "device_id, server_seq, updated_at, page_rows FROM (",
+                " SELECT page.*,",
+                " sum(size) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING) AS upto,",
+                " row_number() OVER (ORDER BY server_seq) AS rn,",
+                " count(*) OVER () AS page_rows",
+                " FROM (",
+                "  SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted,",
+                "  device_id, server_seq, updated_at, coalesce(octet_length(data::text), 0)::bigint AS size",
+                "  FROM ", $table, " WHERE ", $key, " = $1 AND server_seq > $2 AND entity = ANY($4)",
+                "  ORDER BY server_seq ASC LIMIT $3",
+                " ) page",
+                ") sized WHERE rn = 1 OR upto <= $5 ORDER BY server_seq ASC"
+            ),
+        }
+    };
+}
+
+const PERSONAL_STATEMENTS: Statements = statements!("records", "user_id");
+const PROJECT_STATEMENTS: Statements = statements!("project_records", "project_id");
+
+impl Stream {
+    fn key(self) -> Uuid {
+        match self {
+            Stream::Personal(user_id) => user_id,
+            Stream::Project(project_id) => project_id,
+        }
+    }
+
+    fn statements(self) -> &'static Statements {
+        match self {
+            Stream::Personal(_) => &PERSONAL_STATEMENTS,
+            Stream::Project(_) => &PROJECT_STATEMENTS,
+        }
+    }
+}
+
 /// Most `data` bytes (as JSON text) a pull page carries before it stops early. A note body can be about 1 MiB, so a
 /// page of `limit` records could otherwise reach hundreds of MiB. A page always holds at least one record.
 pub const PULL_PAGE_BYTES: i64 = 4 * 1024 * 1024;
 
-/// The next page: up to `$3` records (`limit + 1`, to know whether more follow) of the entities `$4`, cut where the
-/// running total of `data` sizes passes `$5` (the first record always stays). `page_rows` is how many records the
-/// uncut page had, so `has_more` also covers a page cut by size.
-const PULL_SQL: &str = "\
-SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at, page_rows
-FROM (
-    SELECT page.*,
-           sum(size) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING) AS upto,
-           row_number() OVER (ORDER BY server_seq) AS rn,
-           count(*) OVER () AS page_rows
-    FROM (
-        SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at,
-               coalesce(octet_length(data::text), 0)::bigint AS size
-        FROM records WHERE user_id = $1 AND server_seq > $2 AND entity = ANY($4)
-        ORDER BY server_seq ASC LIMIT $3
-    ) page
-) sized
-WHERE rn = 1 OR upto <= $5
-ORDER BY server_seq ASC";
+/// A stored record, its field stamps complete.
+#[derive(Debug, Clone)]
+struct Stored {
+    entity: String,
+    id: String,
+    workspace_id: String,
+    version: Version,
+    server_seq: i64,
+    updated_at: i64,
+}
 
-/// `POST /v1/sync/push {"records": [Record]}` → `{"accepted": [...], "rejected": [...]}`.
+impl Stored {
+    /// Field stamps are taken from `field_hlcs` only when they were written for the row's current stamp
+    /// (`field_hlcs_stamp`): a row stored before field stamps existed, or written since by a binary that does not
+    /// know them (a rollback), has every field at its record stamp.
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let data: Option<Value> = row.try_get("data")?;
+        let mut version = Version {
+            data: match data {
+                Some(Value::Object(map)) => Some(map),
+                _ => None,
+            },
+            fields: Fields::new(),
+            deleted: row.try_get("deleted")?,
+            version: row.try_get("version")?,
+            hlc: row.try_get("hlc")?,
+            device_id: row.try_get("device_id")?,
+        };
+        let fields_stamp: Option<String> = row.try_get("field_hlcs_stamp")?;
+        if fields_stamp.as_deref() == Some(version.stamp().as_str()) {
+            if let Some(Value::Object(map)) = row.try_get::<Option<Value>, _>("field_hlcs")? {
+                version.fields = map
+                    .into_iter()
+                    .filter_map(|(k, v)| match v {
+                        Value::String(s) if is_valid_field_stamp(&s) => Some((k, s)),
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
+        Ok(Stored {
+            entity: row.try_get("entity")?,
+            id: row.try_get("id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            version: version.complete(),
+            server_seq: row.try_get("server_seq")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+
+    /// The wire record; `fields` only for a request that knows field stamps.
+    fn to_server_record(&self, with_fields: bool) -> ServerRecord {
+        ServerRecord {
+            entity: self.entity.clone(),
+            id: self.id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            data: self.version.data.clone().map(Value::Object),
+            fields: with_fields.then(|| self.version.fields.clone()),
+            version: self.version.version,
+            hlc: self.version.hlc.clone(),
+            deleted: self.version.deleted,
+            device_id: self.version.device_id.clone(),
+            server_seq: self.server_seq,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+type RecordKey = (Stream, String, String);
+
+/// The stored versions of the records `wanted` names, by `(stream, entity, id)`.
+async fn load_stored(
+    conn: &mut PgConnection,
+    wanted: &HashMap<Stream, Vec<(String, String)>>,
+) -> Result<HashMap<RecordKey, Stored>, sqlx::Error> {
+    let mut stored = HashMap::new();
+    for (stream, keys) in wanted {
+        let (entities, ids): (Vec<&str>, Vec<&str>) =
+            keys.iter().map(|(e, i)| (e.as_str(), i.as_str())).unzip();
+        let rows = sqlx::query(stream.statements().select)
+            .bind(stream.key())
+            .bind(&entities)
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in &rows {
+            let s = Stored::from_row(row)?;
+            stored.insert((*stream, s.entity.clone(), s.id.clone()), s);
+        }
+    }
+    Ok(stored)
+}
+
+/// Stores `result` as the new version of `rec`'s record with a new `server_seq`, which it returns.
+async fn store(
+    conn: &mut PgConnection,
+    stream: Stream,
+    rec: &PushRecord,
+    result: &Version,
+    now_ms: i64,
+) -> Result<i64, sqlx::Error> {
+    let fields = Value::Object(
+        result
+            .fields
+            .iter()
+            .map(|(k, s)| (k.clone(), Value::String(s.clone())))
+            .collect(),
+    );
+    sqlx::query_scalar(stream.statements().upsert)
+        .bind(stream.key())
+        .bind(&rec.entity)
+        .bind(&rec.id)
+        .bind(&rec.workspace_id)
+        .bind(result.data.clone().map(Value::Object))
+        .bind(fields)
+        .bind(result.stamp())
+        .bind(result.version)
+        .bind(&result.hlc)
+        .bind(result.deleted)
+        .bind(&result.device_id)
+        .bind(now_ms)
+        .fetch_one(conn)
+        .await
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `POST /v1/sync/push {"records": [Record]}` → `{"accepted", "merged", "rejected", "refused"}` (version 2:
+/// `{"accepted", "rejected"}`).
+///
+/// Pushes are serialized per workspace: the transaction locks the user's row (when the push holds personal records),
+/// then the row of each project it names that the caller is a member of, in project id order, before it draws
+/// sequence numbers; they become visible at commit, in order, so a concurrent pull of one workspace can never skip
+/// one. Membership is read again after the project's lock, so a member removed (or a project deleted) a moment ago is
+/// refused at once.
 pub async fn push(
     State(state): State<AppState>,
     auth: AuthUser,
     ClientProtocol(version): ClientProtocol,
     ApiJson(body): ApiJson<PushBody>,
 ) -> Result<Json<PushResponse>, ApiError> {
-    let records = validate(body.records, &auth.workspace_id.to_string(), version)?;
-    let mut response = PushResponse {
-        accepted: Vec::with_capacity(records.len()),
-        rejected: Vec::new(),
-    };
+    let personal = auth.workspace_id.to_string();
+    let records = validate(body.records, &personal, version)?;
+    let with_fields = version >= FIELDS_SINCE;
+    let mut response = PushResponse::new(version, records.len());
     if records.is_empty() {
         return Ok(Json(response));
     }
 
+    let has_personal = records.iter().any(|r| r.workspace_id == personal);
+    let project_ids: BTreeSet<Uuid> = records
+        .iter()
+        .filter(|r| r.workspace_id != personal)
+        .filter_map(|r| parse_workspace_id(&r.workspace_id))
+        .collect();
+
     let now_ms = chrono::Utc::now().timestamp_millis();
     let mut tx = state.pool.begin().await?;
-    // Serialize this user's pushes: sequence numbers are drawn while the user's row is locked and become visible at
-    // commit, in order, so a concurrent pull can never skip one.
-    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(auth.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
+    if has_personal {
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(auth.user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+    }
+    // BTreeSet: project id order.
+    let mut roles: HashMap<String, (Uuid, Role)> = HashMap::new();
+    for project_id in project_ids {
+        if let Some(role) = projects::lock_for_push(&mut tx, project_id, auth.user_id).await? {
+            roles.insert(project_id.to_string(), (project_id, role));
+        }
+    }
+
+    let stream_of = |rec: &PushRecord| -> Option<(Stream, Option<Role>)> {
+        if rec.workspace_id == personal {
+            Some((Stream::Personal(auth.user_id), None))
+        } else {
+            roles
+                .get(&rec.workspace_id)
+                .map(|(id, role)| (Stream::Project(*id), Some(*role)))
+        }
+    };
+    let mut wanted: HashMap<Stream, Vec<(String, String)>> = HashMap::new();
+    for rec in &records {
+        if let Some((stream, _)) = stream_of(rec) {
+            wanted
+                .entry(stream)
+                .or_default()
+                .push((rec.entity.clone(), rec.id.clone()));
+        }
+    }
+    let mut stored = load_stored(&mut tx, &wanted).await?;
 
     for rec in records {
-        let applied: Option<i64> = sqlx::query_scalar(UPSERT_SQL)
-            .bind(auth.user_id)
-            .bind(&rec.entity)
-            .bind(&rec.id)
-            .bind(&rec.workspace_id)
-            .bind(&rec.data)
-            .bind(rec.version)
-            .bind(&rec.hlc)
-            .bind(rec.deleted)
-            .bind(&rec.device_id)
-            .bind(now_ms)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if let Some(server_seq) = applied {
-            response.accepted.push(Accepted {
+        let Some((stream, role)) = stream_of(&rec) else {
+            if let Some(refused) = response.refused.as_mut() {
+                refused.push(Refused {
+                    entity: rec.entity,
+                    id: rec.id,
+                    workspace_id: rec.workspace_id,
+                    reason: NOT_MEMBER,
+                });
+            }
+            continue;
+        };
+        let key: RecordKey = (stream, rec.entity.clone(), rec.id.clone());
+        let current = stored.get(&key);
+
+        // A project's own workspaces record (its name) is the owner's, and it is never deleted through a push.
+        let project_workspace = matches!(stream, Stream::Project(_)) && rec.entity == WORKSPACES;
+        if project_workspace && (role != Some(Role::Owner) || rec.deleted || rec.data.is_none()) {
+            let current = current.ok_or_else(|| {
+                ApiError::internal(
+                    "a project has no workspaces record (it is stored at registration)",
+                )
+            })?;
+            response.rejected.push(WithServerRecord {
                 entity: rec.entity,
                 id: rec.id,
-                server_seq,
+                server_record: current.to_server_record(with_fields),
             });
             continue;
         }
-        // Not applied: an idempotent retry (same pair) or an older version. The stored record has the pushed entity,
-        // which `validate` checked against this request's version, so it needs no version filter.
-        let row = sqlx::query(SELECT_ONE_SQL)
-            .bind(auth.user_id)
-            .bind(&rec.entity)
-            .bind(&rec.id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let stored = ServerRecord::from_row(&row)?;
-        if stored.hlc == rec.hlc && stored.device_id == rec.device_id {
+
+        let pushed = rec.to_version();
+        let result = match current {
+            None => pushed.clone(),
+            Some(current) => merge(&current.version, &pushed),
+        };
+        let unchanged = current.filter(|c| c.version == result).cloned();
+        let now = match unchanged {
+            Some(same) => same,
+            None => {
+                let server_seq = store(&mut tx, stream, &rec, &result, now_ms).await?;
+                if project_workspace {
+                    if let Some(Value::String(name)) =
+                        result.data.as_ref().and_then(|d| d.get("name"))
+                    {
+                        projects::follow_name(&mut tx, stream.key(), name).await?;
+                    }
+                }
+                let now = Stored {
+                    entity: rec.entity.clone(),
+                    id: rec.id.clone(),
+                    workspace_id: rec.workspace_id.clone(),
+                    version: result,
+                    server_seq,
+                    updated_at: now_ms,
+                };
+                stored.insert(key, now.clone());
+                now
+            }
+        };
+
+        let accepted = if with_fields {
+            won_everything(&pushed, &now.version)
+        } else {
+            // Version 2: the push won when the result has its record stamp (every key it sent is at that stamp).
+            now.version.hlc == pushed.hlc && now.version.device_id == pushed.device_id
+        };
+        if accepted {
             response.accepted.push(Accepted {
                 entity: rec.entity,
                 id: rec.id,
-                server_seq: stored.server_seq,
+                server_seq: now.server_seq,
             });
         } else {
-            response.rejected.push(Rejected {
+            let answer = WithServerRecord {
                 entity: rec.entity,
                 id: rec.id,
-                server_record: stored,
-            });
+                server_record: now.to_server_record(with_fields),
+            };
+            match response.merged.as_mut() {
+                Some(merged) => merged.push(answer),
+                None => response.rejected.push(answer),
+            }
         }
     }
     tx.commit().await?;
     tracing::debug!(
         user_id = %auth.user_id,
         accepted = response.accepted.len(),
+        merged = response.merged.as_ref().map_or(0, Vec::len),
         rejected = response.rejected.len(),
+        refused = response.refused.as_ref().map_or(0, Vec::len),
         "push"
     );
     Ok(Json(response))
@@ -492,8 +872,39 @@ fn pull_params(params: &HashMap<String, String>) -> Result<(i64, i64), ApiError>
     Ok((since, limit))
 }
 
-/// `GET /v1/sync/pull?since=<seq>&limit=<n>` → the caller's records with `server_seq > since`, ascending, of the
-/// entities the request's protocol version knows.
+/// The workspace a pull reads: `?workspace` absent or the caller's workspace id → personal; a project id → that
+/// project when the caller is a member of it now (`404` otherwise). A version-2 request always pulls the personal
+/// workspace.
+async fn pull_stream(
+    state: &AppState,
+    auth: &AuthUser,
+    version: u32,
+    params: &HashMap<String, String>,
+) -> Result<Stream, ApiError> {
+    let personal = Stream::Personal(auth.user_id);
+    if version < PROJECTS_SINCE {
+        return Ok(personal);
+    }
+    let Some(workspace) = params.get("workspace") else {
+        return Ok(personal);
+    };
+    if *workspace == auth.workspace_id.to_string() {
+        return Ok(personal);
+    }
+    let project_id = parse_workspace_id(workspace).ok_or_else(|| {
+        ApiError::field(
+            "workspace",
+            "workspace must be a workspace id (a UUID in lowercase with hyphens).",
+        )
+    })?;
+    match projects::role_of(&state.pool, project_id, auth.user_id).await? {
+        Some(_) => Ok(Stream::Project(project_id)),
+        None => Err(ApiError::Missing(projects::PROJECT_NOT_FOUND)),
+    }
+}
+
+/// `GET /v1/sync/pull?since=<seq>&limit=<n>&workspace=<id>` → the workspace's records with `server_seq > since`,
+/// ascending, of the entities the request's protocol version knows.
 pub async fn pull(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -501,8 +912,9 @@ pub async fn pull(
     ApiQuery(params): ApiQuery<HashMap<String, String>>,
 ) -> Result<Json<PullResponse>, ApiError> {
     let (since, limit) = pull_params(&params)?;
-    let rows = sqlx::query(PULL_SQL)
-        .bind(auth.user_id)
+    let stream = pull_stream(&state, &auth, version, &params).await?;
+    let rows = sqlx::query(stream.statements().pull)
+        .bind(stream.key())
         .bind(since)
         .bind(limit + 1)
         .bind(known_entities(version))
@@ -513,10 +925,11 @@ pub async fn pull(
         Some(row) => row.try_get("page_rows")?,
         None => 0,
     };
+    let with_fields = version >= FIELDS_SINCE;
     let records = rows
         .iter()
         .take(limit as usize)
-        .map(ServerRecord::from_row)
+        .map(|row| Stored::from_row(row).map(|s| s.to_server_record(with_fields)))
         .collect::<Result<Vec<_>, _>>()?;
     // More follow when the page had `limit + 1` records, or when it was cut by size before its end.
     let has_more = page_rows > records.len() as i64;
@@ -535,6 +948,7 @@ mod tests {
     use serde_json::json;
 
     const WS: &str = "0190a5d0-0000-4000-8000-000000000001";
+    const PROJECT: &str = "0190a5d0-0000-4000-8000-0000000000aa";
     /// The current protocol version.
     const N: u32 = PROTOCOL_VERSION;
 
@@ -571,6 +985,10 @@ mod tests {
         }
     }
 
+    fn object(v: Value) -> Option<Map<String, Value>> {
+        v.as_object().cloned()
+    }
+
     #[test]
     fn hlc_format() {
         assert!(is_valid_hlc("001731340800000-00000"));
@@ -589,29 +1007,85 @@ mod tests {
     }
 
     #[test]
+    fn workspace_ids_are_canonical_uuids() {
+        assert!(parse_workspace_id(WS).is_some());
+        for bad in [
+            "",
+            "x",
+            "0190A5D0-0000-4000-8000-000000000001",
+            "0190a5d000004000800000000000000 1",
+            "0190a5d0000040008000000000000001",
+            "{0190a5d0-0000-4000-8000-000000000001}",
+            "urn:uuid:0190a5d0-0000-4000-8000-000000000001",
+        ] {
+            assert!(parse_workspace_id(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn valid_records() {
-        let records = validate(
-            vec![rec(), with(json!({"data": null, "deleted": true}))],
-            WS,
-            N,
-        )
-        .unwrap();
-        assert_eq!(records[0].data, Some(json!({ "title": "x" })));
-        assert_eq!(records[1].data, None);
-        // The workspace record itself, and NUL inside data (replaced).
-        let ws = with(
-            json!({"entity": "workspaces", "id": WS, "data": {"name": "a\u{0}b", "k\u{0}": 1}}),
-        );
-        let parsed = validate(vec![ws], WS, N).unwrap();
+        for version in [MIN_PROTOCOL_VERSION, N] {
+            let records = validate(
+                vec![rec(), with(json!({"data": null, "deleted": true}))],
+                WS,
+                version,
+            )
+            .unwrap();
+            assert_eq!(records[0].data, object(json!({ "title": "x" })));
+            assert_eq!(records[0].fields, None);
+            assert_eq!(records[1].data, None);
+            // The workspace record itself, and NUL inside data (replaced).
+            let ws = with(
+                json!({"entity": "workspaces", "id": WS, "data": {"name": "a\u{0}b", "k\u{0}": 1}}),
+            );
+            let parsed = validate(vec![ws], WS, version).unwrap();
+            assert_eq!(
+                parsed[0].data,
+                object(json!({ "name": "a\u{FFFD}b", "k\u{FFFD}": 1 }))
+            );
+            assert!(validate(Vec::new(), WS, version).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn version_3_records_may_name_a_project_and_field_stamps() {
+        let task = with(json!({
+            "workspace_id": PROJECT,
+            "data": { "title": "x", "k\u{0}": 1 },
+            "fields": {
+                "title": "001731340800000-00000/d1",
+                "k\u{0}": "001731340700000-00000/zz",
+                "deleted": "001731340700000-00000/d0"
+            }
+        }));
+        let ws = with(json!({ "entity": "workspaces", "id": PROJECT, "workspace_id": PROJECT }));
+        // Any workspace id is valid input: whether the caller may write there is decided per record.
+        let other = with(json!({ "workspace_id": "not-a-project", "fields": null }));
+        let parsed = validate(vec![task, ws, other], WS, 3).unwrap();
+        assert_eq!(parsed[0].workspace_id, PROJECT);
+        let fields = parsed[0].fields.clone().unwrap();
         assert_eq!(
-            parsed[0].data,
-            Some(json!({ "name": "a\u{FFFD}b", "k\u{FFFD}": 1 }))
+            fields.keys().collect::<Vec<_>>(),
+            ["deleted", "k\u{FFFD}", "title"]
         );
-        assert!(validate(Vec::new(), WS, N).unwrap().is_empty());
+        assert_eq!(parsed[1].entity, "workspaces");
+        assert_eq!(parsed[2].fields, None);
+        let version = parsed[0].to_version();
+        assert_eq!(version.fields["k\u{FFFD}"], "001731340700000-00000/zz");
+        assert_eq!(version.fields["deleted"], "001731340700000-00000/d0");
+
+        // Version 2: the personal workspace only, and field stamps are ignored.
+        assert_eq!(
+            error_field_in(vec![with(json!({ "workspace_id": PROJECT }))], 2),
+            "records[0].workspace_id"
+        );
+        let v2 = validate(vec![with(json!({ "fields": { "title": "bogus" } }))], WS, 2).unwrap();
+        assert_eq!(v2[0].fields, None);
     }
 
     #[test]
     fn each_invalid_field_is_named() {
+        let stamp_at = |wall: u64, dev: &str| format!("{wall:015}-00000/{dev}");
         for (patch, field) in [
             (
                 json!({"entity": "board_task_assignees"}),
@@ -621,14 +1095,30 @@ mod tests {
             (json!({"id": ""}), "records[1].id"),
             (json!({"id": "x".repeat(65)}), "records[1].id"),
             (json!({"id": "a\u{0}"}), "records[1].id"),
-            (json!({"workspace_id": "other"}), "records[1].workspace_id"),
             (
                 json!({"workspace_id": "<remove>"}),
+                "records[1].workspace_id",
+            ),
+            (json!({"workspace_id": ""}), "records[1].workspace_id"),
+            (
+                json!({"workspace_id": "w".repeat(65)}),
                 "records[1].workspace_id",
             ),
             (
                 json!({"entity": "workspaces", "id": "not-the-workspace"}),
                 "records[1].id",
+            ),
+            (
+                json!({"entity": "workspaces", "id": WS, "workspace_id": PROJECT}),
+                "records[1].id",
+            ),
+            (
+                json!({"entity": "notes", "workspace_id": PROJECT}),
+                "records[1].entity",
+            ),
+            (
+                json!({"entity": "notes", "workspace_id": "someone-else"}),
+                "records[1].entity",
             ),
             (json!({"data": [1]}), "records[1].data"),
             (json!({"data": "<remove>"}), "records[1].data"),
@@ -639,6 +1129,39 @@ mod tests {
             (json!({"device_id": ""}), "records[1].device_id"),
             (json!({"device_id": "d".repeat(65)}), "records[1].device_id"),
             (json!({"device_id": "d\u{0}"}), "records[1].device_id"),
+            (json!({"fields": []}), "records[1].fields"),
+            (json!({"fields": "x"}), "records[1].fields"),
+            (json!({"fields": {"title": 5}}), "records[1].fields"),
+            (
+                json!({"fields": {"title": "001731340800000-00000"}}),
+                "records[1].fields.title",
+            ),
+            (
+                json!({"fields": {"title": "001731340800000-00000/"}}),
+                "records[1].fields.title",
+            ),
+            (
+                json!({"fields": {"title": format!("001731340800000-00000/{}", "d".repeat(65))}}),
+                "records[1].fields.title",
+            ),
+            // Newer than the record's stamp (001731340800000-00000/d1): a later HLC, or a greater device id.
+            (
+                json!({"fields": {"title": stamp_at(1_731_340_800_001, "d1")}}),
+                "records[1].fields.title",
+            ),
+            (
+                json!({"fields": {"deleted": stamp_at(1_731_340_800_000, "d2")}}),
+                "records[1].fields.deleted",
+            ),
+            // Only keys of data, and deleted.
+            (
+                json!({"fields": {"nope": stamp_at(1, "d1")}}),
+                "records[1].fields.nope",
+            ),
+            (
+                json!({"data": null, "fields": {"title": stamp_at(1, "d1")}}),
+                "records[1].fields.title",
+            ),
         ] {
             assert_eq!(
                 error_field(vec![rec(), with(patch.clone())]),
@@ -647,6 +1170,18 @@ mod tests {
             );
         }
         assert_eq!(error_field(vec![rec(), json!(5)]), "records[1]");
+        // The record's own stamp, and a purge's deleted stamp, are fine.
+        assert!(validate(
+            vec![
+                with(json!({"fields": {"title": stamp_at(1_731_340_800_000, "d1")}})),
+                with(
+                    json!({"data": null, "deleted": true, "fields": {"deleted": stamp_at(1, "x")}})
+                ),
+            ],
+            WS,
+            N
+        )
+        .is_ok());
         // The first invalid record decides, even when a later one is invalid too.
         assert_eq!(
             error_field(vec![
@@ -662,6 +1197,26 @@ mod tests {
     }
 
     #[test]
+    fn field_messages_are_sentences() {
+        let message = |patch: Value| match validate(vec![with(patch)], WS, N) {
+            Err(err) => err.message(),
+            Ok(_) => panic!("expected an error"),
+        };
+        assert_eq!(
+            message(json!({"fields": {"title": "x"}})),
+            "records[0].fields.title is not a valid field stamp."
+        );
+        assert_eq!(
+            message(json!({"fields": {"title": "999999999999999-00000/d1"}})),
+            "records[0].fields.title is newer than the record's stamp."
+        );
+        assert_eq!(
+            message(json!({"entity": "notes", "workspace_id": PROJECT})),
+            "records[0].entity is notes, which belongs to the personal workspace only."
+        );
+    }
+
+    #[test]
     fn entities_carry_the_version_that_introduced_them() {
         let names: Vec<&str> = ENTITIES.iter().map(|e| e.name).collect();
         assert_eq!(
@@ -672,7 +1227,10 @@ mod tests {
                 "board_columns",
                 "board_task_types",
                 "board_tasks",
-                "notes"
+                "notes",
+                "board_task_updates",
+                "board_fields",
+                "board_field_values"
             ]
         );
         // Every entity is known to the current version; versions never decrease along the dependency order.
@@ -688,16 +1246,21 @@ mod tests {
                 "board_tasks"
             ]
         );
-        assert_eq!(known_entities(2), names);
-        assert_eq!(known_entities(MIN_PROTOCOL_VERSION).len(), 5);
+        assert_eq!(known_entities(2), names[..6]);
+        assert_eq!(known_entities(3), names);
+        assert_eq!(known_entities(MIN_PROTOCOL_VERSION), names[..6]);
+        assert!(entity_known("board_task_updates", 3));
+        assert!(!entity_known("board_task_updates", 2));
+        assert!(entity_known("board_fields", 3) && entity_known("board_field_values", 3));
+        assert!(!entity_known("board_fields", 2) && !entity_known("board_field_values", 2));
         assert!(entity_known("notes", 2));
         assert!(!entity_known("notes", 1));
         assert!(entity_known("board_tasks", 1));
-        assert!(!entity_known("board_task_assignees", 2));
+        assert!(!entity_known("board_task_assignees", 3));
     }
 
     #[test]
-    fn notes_are_refused_in_version_1_like_an_unknown_entity() {
+    fn an_entity_newer_than_the_request_is_refused_like_an_unknown_one() {
         let note = with(json!({
             "entity": "notes", "id": "n1",
             "data": { "title": "T", "body": "# Hi", "pinned": 0, "created_at": 1, "updated_at": 1 }
@@ -708,8 +1271,6 @@ mod tests {
             error_field_in(vec![rec(), note.clone()], 1),
             "records[1].entity"
         );
-        let unknown = error_field_in(vec![rec(), with(json!({"entity": "nope"}))], 1);
-        assert_eq!(unknown, "records[1].entity");
         // The same message as an unknown entity.
         match (
             validate(vec![note], WS, 1),
@@ -733,6 +1294,39 @@ mod tests {
             Err(err) => assert_eq!(err.message(), "records[3].hlc is not a valid HLC."),
             Ok(_) => panic!("expected an error"),
         }
+    }
+
+    #[test]
+    fn push_answers_by_version() {
+        let v3 = serde_json::to_value(PushResponse::new(3, 0)).unwrap();
+        assert_eq!(
+            v3,
+            json!({ "accepted": [], "merged": [], "rejected": [], "refused": [] })
+        );
+        let v2 = serde_json::to_value(PushResponse::new(2, 0)).unwrap();
+        assert_eq!(v2, json!({ "accepted": [], "rejected": [] }));
+    }
+
+    #[test]
+    fn statements_name_their_table() {
+        assert!(PERSONAL_STATEMENTS
+            .select
+            .contains("FROM records WHERE user_id = $1"));
+        assert!(PERSONAL_STATEMENTS
+            .upsert
+            .contains("ON CONFLICT (user_id, entity, id)"));
+        assert!(PERSONAL_STATEMENTS
+            .pull
+            .contains("FROM records WHERE user_id = $1"));
+        assert!(PROJECT_STATEMENTS
+            .select
+            .contains("FROM project_records WHERE project_id = $1"));
+        assert!(PROJECT_STATEMENTS
+            .upsert
+            .starts_with("INSERT INTO project_records (project_id, entity"));
+        assert!(PROJECT_STATEMENTS
+            .pull
+            .contains("FROM project_records WHERE project_id = $1"));
     }
 
     #[test]

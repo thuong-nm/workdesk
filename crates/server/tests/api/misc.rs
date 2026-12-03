@@ -13,8 +13,8 @@ async fn healthz_reports_the_database() {
     };
     let get = api.get("/healthz").await;
     assert_eq!(get.status, StatusCode::OK);
-    assert_eq!(get.body, json!({ "status": "ok", "protocol": 2 }));
-    assert_eq!(get.header("workdesk-protocol"), Some("2"));
+    assert_eq!(get.body, json!({ "status": "ok", "protocol": 3 }));
+    assert_eq!(get.header("workdesk-protocol"), Some("3"));
     let head = api.request(Method::HEAD, "/healthz", None, None, &[]).await;
     assert_eq!(head.status, StatusCode::OK);
     assert!(head.text.is_empty());
@@ -34,8 +34,8 @@ async fn healthz_reports_the_database() {
     api.server.pool().close().await;
     let down = api.get("/healthz").await;
     assert_eq!(down.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(down.body, json!({ "status": "unavailable", "protocol": 2 }));
-    assert_eq!(down.header("workdesk-protocol"), Some("2"));
+    assert_eq!(down.body, json!({ "status": "unavailable", "protocol": 3 }));
+    assert_eq!(down.header("workdesk-protocol"), Some("3"));
     let head = api.request(Method::HEAD, "/healthz", None, None, &[]).await;
     assert_eq!(head.status, StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -47,12 +47,12 @@ async fn protocol_version_header() {
 
     // Every response carries the server's version: success, JSON errors, HTML pages, redirects, 204.
     let ok = api.get_auth("/v1/sync/pull", &s.access).await;
-    assert_eq!(ok.header("workdesk-protocol"), Some("2"));
+    assert_eq!(ok.header("workdesk-protocol"), Some("3"));
     assert_eq!(
         api.get("/v1/auth/providers")
             .await
             .header("workdesk-protocol"),
-        Some("2")
+        Some("3")
     );
     assert_error(&api.get("/v1/nope").await, 404, "not_found");
     assert_error(&api.get("/nope").await, 404, "not_found");
@@ -61,19 +61,19 @@ async fn protocol_version_header() {
         .browse(&api.server.url("/v1/auth/google/callback?state=x"))
         .await;
     assert_eq!(page.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(page.headers()["workdesk-protocol"], "2");
+    assert_eq!(page.headers()["workdesk-protocol"], "3");
     let redirect = api.browse(&api.start_url()).await;
     assert_eq!(redirect.status(), StatusCode::FOUND);
-    assert_eq!(redirect.headers()["workdesk-protocol"], "2");
+    assert_eq!(redirect.headers()["workdesk-protocol"], "3");
     let logout = api
         .post_auth("/v1/auth/logout", &api.new_user().await.access, None)
         .await;
     assert_eq!(logout.status, StatusCode::NO_CONTENT);
-    assert_eq!(logout.header("workdesk-protocol"), Some("2"));
+    assert_eq!(logout.header("workdesk-protocol"), Some("3"));
 
-    // Both supported versions (N − 1 = 1, N = 2) are served, and no header = version 1 (the sync tests check what
-    // each version sees). The answer always carries the server's version.
-    for version in ["1", "2", ""] {
+    // Both supported versions (N − 1 = 2, N = 3) are served (the sync tests check what each version sees). The
+    // answer always carries the server's version.
+    for version in ["2", "3"] {
         for (method, path) in [
             (Method::GET, "/v1/sync/pull"),
             (Method::POST, "/v1/sync/push"),
@@ -94,17 +94,43 @@ async fn protocol_version_header() {
                 "{version:?} {path}: {}",
                 resp.text
             );
-            assert_eq!(resp.header("workdesk-protocol"), Some("2"));
+            assert_eq!(resp.header("workdesk-protocol"), Some("3"));
         }
     }
+    // The project routes exist from version 3 on: a version-2 client gets what it got before, a 404.
+    let projects = api.get_auth("/v1/projects", &s.access).await;
+    assert_eq!(projects.status, StatusCode::OK, "{}", projects.text);
+    let v2 = api
+        .request(
+            Method::GET,
+            "/v1/projects",
+            Some(&s.access),
+            None,
+            &[("workdesk-protocol", "2")],
+        )
+        .await;
+    assert_error(&v2, 404, "not_found");
 
-    // Anything outside [N − 1, N] is refused before anything else (even authentication).
-    for bad in ["3", "0", "-1", "one", "1.0", "2.0", "99999999999"] {
+    // Anything outside [N − 1, N] is refused before anything else (even authentication), and so is a request without
+    // the header (version 1, no longer served).
+    for bad in [
+        "1",
+        "",
+        "4",
+        "0",
+        "-1",
+        "one",
+        "1.0",
+        "2.0",
+        "3.0",
+        "99999999999",
+    ] {
         for (method, path, token) in [
             (Method::GET, "/v1/sync/pull", Some(s.access.as_str())),
             (Method::POST, "/v1/sync/push", Some(s.access.as_str())),
             (Method::POST, "/v1/auth/refresh", None),
             (Method::GET, "/v1/auth/providers", None),
+            (Method::GET, "/v1/projects", Some(s.access.as_str())),
             (Method::GET, "/v1/unknown", None),
         ] {
             let resp = api
@@ -293,7 +319,7 @@ async fn error_shapes_outside_the_handlers() {
     let no_content_type = api
         .http
         .post(api.server.url("/v1/auth/refresh"))
-        .header("workdesk-protocol", "1")
+        .header("workdesk-protocol", "2")
         .body(r#"{"refresh_token":"x"}"#)
         .send()
         .await

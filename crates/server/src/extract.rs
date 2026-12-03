@@ -1,8 +1,8 @@
-//! Request extractors: JSON / query with contract-shaped rejections, bearer auth, client IP.
+//! Request extractors: JSON / query / path with contract-shaped rejections, bearer auth, client IP.
 
 use std::net::{IpAddr, SocketAddr};
 
-use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Query, Request};
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::HeaderMap;
@@ -45,6 +45,24 @@ where
         match Query::<T>::from_request_parts(parts, state).await {
             Ok(Query(value)) => Ok(ApiQuery(value)),
             Err(rejection) => Err(rejection.into()),
+        }
+    }
+}
+
+/// `Path<T>` whose rejection is an [`ApiError`] (`400 validation`, e.g. a segment that is not UTF-8 once decoded).
+pub struct ApiPath<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for ApiPath<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Path::<T>::from_request_parts(parts, state).await {
+            Ok(Path(value)) => Ok(ApiPath(value)),
+            Err(_) => Err(ApiError::field("path", "The address is invalid.")),
         }
     }
 }

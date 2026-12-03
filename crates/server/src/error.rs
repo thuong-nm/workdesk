@@ -24,12 +24,21 @@ pub enum ApiError {
     /// 401 `token_reused` — an already-rotated refresh token was presented; the session is now revoked.
     #[error("refresh token reused")]
     TokenReused,
+    /// 403 `forbidden` — a project action only the project's owner may take.
+    #[error("forbidden")]
+    Forbidden,
     /// 404 `not_found` — unknown route; Google endpoints when Google is not configured.
     #[error("not found")]
     NotFound,
+    /// 404 `not_found` with a sentence saying what is missing (a project the caller cannot see, an invitation).
+    #[error("not found: {0}")]
+    Missing(&'static str),
     /// 405 `method_not_allowed` — a known route with the wrong HTTP method (not in the contract's table).
     #[error("method not allowed")]
     MethodNotAllowed,
+    /// 409 `conflict` — the sentence says what is already there (a project id in use, a member already in).
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     /// 413 `payload_too_large` — request body over [`crate::MAX_BODY_BYTES`].
     #[error("payload too large")]
     PayloadTooLarge,
@@ -62,8 +71,10 @@ impl ApiError {
             ApiError::Unauthorized | ApiError::InvalidToken | ApiError::TokenReused => {
                 StatusCode::UNAUTHORIZED
             }
-            ApiError::NotFound => StatusCode::NOT_FOUND,
+            ApiError::Forbidden => StatusCode::FORBIDDEN,
+            ApiError::NotFound | ApiError::Missing(_) => StatusCode::NOT_FOUND,
             ApiError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::UnsupportedProtocol => StatusCode::UPGRADE_REQUIRED,
             ApiError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -77,8 +88,10 @@ impl ApiError {
             ApiError::Unauthorized => "unauthorized",
             ApiError::InvalidToken => "invalid_token",
             ApiError::TokenReused => "token_reused",
-            ApiError::NotFound => "not_found",
+            ApiError::Forbidden => "forbidden",
+            ApiError::NotFound | ApiError::Missing(_) => "not_found",
             ApiError::MethodNotAllowed => "method_not_allowed",
+            ApiError::Conflict(_) => "conflict",
             ApiError::PayloadTooLarge => "payload_too_large",
             ApiError::UnsupportedProtocol => "unsupported_protocol",
             ApiError::RateLimited { .. } => "rate_limited",
@@ -101,7 +114,9 @@ impl ApiError {
                 "This session was signed out because its refresh token was used twice. Sign in again."
                     .into()
             }
+            ApiError::Forbidden => "Only the project's owner can do this.".into(),
             ApiError::NotFound => "Not found.".into(),
+            ApiError::Missing(sentence) | ApiError::Conflict(sentence) => (*sentence).into(),
             ApiError::MethodNotAllowed => "This method is not allowed here.".into(),
             ApiError::PayloadTooLarge => "The request is too large (maximum 5 MiB).".into(),
             ApiError::UnsupportedProtocol => "Update Workdesk to keep syncing.".into(),
@@ -217,6 +232,7 @@ fn is_path(s: &str) -> bool {
 pub fn error_for_status(status: StatusCode) -> Response {
     let err = match status.as_u16() {
         401 => ApiError::Unauthorized,
+        403 => ApiError::Forbidden,
         404 => ApiError::NotFound,
         405 => ApiError::MethodNotAllowed,
         413 => ApiError::PayloadTooLarge,
@@ -247,6 +263,28 @@ mod tests {
             body,
             json!({ "error": { "code": "validation", "message": "records[3].hlc is not a valid HLC.",
                 "fields": { "records[3].hlc": "records[3].hlc is not a valid HLC." } } })
+        );
+    }
+
+    #[test]
+    fn project_errors() {
+        for (err, status, code) in [
+            (ApiError::Forbidden, 403, "forbidden"),
+            (ApiError::Missing("No such thing."), 404, "not_found"),
+            (ApiError::Conflict("Already there."), 409, "conflict"),
+        ] {
+            assert_eq!(err.status().as_u16(), status);
+            let body = err.body();
+            assert_eq!(body["error"]["code"], code);
+            assert!(body["error"].get("fields").is_none());
+        }
+        assert_eq!(
+            ApiError::Conflict("Already there.").message(),
+            "Already there."
+        );
+        assert_eq!(
+            ApiError::Forbidden.message(),
+            "Only the project's owner can do this."
         );
     }
 

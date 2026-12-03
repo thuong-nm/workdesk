@@ -348,6 +348,97 @@ impl Api {
         resp.body
     }
 
+    /// A pull of one workspace (`?workspace=`), in the current version; any status.
+    pub async fn pull_ws_resp(
+        &self,
+        token: &str,
+        workspace: &str,
+        since: i64,
+        limit: Option<i64>,
+    ) -> Resp {
+        let mut path = format!("/v1/sync/pull?since={since}&workspace={workspace}");
+        if let Some(limit) = limit {
+            path.push_str(&format!("&limit={limit}"));
+        }
+        self.get_auth(&path, token).await
+    }
+
+    /// A successful pull of one workspace.
+    pub async fn pull_ws(
+        &self,
+        token: &str,
+        workspace: &str,
+        since: i64,
+        limit: Option<i64>,
+    ) -> Value {
+        let resp = self.pull_ws_resp(token, workspace, since, limit).await;
+        assert_eq!(
+            resp.status,
+            StatusCode::OK,
+            "pull {workspace}: {}",
+            resp.text
+        );
+        resp.body
+    }
+
+    pub async fn delete_auth(&self, path: &str, token: &str) -> Resp {
+        self.request(Method::DELETE, path, Some(token), None, &[])
+            .await
+    }
+
+    /// `POST /v1/projects {id, name}`.
+    pub async fn register_project(&self, token: &str, id: &str, name: &str) -> Resp {
+        self.post_auth(
+            "/v1/projects",
+            token,
+            Some(json!({ "id": id, "name": name })),
+        )
+        .await
+    }
+
+    /// Registers a new project (a random id) and returns its id.
+    pub async fn new_project(&self, s: &Session, name: &str) -> String {
+        let id = Uuid::new_v4().to_string();
+        let resp = self.register_project(&s.access, &id, name).await;
+        assert_eq!(resp.status, StatusCode::CREATED, "register: {}", resp.text);
+        id
+    }
+
+    /// `GET /v1/projects` (must succeed).
+    pub async fn projects(&self, token: &str) -> Value {
+        let resp = self.get_auth("/v1/projects", token).await;
+        assert_eq!(resp.status, StatusCode::OK, "projects: {}", resp.text);
+        resp.body
+    }
+
+    pub async fn invite(&self, token: &str, project: &str, email: &str) -> Resp {
+        self.post_auth(
+            &format!("/v1/projects/{project}/invites"),
+            token,
+            Some(json!({ "email": email })),
+        )
+        .await
+    }
+
+    pub async fn join(&self, token: &str, project: &str) -> Resp {
+        self.post_auth(&format!("/v1/projects/{project}/join"), token, None)
+            .await
+    }
+
+    /// The owner invites `member`, who joins.
+    pub async fn add_member(&self, owner: &Session, project: &str, member: &Session) {
+        let email = member.user["email"].as_str().expect("email").to_string();
+        let invited = self.invite(&owner.access, project, &email).await;
+        assert_eq!(
+            invited.status,
+            StatusCode::CREATED,
+            "invite: {}",
+            invited.text
+        );
+        let joined = self.join(&member.access, project).await;
+        assert_eq!(joined.status, StatusCode::OK, "join: {}", joined.text);
+    }
+
     pub async fn scalar_i64(&self, sql: &'static str, user_id: Uuid) -> i64 {
         sqlx::query_scalar(sql)
             .bind(user_id)
@@ -432,6 +523,55 @@ pub fn record(
         "deleted": false,
         "device_id": device_id,
     })
+}
+
+/// A record of the workspace `workspace_id` (a project, or someone's personal workspace).
+pub fn record_in(
+    workspace_id: &str,
+    entity: &str,
+    id: &str,
+    hlc: &str,
+    device_id: &str,
+    data: Value,
+) -> Value {
+    json!({
+        "entity": entity,
+        "id": id,
+        "workspace_id": workspace_id,
+        "data": data,
+        "version": 1,
+        "hlc": hlc,
+        "deleted": false,
+        "device_id": device_id,
+    })
+}
+
+/// `"<hlc>/<device_id>"`.
+pub fn fstamp(hlc: &str, device_id: &str) -> String {
+    format!("{hlc}/{device_id}")
+}
+
+/// `record` with field stamps.
+pub fn with_fields(mut record: Value, fields: Value) -> Value {
+    record["fields"] = fields;
+    record
+}
+
+/// The push answer's list `key` (`accepted`, `merged`, `rejected`, `refused`).
+pub fn outcome<'a>(push_body: &'a Value, key: &str) -> &'a Vec<Value> {
+    push_body[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("{key}: {push_body}"))
+}
+
+/// The ids of a pull answer's records, in order.
+pub fn ids(pull: &Value) -> Vec<String> {
+    pull["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .map(|r| r["id"].as_str().expect("id").to_string())
+        .collect()
 }
 
 pub fn seqs(push_body: &Value) -> Vec<i64> {

@@ -1,7 +1,8 @@
-//! `/v1/sync/*`: push / pull, last writer wins, sequence numbers, paging, validation, limits, isolation, and what
-//! each protocol version may push and pull (`notes` is version 2).
+//! `/v1/sync/*` in the personal workspace: push / pull, last writer wins per field, field stamps, sequence numbers,
+//! paging, validation, limits, isolation, and what each protocol version may push and pull (version 2: no field
+//! stamps, `accepted` / `rejected` only; version 1 is no longer served). Projects are in `projects.rs`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use reqwest::StatusCode;
@@ -77,7 +78,9 @@ async fn push_and_pull_round_trip() {
     records.push(purged);
 
     let body = api.push_ok(&s.access, records.clone()).await;
-    assert_eq!(body["rejected"], json!([]));
+    for list in ["merged", "rejected", "refused"] {
+        assert_eq!(body[list], json!([]), "{list}");
+    }
     let accepted = body["accepted"].as_array().expect("accepted");
     assert_eq!(accepted.len(), 6);
     for (a, r) in accepted.iter().zip(&records) {
@@ -93,7 +96,10 @@ async fn push_and_pull_round_trip() {
 
     let resp = api.get_auth("/v1/sync/pull", &s.access).await;
     assert_eq!(resp.status, StatusCode::OK);
-    assert_eq!(resp.header("workdesk-protocol"), Some("2"));
+    assert_eq!(
+        resp.header("workdesk-protocol"),
+        Some(current_protocol().as_str())
+    );
     assert_eq!(resp.body["has_more"], false);
     assert_eq!(resp.body["next_seq"], *seq.last().expect("seq"));
     let pulled = resp.body["records"].as_array().expect("records");
@@ -115,10 +121,24 @@ async fn push_and_pull_round_trip() {
         assert_eq!(p["server_seq"], seq[i]);
         let updated_at = p["updated_at"].as_i64().expect("updated_at");
         assert!((now - updated_at).abs() < 60_000);
-        assert_eq!(p.as_object().map(|o| o.len()), Some(10), "{p}");
+        assert_eq!(p.as_object().map(|o| o.len()), Some(11), "{p}");
+        // Field stamps written out: every data key and `deleted` at the record's stamp (none were sent).
+        let record_stamp = fstamp(r["hlc"].as_str().expect("hlc"), "dev-a");
+        let mut keys: Vec<String> = r["data"]
+            .as_object()
+            .map(|d| d.keys().cloned().collect())
+            .unwrap_or_default();
+        keys.push("deleted".into());
+        let expected: serde_json::Map<String, Value> =
+            keys.into_iter().map(|k| (k, json!(record_stamp))).collect();
+        assert_eq!(p["fields"], Value::Object(expected), "record {i}");
     }
-    // Without notes, a version-1 pull is the same.
-    assert_eq!(api.pull_in("1", &s.access, 0, None).await, resp.body);
+    // A version-2 pull is the same without field stamps.
+    let mut without_fields = resp.body.clone();
+    for r in without_fields["records"].as_array_mut().expect("records") {
+        r.as_object_mut().expect("record").remove("fields");
+    }
+    assert_eq!(api.pull_in("2", &s.access, 0, None).await, without_fields);
 }
 
 /// A note (protocol version 2).
@@ -131,16 +151,6 @@ fn note(s: &Session, id: &str, h: &str, title: &str, body: &str) -> Value {
         "dev-a",
         json!({ "title": title, "body": body, "pinned": 0, "created_at": 1, "updated_at": 1 }),
     )
-}
-
-/// The `id`s of a pull answer's records, in order.
-fn ids(pull: &Value) -> Vec<String> {
-    pull["records"]
-        .as_array()
-        .expect("records")
-        .iter()
-        .map(|r| r["id"].as_str().expect("id").to_string())
-        .collect()
 }
 
 #[tokio::test]
@@ -198,7 +208,8 @@ async fn notes_sync_in_version_2() {
     }
     assert_eq!(pulled[5]["data"]["body"], long_body.as_str());
 
-    // Notes follow the rules of every entity: data merged key by key, last writer wins, the stored record returned.
+    // Notes follow the rules of every entity: merged field by field, the later change of a field wins, and a
+    // version-2 push that did not win whole is rejected with the stored result.
     let pin = record(
         &s,
         "notes",
@@ -207,28 +218,271 @@ async fn notes_sync_in_version_2() {
         "dev-b",
         json!({ "pinned": 1, "updated_at": 3 }),
     );
-    let pin_seq = seqs(&api.push_ok(&s.access, vec![pin]).await)[0];
+    let pinned = api.push_in("2", &s.access, vec![pin]).await;
+    assert_eq!(pinned.status, StatusCode::OK, "{}", pinned.text);
+    let pin_seq = seqs(&pinned.body)[0];
+    // Older than the pin, newer than the note's title and body: those two fields win, the pin stays.
     let stale = api
-        .push_ok(
+        .push_in(
+            "2",
             &s.access,
             vec![note(&s, "n1", &hlc(1_731_340_800_015, 0), "Old", "old")],
         )
         .await;
-    assert_eq!(stale["accepted"], json!([]));
-    let rejected = &stale["rejected"][0];
+    assert_eq!(stale.status, StatusCode::OK, "{}", stale.text);
+    assert_eq!(stale.body["accepted"], json!([]));
+    let rejected = &stale.body["rejected"][0];
     assert_eq!(rejected["entity"], "notes");
     let stored = &rejected["server_record"];
     assert_eq!(stored["entity"], "notes");
-    assert_eq!(stored["server_seq"], pin_seq);
+    assert!(stored["server_seq"].as_i64().expect("seq") > pin_seq);
+    assert_eq!(stored["hlc"], hlc(1_731_340_800_020, 0).as_str());
     assert_eq!(stored["device_id"], "dev-b");
+    assert!(stored.get("fields").is_none(), "{stored}");
     assert_eq!(
         stored["data"],
-        json!({ "title": "Plan", "body": long_body, "pinned": 1, "created_at": 1, "updated_at": 3 })
+        json!({ "title": "Old", "body": "old", "pinned": 1, "created_at": 1, "updated_at": 3 })
     );
 }
 
+/// A task's updates (its timeline) are records of version 3: a version-2 request may neither push nor pull them, a
+/// version-3 request syncs them like any entity, and two updates added at once are both kept.
 #[tokio::test]
-async fn version_1_cannot_push_notes() {
+async fn task_updates_sync_from_version_3() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let update = |id: &str, h: &str, dev: &str, at: i64, text: &str| {
+        record(
+            &s,
+            "board_task_updates",
+            id,
+            h,
+            dev,
+            json!({ "task_id": "t1", "at": at, "text": text, "author": "Ada", "created_at": 1, "updated_at": 1 }),
+        )
+    };
+    let task = record(
+        &s,
+        "board_tasks",
+        "t1",
+        &hlc(1_000, 0),
+        "dev-a",
+        json!({ "title": "x", "column_id": "c1", "start_date": "2026-12-01", "due_date": null }),
+    );
+    let u1 = update("u1", &hlc(1_001, 0), "dev-a", 1_764_547_200_000, "Kick-off");
+
+    // Version 2 does not know the entity.
+    let refused = api
+        .push_in("2", &s.access, vec![task.clone(), u1.clone()])
+        .await;
+    assert_field_error(&refused, "records[1].entity");
+    assert_eq!(api.pull(&s.access, 0, None).await["records"], json!([]));
+
+    // Version 3 pushes and pulls it; two devices adding an update at once both keep theirs.
+    let pushed = api
+        .push_ok(
+            &s.access,
+            vec![
+                task.clone(),
+                u1.clone(),
+                update("u2", &hlc(1_002, 0), "dev-b", 1_764_633_600_000, "Review"),
+            ],
+        )
+        .await;
+    assert_eq!(outcome(&pushed, "accepted").len(), 3);
+    let pulled = api.pull(&s.access, 0, None).await;
+    assert_eq!(ids(&pulled), ["t1", "u1", "u2"]);
+    assert_eq!(pulled["records"][1]["data"]["text"], "Kick-off");
+    assert_eq!(pulled["records"][0]["data"]["start_date"], "2026-12-01");
+
+    // A version-2 pull never sends them (the task, with its new fields kept in `data`, it does).
+    let old = api.pull_in("2", &s.access, 0, None).await;
+    assert_eq!(ids(&old), ["t1"]);
+    assert_eq!(old["next_seq"], seqs(&pushed)[0]);
+    assert_eq!(old["has_more"], false);
+    assert_eq!(old["records"][0]["data"]["start_date"], "2026-12-01");
+
+    // An edit of one update's text leaves the other alone, and the later change of a field wins.
+    let mut edit = update(
+        "u1",
+        &hlc(1_010, 0),
+        "dev-b",
+        1_764_547_200_000,
+        "Kick-off, moved",
+    );
+    edit["data"] = json!({ "text": "Kick-off, moved", "updated_at": 2 });
+    api.push_ok(&s.access, vec![edit]).await;
+    let pulled = api.pull(&s.access, 0, None).await;
+    let records = pulled["records"].as_array().expect("records");
+    let u1 = records.iter().find(|r| r["id"] == "u1").expect("u1");
+    let u2 = records.iter().find(|r| r["id"] == "u2").expect("u2");
+    assert_eq!(u1["data"]["text"], "Kick-off, moved");
+    assert_eq!(u1["data"]["at"], 1_764_547_200_000_i64);
+    assert_eq!(u2["data"]["text"], "Review");
+
+    // In a project, every member adds updates.
+    let editor = api.new_user().await;
+    let p = api.new_project(&s, "Board").await;
+    api.add_member(&s, &p, &editor).await;
+    let in_project = |id: &str, h: &str, dev: &str, text: &str| {
+        record_in(
+            &p,
+            "board_task_updates",
+            id,
+            h,
+            dev,
+            json!({ "task_id": "pt", "at": 5, "text": text, "author": "", "created_at": 5, "updated_at": 5 }),
+        )
+    };
+    api.push_ok(
+        &s.access,
+        vec![
+            record_in(
+                &p,
+                "board_tasks",
+                "pt",
+                &hlc(2_000, 0),
+                "dev-a",
+                json!({ "title": "p" }),
+            ),
+            in_project("pu1", &hlc(2_001, 0), "dev-a", "owner"),
+        ],
+    )
+    .await;
+    api.push_ok(
+        &editor.access,
+        vec![in_project("pu2", &hlc(2_001, 0), "dev-e", "editor")],
+    )
+    .await;
+    let both = api.pull_ws(&editor.access, &p, 0, None).await;
+    let both = ids(&both);
+    assert!(
+        both.ends_with(&["pt".to_string(), "pu1".to_string(), "pu2".to_string()]),
+        "{both:?}"
+    );
+}
+
+/// Custom fields are records of version 3: a field, then one record per task value. Two fields of one task filled
+/// in at once are both kept; the same value set on two devices (one deterministic id) keeps the later one.
+#[tokio::test]
+async fn custom_fields_sync_from_version_3() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let field = |id: &str, h: &str, name: &str, kind: &str| {
+        record(
+            &s,
+            "board_fields",
+            id,
+            h,
+            "dev-a",
+            json!({ "name": name, "kind": kind, "options": [], "show_on_card": 0, "sort_key": "a",
+                    "created_at": 1, "updated_at": 1 }),
+        )
+    };
+    let value = |id: &str, h: &str, dev: &str, field_id: &str, v: Value| {
+        record(
+            &s,
+            "board_field_values",
+            id,
+            h,
+            dev,
+            json!({ "task_id": "t1", "field_id": field_id, "value": v, "created_at": 1, "updated_at": 1 }),
+        )
+    };
+    let task = record(
+        &s,
+        "board_tasks",
+        "t1",
+        &hlc(1_000, 0),
+        "dev-a",
+        json!({ "title": "x" }),
+    );
+    let mut status = field("f1", &hlc(1_001, 0), "Status", "select");
+    status["data"]["options"] = json!([{ "id": "o1", "name": "Blocked", "color": "red" }]);
+    let points = field("f2", &hlc(1_002, 0), "Points", "number");
+
+    for (i, r) in [&status, &points].into_iter().enumerate() {
+        let refused = api
+            .push_in("2", &s.access, vec![task.clone(), r.clone()])
+            .await;
+        assert_field_error(&refused, "records[1].entity");
+        let v = value(&format!("v{i}"), &hlc(1_003, 0), "dev-a", "f1", json!("o1"));
+        let refused = api.push_in("2", &s.access, vec![task.clone(), v]).await;
+        assert_field_error(&refused, "records[1].entity");
+    }
+
+    // Two devices fill in two fields of the task at once: both values are kept.
+    api.push_ok(&s.access, vec![task, status, points]).await;
+    api.push_ok(
+        &s.access,
+        vec![value("v-f1", &hlc(2_000, 0), "dev-a", "f1", json!("o1"))],
+    )
+    .await;
+    api.push_ok(
+        &s.access,
+        vec![value("v-f2", &hlc(2_000, 0), "dev-b", "f2", json!(3.5))],
+    )
+    .await;
+    // The same value set on two devices: one record, the later change wins whatever the order of the pushes.
+    let later = value("v-f2", &hlc(2_100, 0), "dev-a", "f2", json!(8));
+    let earlier = value("v-f2", &hlc(2_050, 0), "dev-b", "f2", json!(5));
+    api.push_ok(&s.access, vec![later]).await;
+    let answer = api.push_ok(&s.access, vec![earlier]).await;
+    assert_eq!(outcome(&answer, "accepted"), &Vec::<Value>::new());
+
+    let pulled = api.pull(&s.access, 0, None).await;
+    let records = pulled["records"].as_array().expect("records");
+    let get = |id: &str| records.iter().find(|r| r["id"] == id).expect(id).clone();
+    assert_eq!(get("f1")["data"]["options"][0]["name"], "Blocked");
+    assert_eq!(get("v-f1")["data"]["value"], "o1");
+    assert_eq!(get("v-f2")["data"]["value"], 8);
+    assert_eq!(
+        records.iter().filter(|r| r["id"] == "v-f2").count(),
+        1,
+        "{records:?}"
+    );
+
+    // A version-2 pull sends neither the fields nor the values.
+    assert_eq!(ids(&api.pull_in("2", &s.access, 0, None).await), ["t1"]);
+
+    // In a project every member adds fields and fills them in.
+    let editor = api.new_user().await;
+    let p = api.new_project(&s, "Board").await;
+    api.add_member(&s, &p, &editor).await;
+    api.push_ok(
+        &editor.access,
+        vec![
+            record_in(&p, "board_tasks", "pt", &hlc(3_000, 0), "dev-e", json!({ "title": "p" })),
+            record_in(
+                &p,
+                "board_fields",
+                "pf",
+                &hlc(3_001, 0),
+                "dev-e",
+                json!({ "name": "Done", "kind": "checkbox", "options": [], "show_on_card": 1, "sort_key": "a",
+                        "created_at": 3, "updated_at": 3 }),
+            ),
+            record_in(
+                &p,
+                "board_field_values",
+                "pv",
+                &hlc(3_002, 0),
+                "dev-e",
+                json!({ "task_id": "pt", "field_id": "pf", "value": 1, "created_at": 3, "updated_at": 3 }),
+            ),
+        ],
+    )
+    .await;
+    let seen = ids(&api.pull_ws(&s.access, &p, 0, None).await);
+    assert!(
+        seen.ends_with(&["pt".to_string(), "pf".to_string(), "pv".to_string()]),
+        "{seen:?}"
+    );
+}
+
+/// Version 1 (announced, or no header) is no longer served; version 2 still pushes and pulls notes.
+#[tokio::test]
+async fn version_1_is_no_longer_served() {
     let Some(api) = setup().await else { return };
     let s = api.new_user().await;
     let task = record(
@@ -243,49 +497,37 @@ async fn version_1_cannot_push_notes() {
     let mut unknown = n1.clone();
     unknown["entity"] = json!("not_an_entity");
 
-    // Version 1, announced or by default (no header): exactly like an unknown entity, and the whole push is refused.
-    for protocol in ["1", ""] {
+    for protocol in ["1", "", "0", "4"] {
+        let push = api.push_in(protocol, &s.access, vec![task.clone()]).await;
+        assert_error(&push, 426, "unsupported_protocol");
+        let pull = api
+            .request(
+                reqwest::Method::GET,
+                "/v1/sync/pull",
+                Some(&s.access),
+                None,
+                &[("workdesk-protocol", protocol)],
+            )
+            .await;
+        assert_error(&pull, 426, "unsupported_protocol");
+    }
+    assert_eq!(api.pull(&s.access, 0, None).await["records"], json!([]));
+
+    // Versions 2 and 3 push notes; an unknown entity stays unknown in both.
+    for protocol in ["2", "3"] {
         let resp = api
             .push_in(protocol, &s.access, vec![task.clone(), n1.clone()])
             .await;
-        assert_field_error(&resp, "records[1].entity");
-        assert_eq!(
-            resp.body["error"]["message"],
-            "records[1].entity is not a known entity."
-        );
-        let as_unknown = api
+        assert_eq!(resp.status, StatusCode::OK, "{}", resp.text);
+        assert_eq!(resp.body["accepted"][1]["entity"], "notes");
+        let bad = api
             .push_in(protocol, &s.access, vec![task.clone(), unknown.clone()])
             .await;
-        assert_eq!(resp.status, as_unknown.status);
-        assert_eq!(resp.body, as_unknown.body);
-    }
-    assert_eq!(
-        api.pull_in("2", &s.access, 0, None).await["records"],
-        json!([])
-    );
-
-    // Version 1 still pushes what it knows; version 2 pushes notes; an unknown entity stays unknown in version 2.
-    let v1 = api.push_in("1", &s.access, vec![task.clone()]).await;
-    assert_eq!(v1.status, StatusCode::OK, "{}", v1.text);
-    assert_eq!(v1.body["accepted"].as_array().map(Vec::len), Some(1));
-    let v2 = api.push_in("2", &s.access, vec![n1.clone()]).await;
-    assert_eq!(v2.status, StatusCode::OK, "{}", v2.text);
-    assert_eq!(v2.body["accepted"][0]["entity"], "notes");
-    assert_field_error(
-        &api.push_in("2", &s.access, vec![unknown]).await,
-        "records[0].entity",
-    );
-    // A version-1 push of a note that exists is refused too (it is never compared with the stored one).
-    let mut newer = n1;
-    newer["hlc"] = json!(hlc(3, 0));
-    assert_field_error(
-        &api.push_in("1", &s.access, vec![newer]).await,
-        "records[0].entity",
-    );
-    // Unsupported versions are refused before anything else.
-    for protocol in ["3", "0"] {
-        let resp = api.push_in(protocol, &s.access, vec![task.clone()]).await;
-        assert_error(&resp, 426, "unsupported_protocol");
+        assert_field_error(&bad, "records[1].entity");
+        assert_eq!(
+            bad.body["error"]["message"],
+            "records[1].entity is not a known entity."
+        );
     }
 }
 
@@ -344,15 +586,13 @@ async fn pull_pages_stop_at_a_size_budget() {
     assert_eq!(first["has_more"], true);
 }
 
-/// Notes before, between and after the records version 1 knows: version 1 pulls only those, page by page, with
-/// `next_seq` and `has_more` counting only them; version 2 pulls everything.
+/// Versions 2 and 3 pull the same records page by page (every entity is known to both); only version 3 gets field
+/// stamps.
 #[tokio::test]
-async fn version_1_pulls_never_see_notes() {
+async fn versions_2_and_3_page_alike() {
     let Some(api) = setup().await else { return };
     let s = api.new_user().await;
-    let order = [
-        "n0", "p1", "n1", "n2", "p2", "n3", "p3", "p4", "n4", "n5", "p5", "n6", "n7",
-    ];
+    let order = ["n0", "p1", "n1", "p2", "n2", "p3", "n3"];
     let records: Vec<Value> = order
         .iter()
         .enumerate()
@@ -365,108 +605,45 @@ async fn version_1_pulls_never_see_notes() {
             }
         })
         .collect();
-    let mut seq_of: HashMap<String, i64> = order
-        .iter()
-        .map(|id| id.to_string())
-        .zip(seqs(&api.push_ok(&s.access, records).await))
-        .collect();
-    // A purged note (tombstone) and a later version of the first note: both hidden from version 1 as well.
-    let mut purge = record(&s, "notes", "n7", &hlc(2_000, 0), "dev-a", Value::Null);
+    api.push_ok(&s.access, records).await;
+    let mut purge = record(&s, "notes", "n3", &hlc(2_000, 0), "dev-a", Value::Null);
     purge["deleted"] = json!(true);
-    let n0 = note(&s, "n0", &hlc(2_001, 0), "n0", "edited");
-    let later = seqs(&api.push_ok(&s.access, vec![purge, n0]).await);
-    seq_of.insert("n7".into(), later[0]);
-    seq_of.insert("n0".into(), later[1]);
-    let seq = |id: &str| seq_of[id];
-    let everything = [
-        "p1", "n1", "n2", "p2", "n3", "p3", "p4", "n4", "n5", "p5", "n6", "n7", "n0",
-    ];
-    let visible_to_1 = ["p1", "p2", "p3", "p4", "p5"];
+    api.push_ok(&s.access, vec![purge]).await;
 
-    // Version 2 sees everything.
-    let all = api.pull_in("2", &s.access, 0, None).await;
-    assert_eq!(ids(&all), everything);
-    assert_eq!(all["next_seq"], seq("n0"));
-    assert_eq!(all["has_more"], false);
-
-    // Version 1 (announced, or no header): only the records it knows, identical to version 2's; next_seq is the
-    // last returned record's, not the last note's.
-    for protocol in ["1", ""] {
-        let v1 = api.pull_in(protocol, &s.access, 0, None).await;
-        assert_eq!(ids(&v1), visible_to_1, "{protocol:?}");
-        assert_eq!(v1["next_seq"], seq("p5"));
-        assert_eq!(v1["has_more"], false);
-        for r in v1["records"].as_array().expect("records") {
-            let same = all["records"]
-                .as_array()
-                .expect("records")
-                .iter()
-                .find(|a| a["id"] == r["id"]);
-            assert_eq!(Some(r), same);
+    let page_through = |protocol: &'static str| {
+        let (api, s) = (&api, &s);
+        async move {
+            let (mut pages, mut cursor) = (Vec::new(), 0);
+            for _ in 0..10 {
+                let page = api.pull_in(protocol, &s.access, cursor, Some(3)).await;
+                for r in page["records"].as_array().expect("records") {
+                    assert_eq!(
+                        r.get("fields").is_some(),
+                        protocol == "3",
+                        "{protocol}: {r}"
+                    );
+                }
+                cursor = page["next_seq"].as_i64().expect("next_seq");
+                let more = page["has_more"] == true;
+                pages.push((ids(&page), cursor, more));
+                if !more {
+                    break;
+                }
+            }
+            pages
         }
-    }
-
-    // Pages of 2 in version 1: the notes neither fill a page nor make has_more true.
-    let mut pages = Vec::new();
-    let mut cursor = 0;
-    for _ in 0..10 {
-        let page = api.pull_in("1", &s.access, cursor, Some(2)).await;
-        cursor = page["next_seq"].as_i64().expect("next_seq");
-        let more = page["has_more"] == true;
-        pages.push((ids(&page), cursor, more));
-        if !more {
-            break;
-        }
-    }
-    let page = |ids: &[&str], next: &str, more: bool| {
-        (
-            ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            seq(next),
-            more,
-        )
     };
-    assert_eq!(
-        pages,
-        [
-            page(&["p1", "p2"], "p2", true),
-            page(&["p3", "p4"], "p4", true),
-            page(&["p5"], "p5", false),
-        ]
-    );
-    // Exactly `limit` visible records left, then only notes: has_more is false.
-    let rest = api.pull_in("1", &s.access, seq("p3"), Some(2)).await;
-    assert_eq!(ids(&rest), ["p4", "p5"]);
-    assert_eq!(rest["has_more"], false);
-    assert_eq!(rest["next_seq"], seq("p5"));
-    // A cursor inside a run of notes.
-    let inside = api.pull_in("1", &s.access, seq("n1"), Some(1)).await;
-    assert_eq!(ids(&inside), ["p2"]);
-    assert_eq!(inside["has_more"], true);
-    assert_eq!(inside["next_seq"], seq("p2"));
-    // Only notes after the cursor: nothing, and next_seq stays at `since`.
-    for limit in [Some(2), None] {
-        assert_eq!(
-            api.pull_in("1", &s.access, seq("p5"), limit).await,
-            json!({ "records": [], "next_seq": seq("p5"), "has_more": false })
-        );
-    }
-
-    // Version 2 pages through everything, notes included: nothing lost or repeated.
-    let (mut seen, mut cursor, mut done) = (Vec::new(), 0, false);
-    for _ in 0..10 {
-        let page = api.pull_in("2", &s.access, cursor, Some(3)).await;
-        seen.extend(ids(&page));
-        cursor = page["next_seq"].as_i64().expect("next_seq");
-        if page["has_more"] == false {
-            done = true;
-            break;
-        }
-    }
-    assert!(done);
-    assert_eq!(seen, everything);
-    assert_eq!(cursor, seq("n0"));
+    let v2 = page_through("2").await;
+    let v3 = page_through("3").await;
+    assert_eq!(v2, v3);
+    let seen: Vec<String> = v3.iter().flat_map(|(ids, _, _)| ids.clone()).collect();
+    assert_eq!(seen, ["n0", "p1", "n1", "p2", "n2", "p3", "n3"]);
+    assert_eq!(v3.len(), 3);
+    assert_eq!(v3.last().map(|p| p.2), Some(false));
 }
 
+/// One field, many versions: the later `(hlc, device_id)` wins it. Version 3 gets `merged` (the stored result) when
+/// its change lost; version 2 gets `rejected` with the same result.
 #[tokio::test]
 async fn last_writer_wins_by_hlc_then_device_id() {
     let Some(api) = setup().await else { return };
@@ -478,51 +655,101 @@ async fn last_writer_wins_by_hlc_then_device_id() {
 
     let s1 = seqs(&api.push_ok(&s.access, vec![task(&h2, "dev-b", "B")]).await)[0];
 
-    // Lesser pair → rejected with the stored record.
+    // Lesser pair → merged: nothing changed, the stored record comes back (with its field stamps).
     let older = api
         .push_ok(&s.access, vec![task(&h1, "dev-z", "old")])
         .await;
     assert_eq!(older["accepted"], json!([]));
-    let rejected = &older["rejected"][0];
+    assert_eq!(older["rejected"], json!([]));
+    let merged = &older["merged"][0];
     assert_eq!(
-        (rejected["entity"].as_str(), rejected["id"].as_str()),
+        (merged["entity"].as_str(), merged["id"].as_str()),
         (Some("board_tasks"), Some("t"))
     );
-    let stored = &rejected["server_record"];
+    let stored = &merged["server_record"];
     assert_eq!(stored["hlc"], h2.as_str());
     assert_eq!(stored["device_id"], "dev-b");
     assert_eq!(stored["data"], json!({ "title": "B" }));
     assert_eq!(stored["server_seq"], s1);
     assert_eq!(stored["workspace_id"], s.workspace_id().as_str());
     assert!(stored["updated_at"].is_i64());
-    assert_eq!(stored.as_object().map(|o| o.len()), Some(10), "{stored}");
+    assert_eq!(
+        stored["fields"],
+        json!({ "title": fstamp(&h2, "dev-b"), "deleted": fstamp(&h2, "dev-b") })
+    );
+    assert_eq!(stored.as_object().map(|o| o.len()), Some(11), "{stored}");
+    // The same in version 2: rejected, without field stamps.
+    let older_v2 = api
+        .push_in("2", &s.access, vec![task(&h1, "dev-z", "old")])
+        .await;
+    assert_eq!(
+        older_v2.body.as_object().map(|o| o.len()),
+        Some(2),
+        "{}",
+        older_v2.text
+    );
+    let mut without_fields = stored.clone();
+    without_fields
+        .as_object_mut()
+        .expect("record")
+        .remove("fields");
+    assert_eq!(
+        older_v2.body["rejected"][0]["server_record"],
+        without_fields
+    );
 
     // Same HLC: the device id decides, byte-wise ("dev-D" < "dev-b" < "dev-c").
     let tie_lose = api.push_ok(&s.access, vec![task(&h2, "dev-D", "D")]).await;
-    assert_eq!(
-        tie_lose["rejected"][0]["server_record"]["device_id"],
-        "dev-b"
-    );
+    assert_eq!(tie_lose["merged"][0]["server_record"]["device_id"], "dev-b");
     let s2 = seqs(&api.push_ok(&s.access, vec![task(&h2, "dev-c", "C")]).await)[0];
     assert!(s2 > s1);
 
-    // Equal pair → idempotent: accepted with the stored seq, nothing new to pull.
-    let retry = api
+    // Equal pair → the same change, stored once: an identical retry is accepted with the stored seq, nothing new to
+    // pull. A "retry" carrying another value under the same stamp keeps the stored value: version 3 gets it back as
+    // merged, version 2 (which compares record stamps only) is accepted.
+    let retry = api.push_ok(&s.access, vec![task(&h2, "dev-c", "C")]).await;
+    assert_eq!(seqs(&retry), vec![s2]);
+    assert_eq!(outcome(&retry, "merged").len(), 0);
+    let odd = api
         .push_ok(&s.access, vec![task(&h2, "dev-c", "C (retry)")])
         .await;
-    assert_eq!(retry["rejected"], json!([]));
-    assert_eq!(seqs(&retry), vec![s2]);
+    assert_eq!(
+        odd["merged"][0]["server_record"]["data"],
+        json!({ "title": "C" })
+    );
+    assert_eq!(odd["merged"][0]["server_record"]["server_seq"], s2);
+    let odd_v2 = api
+        .push_in("2", &s.access, vec![task(&h2, "dev-c", "C (retry)")])
+        .await;
+    assert_eq!(seqs(&odd_v2.body), vec![s2]);
     assert_eq!(api.pull(&s.access, s2, None).await["records"], json!([]));
 
-    // Greater HLC wins whatever the device; a delete is a version like any other.
-    let mut delete = task(&h3, "dev-a", "deleted");
+    // Greater HLC wins whatever the device; a delete is a change of the field `deleted` like any other (the title
+    // keeps the stamp of its last change).
+    let mut delete = with_fields(
+        task(&h3, "dev-a", "C"),
+        json!({ "title": fstamp(&h2, "dev-c") }),
+    );
     delete["deleted"] = json!(true);
     let s3 = seqs(&api.push_ok(&s.access, vec![delete]).await)[0];
     assert!(s3 > s2);
+    // An older edit made offline that also says "not deleted" (every field at its record stamp: a version without
+    // field stamps) loses `deleted`, but wins the title it changed after the title's last change.
     let stale = api
-        .push_ok(&s.access, vec![task(&hlc(1_500, 0), "dev-z", "undelete")])
+        .push_ok(
+            &s.access,
+            vec![task(&hlc(1_500, 0), "dev-z", "renamed offline")],
+        )
         .await;
-    assert_eq!(stale["rejected"][0]["server_record"]["deleted"], true);
+    let result = &stale["merged"][0]["server_record"];
+    assert_eq!(result["deleted"], true);
+    assert_eq!(result["data"], json!({ "title": "renamed offline" }));
+    assert_eq!(result["hlc"], h3.as_str());
+    assert_eq!(
+        result["fields"],
+        json!({ "title": fstamp(&hlc(1_500, 0), "dev-z"), "deleted": fstamp(&h3, "dev-a") })
+    );
+    assert!(result["server_seq"].as_i64().expect("seq") > s3);
 
     // Several versions of one record in one push are applied in order.
     let (h4, h5) = (hlc(3_000, 0), hlc(3_000, 1));
@@ -533,12 +760,17 @@ async fn last_writer_wins_by_hlc_then_device_id() {
         )
         .await;
     assert_eq!(batch["accepted"].as_array().map(Vec::len), Some(1));
-    assert_eq!(batch["rejected"][0]["server_record"]["hlc"], h5.as_str());
+    assert_eq!(batch["merged"][0]["server_record"]["hlc"], h5.as_str());
+    assert_eq!(
+        batch["merged"][0]["server_record"]["data"],
+        json!({ "title": "h5" })
+    );
 
     let all = api.pull(&s.access, 0, None).await;
     let records = all["records"].as_array().expect("records");
     assert_eq!(records.len(), 1, "one row per record: the latest version");
     assert_eq!(records[0]["data"], json!({ "title": "h5" }));
+    assert_eq!(records[0]["deleted"], false);
 }
 
 /// The account's only record, as pulled.
@@ -604,19 +836,27 @@ async fn data_is_merged_key_by_key() {
         json!({ "a": 3, "b": null, "n": { "x": 5 } })
     );
 
-    // A losing version changes nothing, and the rejection returns the merged record.
+    // An older version still wins the keys the stored version does not have (no stamp there): it gets `merged`
+    // with the result.
     let stale = api
-        .push_ok(&s.access, vec![task(&hlc(1_500, 0), json!({ "z": 1 }))])
+        .push_ok(
+            &s.access,
+            vec![task(&hlc(1_500, 0), json!({ "z": 1, "a": 0 }))],
+        )
         .await;
     assert_eq!(
-        stale["rejected"][0]["server_record"]["data"],
-        json!({ "a": 3, "b": null, "n": { "x": 5 } })
+        stale["merged"][0]["server_record"]["data"],
+        json!({ "a": 3, "b": null, "n": { "x": 5 }, "z": 1 })
+    );
+    assert_eq!(
+        stale["merged"][0]["server_record"]["hlc"],
+        hlc(3_500, 0).as_str()
     );
 
     // A purge replaces the data with null.
     let mut purge = task(&hlc(4_000, 0), Value::Null);
     purge["deleted"] = json!(true);
-    api.push_ok(&s.access, vec![purge]).await;
+    assert_eq!(seqs(&api.push_ok(&s.access, vec![purge]).await).len(), 1);
     let purged = stored().await;
     assert_eq!(purged["data"], Value::Null);
     assert_eq!(purged["deleted"], true);
@@ -628,6 +868,10 @@ async fn data_is_merged_key_by_key() {
     let recreated = stored().await;
     assert_eq!(recreated["data"], json!({ "c": 1 }));
     assert_eq!(recreated["deleted"], false);
+    assert_eq!(
+        recreated["fields"],
+        json!({ "c": fstamp(&hlc(5_000, 0), "dev-a"), "deleted": fstamp(&hlc(5_000, 0), "dev-a") })
+    );
     // And later versions merge into that again.
     api.push_ok(&s.access, vec![task(&hlc(6_000, 0), json!({ "d": 2 }))])
         .await;
@@ -820,12 +1064,16 @@ async fn invalid_pushes_are_rejected_whole() {
             "records[1].entity",
         ),
         (
-            with(json!({ "workspace_id": uuid::Uuid::new_v4().to_string() })),
+            with(json!({ "workspace_id": "<remove>" })),
             "records[1].workspace_id",
         ),
         (
-            with(json!({ "workspace_id": "<remove>" })),
+            with(json!({ "workspace_id": "w".repeat(65) })),
             "records[1].workspace_id",
+        ),
+        (
+            with(json!({ "entity": "notes", "workspace_id": uuid::Uuid::new_v4().to_string() })),
+            "records[1].entity",
         ),
         (
             with(json!({ "entity": "workspaces", "id": uuid::Uuid::new_v4().to_string() })),
@@ -857,6 +1105,27 @@ async fn invalid_pushes_are_rejected_whole() {
         (with(json!({ "version": -1 })), "records[1].version"),
         (with(json!({ "deleted": "yes" })), "records[1].deleted"),
         (json!("not an object"), "records[1]"),
+        (with(json!({ "fields": [] })), "records[1].fields"),
+        (
+            with(json!({ "fields": { "title": 1 } })),
+            "records[1].fields",
+        ),
+        (
+            with(json!({ "fields": { "title": "000000000000001-00000" } })),
+            "records[1].fields.title",
+        ),
+        (
+            with(json!({ "fields": { "title": fstamp(&hlc(2, 0), "dev-a") } })),
+            "records[1].fields.title",
+        ),
+        (
+            with(json!({ "fields": { "deleted": fstamp(&hlc(1, 0), "dev-b") } })),
+            "records[1].fields.deleted",
+        ),
+        (
+            with(json!({ "fields": { "other": fstamp(&hlc(1, 0), "dev-a") } })),
+            "records[1].fields.other",
+        ),
     ] {
         let resp = api.push(&s.access, vec![ok(), bad.clone()]).await;
         assert_field_error(&resp, field);
@@ -872,6 +1141,34 @@ async fn invalid_pushes_are_rejected_whole() {
         resp.body["error"]["message"],
         "records[1].hlc is not a valid HLC."
     );
+    // Version 2: only this account's workspace (another one is invalid input, not refused); field stamps ignored.
+    let elsewhere = with(json!({ "workspace_id": uuid::Uuid::new_v4().to_string() }));
+    assert_field_error(
+        &api.push_in("2", &s.access, vec![ok(), elsewhere.clone()])
+            .await,
+        "records[1].workspace_id",
+    );
+    let v2_stamps = with(json!({ "fields": { "title": "not a stamp" } }));
+    let v2_ok = api.push_in("2", &s.access, vec![v2_stamps]).await;
+    assert_eq!(v2_ok.status, StatusCode::OK, "{}", v2_ok.text);
+    sqlx::query("DELETE FROM records WHERE user_id = $1")
+        .bind(s.user_id())
+        .execute(api.server.pool())
+        .await
+        .expect("clean up");
+    // Version 3: valid input, refused (the account is not a member of such a project); nothing stored.
+    let refused = api.push_ok(&s.access, vec![ok(), elsewhere.clone()]).await;
+    assert_eq!(outcome(&refused, "accepted").len(), 1);
+    assert_eq!(
+        refused["refused"],
+        json!([{ "entity": "board_tasks", "id": "t1", "workspace_id": elsewhere["workspace_id"],
+                 "reason": "not_member" }])
+    );
+    sqlx::query("DELETE FROM records WHERE user_id = $1")
+        .bind(s.user_id())
+        .execute(api.server.pool())
+        .await
+        .expect("clean up");
 
     // More than 500 records.
     let too_many: Vec<Value> = (0..501)
@@ -904,6 +1201,7 @@ async fn invalid_pushes_are_rejected_whole() {
         .post(api.server.url("/v1/sync/push"))
         .bearer_auth(&s.access)
         .header("content-type", "application/json")
+        .header("workdesk-protocol", current_protocol())
         .body("{not json")
         .send()
         .await
@@ -935,8 +1233,10 @@ async fn invalid_pushes_are_rejected_whole() {
     );
     assert_eq!(
         api.push_ok(&s.access, vec![]).await,
-        json!({ "accepted": [], "rejected": [] })
+        json!({ "accepted": [], "merged": [], "rejected": [], "refused": [] })
     );
+    let empty_v2 = api.push_in("2", &s.access, vec![]).await;
+    assert_eq!(empty_v2.body, json!({ "accepted": [], "rejected": [] }));
 }
 
 #[tokio::test]
@@ -975,13 +1275,16 @@ async fn bodies_over_5_mib_are_refused() {
             .http
             .post(api.server.url("/v1/sync/push"))
             .bearer_auth(&s.access)
-            .header("workdesk-protocol", "1")
+            .header("workdesk-protocol", "2")
             .json(&big)
             .send()
             .await
             .expect("send oversized push");
         assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(resp.headers()["workdesk-protocol"], "2");
+        assert_eq!(
+            resp.headers()["workdesk-protocol"],
+            current_protocol().as_str()
+        );
         let err: Value = resp.json().await.expect("413 body");
         assert_eq!(err["error"]["code"], "payload_too_large");
     }
@@ -992,6 +1295,7 @@ async fn bodies_over_5_mib_are_refused() {
         .post(api.server.url("/v1/sync/push"))
         .bearer_auth(&s.access)
         .header("content-type", "application/json")
+        .header("workdesk-protocol", current_protocol())
         .body(reqwest::Body::wrap_stream(stream))
         .send()
         .await
@@ -1075,16 +1379,37 @@ async fn users_are_isolated() {
         .await;
     assert_eq!(y_body["accepted"].as_array().map(Vec::len), Some(3));
     let y_before = api.pull(&y.access, 0, None).await;
-    let y_before_v1 = api.pull_in("1", &y.access, 0, None).await;
-    assert_eq!(ids(&y_before_v1), ["same-id", y.workspace_id().as_str()]);
+    let y_before_v2 = api.pull_in("2", &y.access, 0, None).await;
+    assert_eq!(
+        ids(&y_before_v2),
+        ["same-id", y.workspace_id().as_str(), "same-note"]
+    );
 
-    // X cannot read Y's records, in either version.
-    for protocol in ["1", "2"] {
+    // X cannot read Y's records, in either version, nor by naming Y's workspace.
+    for protocol in ["2", "3"] {
         assert_eq!(
             api.pull_in(protocol, &x.access, 0, None).await,
             json!({ "records": [], "next_seq": 0, "has_more": false })
         );
     }
+    assert_error(
+        &api.pull_ws_resp(&x.access, &y.workspace_id(), 0, None)
+            .await,
+        404,
+        "not_found",
+    );
+    // A version-2 pull always reads the caller's own workspace, whatever it names.
+    let v2_named = api
+        .request(
+            reqwest::Method::GET,
+            &format!("/v1/sync/pull?workspace={}", y.workspace_id()),
+            Some(&x.access),
+            None,
+            &[("workdesk-protocol", "2")],
+        )
+        .await;
+    assert_eq!(v2_named.status, StatusCode::OK, "{}", v2_named.text);
+    assert_eq!(v2_named.body["records"], json!([]));
 
     // X pushing the same entity + id (even with a greater HLC) creates X's own record; Y's is unchanged.
     let x_body = api
@@ -1121,7 +1446,8 @@ async fn users_are_isolated() {
     assert_eq!(x_old["rejected"], json!([]));
     assert_eq!(x_old["accepted"].as_array().map(Vec::len), Some(2));
 
-    // X cannot push into Y's workspace (records or the workspace row).
+    // X cannot push into Y's workspace (records or the workspace row): version 3 refuses those records (another
+    // workspace is not a project X is a member of), version 2 rejects the request as invalid.
     let mut into_y = record(
         &x,
         "board_tasks",
@@ -1131,10 +1457,6 @@ async fn users_are_isolated() {
         json!({ "owner": "X" }),
     );
     into_y["workspace_id"] = json!(y.workspace_id());
-    assert_field_error(
-        &api.push(&x.access, vec![into_y]).await,
-        "records[0].workspace_id",
-    );
     let mut ws = record(
         &x,
         "workspaces",
@@ -1143,16 +1465,31 @@ async fn users_are_isolated() {
         "dev-x",
         json!({ "name": "pwned" }),
     );
-    assert_field_error(
-        &api.push(&x.access, vec![ws.clone()]).await,
-        "records[0].id",
-    );
+    for protocol in ["2", "3"] {
+        assert_field_error(
+            &api.push_in(protocol, &x.access, vec![ws.clone()]).await,
+            "records[0].id",
+        );
+    }
     ws["workspace_id"] = json!(y.workspace_id());
-    assert_field_error(
-        &api.push(&x.access, vec![ws]).await,
-        "records[0].workspace_id",
-    );
+    let refused = api
+        .push_ok(&x.access, vec![into_y.clone(), ws.clone()])
+        .await;
+    assert_eq!(outcome(&refused, "accepted").len(), 0);
+    let refused = outcome(&refused, "refused");
+    assert_eq!(refused.len(), 2);
+    for r in refused {
+        assert_eq!(r["workspace_id"], y.workspace_id().as_str());
+        assert_eq!(r["reason"], "not_member");
+    }
+    for bad in [into_y, ws] {
+        assert_field_error(
+            &api.push_in("2", &x.access, vec![bad]).await,
+            "records[0].workspace_id",
+        );
+    }
 
+    // Notes belong to the personal workspace only: naming another workspace is invalid in every version.
     let mut into_y_note = record(
         &x,
         "notes",
@@ -1163,7 +1500,11 @@ async fn users_are_isolated() {
     );
     into_y_note["workspace_id"] = json!(y.workspace_id());
     assert_field_error(
-        &api.push(&x.access, vec![into_y_note]).await,
+        &api.push(&x.access, vec![into_y_note.clone()]).await,
+        "records[0].entity",
+    );
+    assert_field_error(
+        &api.push_in("2", &x.access, vec![into_y_note]).await,
         "records[0].workspace_id",
     );
 
@@ -1172,7 +1513,7 @@ async fn users_are_isolated() {
         y_before,
         "Y's data is untouched"
     );
-    assert_eq!(api.pull_in("1", &y.access, 0, None).await, y_before_v1);
+    assert_eq!(api.pull_in("2", &y.access, 0, None).await, y_before_v2);
     let x_pull = api.pull(&x.access, 0, None).await;
     assert_eq!(ids(&x_pull), ["same-id", "p", "same-note"]);
     assert_eq!(x_pull["records"][2]["data"], json!({ "title": "X's note" }));
@@ -1181,8 +1522,8 @@ async fn users_are_isolated() {
         .iter()
         .all(|r| r["workspace_id"] == x.workspace_id().as_str()));
     assert_eq!(
-        ids(&api.pull_in("1", &x.access, 0, None).await),
-        ["same-id", "p"]
+        ids(&api.pull_in("2", &x.access, 0, None).await),
+        ["same-id", "p", "same-note"]
     );
     assert_eq!(
         api.scalar_i64(
@@ -1210,5 +1551,530 @@ async fn sync_requires_a_live_session() {
         &api.get_auth("/v1/sync/pull", &s.access).await,
         401,
         "unauthorized",
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Per-field merge (protocol version 3)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A task of the session's workspace with explicit field stamps.
+fn stamped_task(s: &Session, h: &str, dev: &str, data: Value, fields: Value) -> Value {
+    with_fields(record(s, "board_tasks", "t", h, dev, data), fields)
+}
+
+#[tokio::test]
+async fn concurrent_changes_to_different_fields_are_both_kept() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let base_h = hlc(1_000, 0);
+    let base = json!({ "title": "Task", "description": "", "column_id": "c1", "sort_key": "a" });
+    let s0 = seqs(
+        &api.push_ok(
+            &s.access,
+            vec![record(&s, "board_tasks", "t", &base_h, "dev-a", base)],
+        )
+        .await,
+    )[0];
+    let at_base = fstamp(&base_h, "dev-a");
+
+    // Device A edits the description; device B, offline from the same base, drags the task to another column
+    // (`column_id` and `sort_key` in one change). Each sends the whole task with the stamps it knows.
+    let (ha, hb) = (hlc(2_000, 0), hlc(2_500, 0));
+    let edit = stamped_task(
+        &s,
+        &ha,
+        "dev-a",
+        json!({ "title": "Task", "description": "Details", "column_id": "c1", "sort_key": "a" }),
+        json!({ "title": at_base, "column_id": at_base, "sort_key": at_base, "deleted": at_base,
+                "description": fstamp(&ha, "dev-a") }),
+    );
+    let mv = stamped_task(
+        &s,
+        &hb,
+        "dev-b",
+        json!({ "title": "Task", "description": "", "column_id": "c2", "sort_key": "m" }),
+        json!({ "title": at_base, "description": at_base, "deleted": at_base,
+                "column_id": fstamp(&hb, "dev-b"), "sort_key": fstamp(&hb, "dev-b") }),
+    );
+    // A is first and wins everything it sent: accepted.
+    let a = api.push_ok(&s.access, vec![edit.clone()]).await;
+    let sa = seqs(&a)[0];
+    assert!(sa > s0);
+    // B is later; its description (at the base stamp) loses to A's: merged, with both changes.
+    let b = api.push_ok(&s.access, vec![mv.clone()]).await;
+    assert_eq!(outcome(&b, "accepted").len(), 0);
+    let result = b["merged"][0]["server_record"].clone();
+    let expected_data =
+        json!({ "title": "Task", "description": "Details", "column_id": "c2", "sort_key": "m" });
+    assert_eq!(result["data"], expected_data);
+    assert_eq!(result["hlc"], hb.as_str());
+    assert_eq!(result["device_id"], "dev-b");
+    assert_eq!(
+        result["fields"],
+        json!({ "title": at_base, "deleted": at_base, "description": fstamp(&ha, "dev-a"),
+                "column_id": fstamp(&hb, "dev-b"), "sort_key": fstamp(&hb, "dev-b") })
+    );
+    let sb = result["server_seq"].as_i64().expect("seq");
+    assert!(sb > sa);
+    // What is pulled is that result.
+    let pulled = api.pull(&s.access, sa, None).await;
+    assert_eq!(pulled["records"], json!([result]));
+
+    // The other order ends with the same record (on another account, to compare).
+    let t = api.new_user().await;
+    let rebased = |r: &Value| {
+        let mut r = r.clone();
+        r["workspace_id"] = json!(t.workspace_id());
+        r
+    };
+    api.push_ok(
+        &t.access,
+        vec![rebased(&record(
+            &s,
+            "board_tasks",
+            "t",
+            &base_h,
+            "dev-a",
+            json!({ "title": "Task", "description": "", "column_id": "c1", "sort_key": "a" }),
+        ))],
+    )
+    .await;
+    let first = api.push_ok(&t.access, vec![rebased(&mv)]).await;
+    assert_eq!(outcome(&first, "accepted").len(), 1, "{first}");
+    let second = api.push_ok(&t.access, vec![rebased(&edit)]).await;
+    let other = &second["merged"][0]["server_record"];
+    for key in ["data", "fields", "hlc", "device_id", "deleted", "version"] {
+        assert_eq!(other[key], result[key], "{key}");
+    }
+
+    // Both change the same field: the later change wins, whichever arrives first.
+    let (h1, h2) = (hlc(3_000, 0), hlc(3_000, 1));
+    let title = |h: &str, dev: &str, t: &str| {
+        stamped_task(
+            &s,
+            h,
+            dev,
+            json!({ "title": t }),
+            json!({ "deleted": at_base }),
+        )
+    };
+    let later = api
+        .push_ok(&s.access, vec![title(&h2, "dev-b", "B's title")])
+        .await;
+    assert_eq!(outcome(&later, "accepted").len(), 1);
+    let earlier = api
+        .push_ok(&s.access, vec![title(&h1, "dev-a", "A's title")])
+        .await;
+    let kept = &earlier["merged"][0]["server_record"];
+    assert_eq!(kept["data"]["title"], "B's title");
+    assert_eq!(kept["data"]["description"], "Details");
+    // Nothing changed, so no new number.
+    assert_eq!(kept["server_seq"], seqs(&later)[0]);
+}
+
+/// `accepted` only when the push won everything it sent (and keys it did not send keep their value); anything else is
+/// `merged`. An idempotent retry is accepted with the stored seq.
+#[tokio::test]
+async fn accepted_and_merged_boundary() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let h0 = hlc(1_000, 0);
+    let first = record(
+        &s,
+        "board_tasks",
+        "t",
+        &h0,
+        "dev-a",
+        json!({ "title": "T", "future": "kept" }),
+    );
+    let s0 = seqs(&api.push_ok(&s.access, vec![first.clone()]).await)[0];
+    // An identical retry: accepted with the stored seq, nothing new to pull.
+    let retry = api.push_ok(&s.access, vec![first]).await;
+    assert_eq!(seqs(&retry), vec![s0]);
+    assert_eq!(api.pull(&s.access, s0, None).await["records"], json!([]));
+
+    // A push that names only `title` (it does not know `future`) and wins it: accepted, `future` kept.
+    let h1 = hlc(2_000, 0);
+    let older_client = record(
+        &s,
+        "board_tasks",
+        "t",
+        &h1,
+        "dev-b",
+        json!({ "title": "T1" }),
+    );
+    let s1 = seqs(&api.push_ok(&s.access, vec![older_client.clone()]).await)[0];
+    assert!(s1 > s0);
+    let stored = api.pull(&s.access, s0, None).await["records"][0].clone();
+    assert_eq!(stored["data"], json!({ "title": "T1", "future": "kept" }));
+    assert_eq!(stored["fields"]["future"], fstamp(&h0, "dev-a"));
+    // Retried after it was stored: still accepted, same seq.
+    assert_eq!(
+        seqs(&api.push_ok(&s.access, vec![older_client]).await),
+        vec![s1]
+    );
+
+    // The newest record stamp, but one of its field stamps is older than the stored one: merged.
+    let h2 = hlc(3_000, 0);
+    let partly_stale = stamped_task(
+        &s,
+        &h2,
+        "dev-c",
+        json!({ "title": "stale title", "future": "new" }),
+        json!({ "title": fstamp(&h0, "dev-c") }),
+    );
+    let answer = api.push_ok(&s.access, vec![partly_stale.clone()]).await;
+    assert_eq!(outcome(&answer, "accepted").len(), 0);
+    let merged = &answer["merged"][0]["server_record"];
+    assert_eq!(merged["data"], json!({ "title": "T1", "future": "new" }));
+    assert_eq!(merged["hlc"], h2.as_str());
+    let s2 = merged["server_seq"].as_i64().expect("seq");
+    assert!(s2 > s1);
+    // Its retry changes nothing: merged again with the same seq.
+    let again = api.push_ok(&s.access, vec![partly_stale]).await;
+    assert_eq!(again["merged"][0]["server_record"]["server_seq"], s2);
+
+    // Every field newer, record stamp too: accepted.
+    let h3 = hlc(4_000, 0);
+    let s3 = seqs(
+        &api.push_ok(
+            &s.access,
+            vec![record(
+                &s,
+                "board_tasks",
+                "t",
+                &h3,
+                "dev-a",
+                json!({ "title": "T3" }),
+            )],
+        )
+        .await,
+    )[0];
+    assert!(s3 > s2);
+
+    // Field stamps lower than the record's and still winning every key: accepted (the record stamp is the push's).
+    let h4 = hlc(5_000, 0);
+    let h35 = hlc(4_500, 0);
+    let accepted = api
+        .push_ok(
+            &s.access,
+            vec![stamped_task(
+                &s,
+                &h4,
+                "dev-a",
+                json!({ "future": "f4" }),
+                json!({ "future": fstamp(&h35, "dev-a"), "deleted": fstamp(&h35, "dev-a") }),
+            )],
+        )
+        .await;
+    assert_eq!(outcome(&accepted, "accepted").len(), 1, "{accepted}");
+    let last = api.pull(&s.access, s3, None).await["records"][0].clone();
+    assert_eq!(last["data"], json!({ "title": "T3", "future": "f4" }));
+    assert_eq!(
+        last["fields"],
+        json!({ "title": fstamp(&h3, "dev-a"), "future": fstamp(&h35, "dev-a"),
+                "deleted": fstamp(&h35, "dev-a") })
+    );
+    assert_eq!(
+        (last["hlc"].as_str(), last["device_id"].as_str()),
+        (Some(h4.as_str()), Some("dev-a"))
+    );
+}
+
+/// Purges stay whole-record: a purge and an edit are compared by record stamp.
+#[tokio::test]
+async fn purge_against_edit() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    api.push_ok(
+        &s.access,
+        vec![record(
+            &s,
+            "board_tasks",
+            "t",
+            &hlc(1_000, 0),
+            "dev-a",
+            json!({ "title": "T", "x": 1 }),
+        )],
+    )
+    .await;
+    let mut purge = record(&s, "board_tasks", "t", &hlc(3_000, 0), "dev-b", Value::Null);
+    purge["deleted"] = json!(true);
+    let sp = seqs(&api.push_ok(&s.access, vec![purge.clone()]).await)[0];
+
+    // An edit older than the purge (even with a field stamp the purge never had): merged, the purge comes back.
+    let old_edit = record(
+        &s,
+        "board_tasks",
+        "t",
+        &hlc(2_000, 0),
+        "dev-a",
+        json!({ "title": "edited", "y": 2 }),
+    );
+    let answer = api.push_ok(&s.access, vec![old_edit]).await;
+    let kept = &answer["merged"][0]["server_record"];
+    assert_eq!(kept["data"], Value::Null);
+    assert_eq!(kept["deleted"], true);
+    assert_eq!(kept["server_seq"], sp);
+    assert_eq!(
+        kept["fields"],
+        json!({ "deleted": fstamp(&hlc(3_000, 0), "dev-b") })
+    );
+    // In version 2: rejected with the purge.
+    let old_v2 = record(
+        &s,
+        "board_tasks",
+        "t",
+        &hlc(2_000, 0),
+        "dev-a",
+        json!({ "title": "edited" }),
+    );
+    let rejected = api.push_in("2", &s.access, vec![old_v2]).await;
+    assert_eq!(
+        rejected.body["rejected"][0]["server_record"]["data"],
+        Value::Null
+    );
+
+    // A purge older than the stored purge: merged. The same purge again: accepted, same seq.
+    let mut older_purge = purge.clone();
+    older_purge["hlc"] = json!(hlc(2_500, 0));
+    let answer = api.push_ok(&s.access, vec![older_purge, purge]).await;
+    assert_eq!(
+        answer["merged"][0]["server_record"]["hlc"],
+        hlc(3_000, 0).as_str()
+    );
+    assert_eq!(seqs(&answer), vec![sp]);
+
+    // An edit newer than the purge brings the record back as it is: none of the keys from before the purge.
+    let new_edit = record(
+        &s,
+        "board_tasks",
+        "t",
+        &hlc(4_000, 0),
+        "dev-a",
+        json!({ "title": "again" }),
+    );
+    assert_eq!(
+        outcome(&api.push_ok(&s.access, vec![new_edit]).await, "accepted").len(),
+        1
+    );
+    let back = api.pull(&s.access, sp, None).await["records"][0].clone();
+    assert_eq!(back["data"], json!({ "title": "again" }));
+    assert_eq!(back["deleted"], false);
+
+    // A purge older than the live version loses whole: merged with the live record.
+    let mut late_purge = record(&s, "board_tasks", "t", &hlc(3_500, 0), "dev-z", Value::Null);
+    late_purge["deleted"] = json!(true);
+    let answer = api.push_ok(&s.access, vec![late_purge]).await;
+    assert_eq!(
+        answer["merged"][0]["server_record"]["data"],
+        json!({ "title": "again" })
+    );
+}
+
+/// Version 2: no field stamps either way, `accepted` when the result has the pushed record stamp, else `rejected`
+/// with the stored result; its records are merged like any other.
+#[tokio::test]
+async fn version_2_requests_are_merged_without_field_stamps() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let v2 = |records: Vec<Value>| {
+        let (api, s) = (&api, &s);
+        async move {
+            let resp = api.push_in("2", &s.access, records).await;
+            assert_eq!(resp.status, StatusCode::OK, "{}", resp.text);
+            let keys: Vec<&String> = resp.body.as_object().expect("object").keys().collect();
+            assert_eq!(keys, ["accepted", "rejected"], "{}", resp.text);
+            resp.body
+        }
+    };
+    let h1 = hlc(1_000, 0);
+    let body = v2(vec![record(
+        &s,
+        "board_tasks",
+        "t",
+        &h1,
+        "dev-old",
+        json!({ "title": "T", "desc": "D" }),
+    )])
+    .await;
+    let s1 = seqs(&body)[0];
+
+    // A version-3 device changes the description only.
+    let h3 = hlc(3_000, 0);
+    api.push_ok(
+        &s.access,
+        vec![stamped_task(
+            &s,
+            &h3,
+            "dev-new",
+            json!({ "title": "T", "desc": "D3" }),
+            json!({ "title": fstamp(&h1, "dev-old"), "deleted": fstamp(&h1, "dev-old") }),
+        )],
+    )
+    .await;
+
+    // The version-2 device renamed the task at 2000, before that: its record stamp loses, its title (newer than
+    // the title's stamp) wins. Rejected with the result, which changed (a new seq).
+    let h2 = hlc(2_000, 0);
+    let body = v2(vec![record(
+        &s,
+        "board_tasks",
+        "t",
+        &h2,
+        "dev-old",
+        json!({ "title": "T2", "desc": "D" }),
+    )])
+    .await;
+    assert_eq!(body["accepted"], json!([]));
+    let result = &body["rejected"][0]["server_record"];
+    assert!(result.get("fields").is_none(), "{result}");
+    assert_eq!(result["data"], json!({ "title": "T2", "desc": "D3" }));
+    assert_eq!(result["hlc"], h3.as_str());
+    let s2 = result["server_seq"].as_i64().expect("seq");
+    assert!(s2 > s1);
+    // Version 3 sees the stamps of that result.
+    let pulled = api.pull(&s.access, s1, None).await["records"][0].clone();
+    assert_eq!(
+        pulled["fields"],
+        json!({ "title": fstamp(&h2, "dev-old"), "desc": fstamp(&h3, "dev-new"),
+                "deleted": fstamp(&h2, "dev-old") })
+    );
+    // Version 2 pulls never carry them.
+    let pulled_v2 = api.pull_in("2", &s.access, 0, None).await;
+    assert!(pulled_v2["records"][0].get("fields").is_none());
+    assert_eq!(
+        pulled_v2["records"][0]["data"],
+        json!({ "title": "T2", "desc": "D3" })
+    );
+
+    // A version-2 push with the newest record stamp wins every key it sends: accepted; keys it lacks are kept.
+    let h4 = hlc(4_000, 0);
+    let body = v2(vec![record(
+        &s,
+        "board_tasks",
+        "t",
+        &h4,
+        "dev-old",
+        json!({ "title": "T4" }),
+    )])
+    .await;
+    let s4 = seqs(&body)[0];
+    assert!(s4 > s2);
+    assert_eq!(
+        api.pull_in("2", &s.access, s2, None).await["records"][0]["data"],
+        json!({ "title": "T4", "desc": "D3" })
+    );
+    // Its idempotent retry: accepted with the stored seq.
+    let body = v2(vec![record(
+        &s,
+        "board_tasks",
+        "t",
+        &h4,
+        "dev-old",
+        json!({ "title": "T4" }),
+    )])
+    .await;
+    assert_eq!(seqs(&body), vec![s4]);
+}
+
+/// Rows stored before field stamps existed (or written since by a binary that does not know them) have every field
+/// at their record stamp.
+#[tokio::test]
+async fn rows_without_field_stamps_have_every_field_at_the_record_stamp() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let pool = api.server.pool();
+    // What the previous binary stored: no field stamps at all.
+    let h1 = hlc(1_000, 0);
+    sqlx::query(
+        "INSERT INTO records (user_id, entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, \
+         updated_at) VALUES ($1, 'board_tasks', 'legacy', $2, $3, 1, $4, false, 'dev-old', \
+         nextval('records_server_seq'), 0)",
+    )
+    .bind(s.user_id())
+    .bind(s.workspace_id())
+    .bind(json!({ "title": "T", "desc": "D" }))
+    .bind(&h1)
+    .execute(pool)
+    .await
+    .expect("legacy row");
+    let pulled = api.pull(&s.access, 0, None).await["records"][0].clone();
+    let at_h1 = fstamp(&h1, "dev-old");
+    assert_eq!(
+        pulled["fields"],
+        json!({ "title": at_h1, "desc": at_h1, "deleted": at_h1 })
+    );
+    let legacy_seq = pulled["server_seq"].as_i64().expect("seq");
+    // An identical version-2 retry changes nothing (the stamps are only written out, not a change).
+    let retry = api
+        .push_in(
+            "2",
+            &s.access,
+            vec![record(
+                &s,
+                "board_tasks",
+                "legacy",
+                &h1,
+                "dev-old",
+                json!({ "title": "T", "desc": "D" }),
+            )],
+        )
+        .await;
+    assert_eq!(seqs(&retry.body), vec![legacy_seq]);
+    // A version-3 change merges against those stamps.
+    let h2 = hlc(2_000, 0);
+    let older_field = fstamp(&hlc(500, 0), "dev-new");
+    let answer = api
+        .push_ok(
+            &s.access,
+            vec![with_fields(
+                record(
+                    &s,
+                    "board_tasks",
+                    "legacy",
+                    &h2,
+                    "dev-new",
+                    json!({ "title": "T2", "desc": "stale" }),
+                ),
+                json!({ "desc": older_field, "deleted": older_field }),
+            )],
+        )
+        .await;
+    let result = &answer["merged"][0]["server_record"];
+    assert_eq!(result["data"], json!({ "title": "T2", "desc": "D" }));
+    let stored: (Value, String) = sqlx::query_as(
+        "SELECT field_hlcs, field_hlcs_stamp FROM records WHERE user_id = $1 AND id = 'legacy'",
+    )
+    .bind(s.user_id())
+    .fetch_one(pool)
+    .await
+    .expect("stored stamps");
+    assert_eq!(stored.0, result["fields"]);
+    assert_eq!(stored.1, fstamp(&h2, "dev-new"));
+
+    // The previous binary (after a rollback) writes a newer version with its own statement, leaving the stamps of
+    // the version before: those no longer belong to the row, so every field is at the new record stamp.
+    let h3 = hlc(3_000, 0);
+    sqlx::query(
+        "UPDATE records SET data = data || $2, version = 9, hlc = $3, device_id = 'dev-old', deleted = false, \
+         server_seq = nextval('records_server_seq'), updated_at = 0 WHERE user_id = $1 AND id = 'legacy'",
+    )
+    .bind(s.user_id())
+    .bind(json!({ "desc": "rolled back" }))
+    .bind(&h3)
+    .execute(pool)
+    .await
+    .expect("old binary's write");
+    let after = api.pull(&s.access, 0, None).await["records"][0].clone();
+    let at_h3 = fstamp(&h3, "dev-old");
+    assert_eq!(
+        after["fields"],
+        json!({ "title": at_h3, "desc": at_h3, "deleted": at_h3 })
+    );
+    assert_eq!(
+        after["data"],
+        json!({ "title": "T2", "desc": "rolled back" })
     );
 }

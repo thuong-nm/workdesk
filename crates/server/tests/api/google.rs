@@ -345,7 +345,10 @@ async fn invalid_start_requests_get_a_400_page() {
         let resp = api.browse(&api.start_url_with(&pairs)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{pairs:?}");
         assert!(is_html(&resp), "{pairs:?}");
-        assert_eq!(resp.headers()["workdesk-protocol"], "2");
+        assert_eq!(
+            resp.headers()["workdesk-protocol"],
+            current_protocol().as_str()
+        );
     }
     // A malformed query string still gets the page, not a JSON error.
     for path in [
@@ -472,8 +475,12 @@ async fn a_different_sub_with_the_same_email_gets_a_separate_account() {
     assert_eq!(pulled.len(), 1);
     assert_eq!(pulled[0]["id"], "t-second");
     theirs["workspace_id"] = json!(first.workspace_id());
+    // Version 3: refused (not a workspace of this account); version 2: invalid.
+    let refused = api.push_ok(&second.access, vec![theirs.clone()]).await;
+    assert_eq!(refused["refused"][0]["reason"], "not_member");
+    assert_eq!(refused["accepted"], json!([]));
     assert_field_error(
-        &api.push(&second.access, vec![theirs]).await,
+        &api.push_in("2", &second.access, vec![theirs]).await,
         "records[0].workspace_id",
     );
     assert_eq!(api.pull(&first.access, 0, None).await, first_pull);
