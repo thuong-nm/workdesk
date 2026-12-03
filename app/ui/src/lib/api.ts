@@ -1,7 +1,8 @@
 // The ONLY bridge between the UI and Rust (docs/ipc.md). Typed wrappers around Tauri `invoke`, `listen`,
-// `Channel` and the opener plugin. Tests mock this module.
-import { Channel, invoke } from '@tauri-apps/api/core';
+// `Channel`, the opener plugin and the dialog plugin (open / save file). Tests mock this module.
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { openUrl as openerOpenUrl } from '@tauri-apps/plugin-opener';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -78,8 +79,39 @@ export interface TaskFilter {
   text?: string;
   limit?: number;
 }
+/** A Markdown note (Notes module). */
+export interface Note {
+  id: string;
+  /** One line, like a file name ("Untitled" when created without one). */
+  title: string;
+  /** Markdown, at most 1 MB. */
+  body: string;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deleted: boolean;
+}
+export interface NewNote {
+  /** Empty or missing → "Untitled". */
+  title?: string;
+  body?: string;
+  pinned?: boolean;
+}
+export interface NotePatch {
+  /** An empty title is rejected (`invalid`). */
+  title?: string;
+  body?: string;
+  /** Pinning alone does not change `updatedAt`. */
+  pinned?: boolean;
+}
+export interface NoteFilter {
+  /** Every word must appear in the title or body (case- and accent-insensitive). */
+  text?: string;
+  limit?: number;
+}
+export type SearchKind = 'task' | 'note';
 export interface SearchHit {
-  kind: 'task';
+  kind: SearchKind;
   id: string;
   title: string;
   container: string | null;
@@ -141,6 +173,7 @@ export interface SyncStatus {
 /** What the local profile holds (asked about on the first sign-in of an account on this device). */
 export interface LocalSummary {
   tasks: number;
+  notes: number;
   columns: number;
   types: number;
   people: number;
@@ -215,6 +248,17 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
+/** What the open / save dialogs offer for notes. */
+const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
+
+async function dialog<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return nfc(await run());
+  } catch (e) {
+    throw toApiError(e);
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Commands
 
@@ -251,8 +295,38 @@ export const api = {
   boardListPeople: () => call<Person[]>('board_list_people'),
   boardListSources: () => call<string[]>('board_list_sources'),
 
+  // Notes
+  /** Live notes: pinned first, then most recently updated. */
+  notesList: (filter: NoteFilter) => call<Note[]>('notes_list', { filter }),
+  /** A trashed note comes back with `deleted: true`. */
+  notesGet: (note: string) => call<Note>('notes_get', { note }),
+  notesCreate: (input: NewNote) => call<Note>('notes_create', { input }),
+  notesUpdate: (note: string, patch: NotePatch) => call<Note>('notes_update', { note, patch }),
+  /** Moves the note to the trash. */
+  notesDelete: (note: string) => call<Note>('notes_delete', { note }),
+  notesRestore: (note: string) => call<Note>('notes_restore', { note }),
+  /** Only from the trash. */
+  notesPurge: (note: string) => call<null>('notes_purge', { note }),
+  /** Most recently trashed first. */
+  notesListTrash: () => call<Note[]>('notes_list_trash'),
+  notesEmptyTrash: () => call<number>('notes_empty_trash'),
+  /** Writes the stored body to that file. */
+  notesExport: (note: string, path: string) => call<null>('notes_export', { note, path }),
+  /** One note per file (title = file name without `.md`); all or nothing (`invalid` names the bad file). */
+  notesImport: (paths: string[]) => call<Note[]>('notes_import', { paths }),
+
+  // Files (dialog plugin)
+  /** Native open / save dialogs exist (false in the browser preview). */
+  canPickFiles: () => isTauri(),
+  /** Asks for Markdown files to import; `[]` when cancelled. */
+  pickMarkdownFiles: () =>
+    dialog(async () => (await dialogOpen({ multiple: true, directory: false, filters: MARKDOWN_FILTERS })) ?? []),
+  /** Asks where to save a Markdown file; `null` when cancelled. */
+  pickSavePath: (defaultName: string) => dialog(() => dialogSave({ defaultPath: defaultName, filters: MARKDOWN_FILTERS })),
+
   // Search, settings, app
-  search: (text: string, limit?: number) => call<SearchHit[]>('search', { query: { text, kinds: ['task'], limit } }),
+  search: (text: string, limit?: number, kinds: SearchKind[] = ['task', 'note']) =>
+    call<SearchHit[]>('search', { query: { text, kinds, limit } }),
   settingsGet: (key: string) => call<string | null>('settings_get', { key }),
   settingsSet: (key: string, value: string) => call<null>('settings_set', { key, value }),
   appInfo: () => call<AppInfo>('app_info'),

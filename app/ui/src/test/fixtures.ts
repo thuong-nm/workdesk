@@ -1,4 +1,4 @@
-import type { AccountStatus, AppInfo, Column, Person, SyncStatus, Task, TaskType } from '@/lib/api';
+import type { AccountStatus, AppInfo, Column, Note, Person, SyncStatus, Task, TaskType } from '@/lib/api';
 
 export const columns: Column[] = [
   { id: 'c1', name: 'Pending', color: 'pencil', sortKey: 'a', taskCount: 2, createdAt: 1, updatedAt: 1 },
@@ -76,3 +76,46 @@ export const signedIn: AccountStatus = { signedIn: true, user, serverUrl: SERVER
 export const syncDisabled: SyncStatus = { state: 'disabled', lastSyncAt: null, pending: 0, lastError: null, lastErrorCode: null };
 
 export const syncIdle = (lastSyncAt = Date.now()): SyncStatus => ({ state: 'idle', lastSyncAt, pending: 0, lastError: null, lastErrorCode: null });
+
+const minutesAgo = (n: number) => Date.now() - n * 60_000;
+
+/** Live notes in list order: the pinned one first, then most recently edited. */
+export const notes: Note[] = [
+  {
+    id: 'n1',
+    title: 'Họp tuần',
+    body: '# Họp tuần\n\n## Việc cần làm\n- [x] Chốt **bản phát hành** 0.2\n- [ ] Gửi [biên bản](https://example.com/minutes)',
+    pinned: true,
+    createdAt: minutesAgo(600),
+    updatedAt: minutesAgo(300),
+    deleted: false,
+  },
+  {
+    id: 'n2',
+    title: 'Release checklist',
+    body: 'Run `pnpm ui:check` before tagging.',
+    pinned: false,
+    createdAt: minutesAgo(120),
+    updatedAt: minutesAgo(5),
+    deleted: false,
+  },
+  {
+    id: 'n3',
+    title: 'Ý tưởng',
+    body: '',
+    pinned: false,
+    createdAt: minutesAgo(3000),
+    updatedAt: minutesAgo(2000),
+    deleted: false,
+  },
+];
+
+export const trashedNote: Note = {
+  id: 'n9',
+  title: 'Old draft',
+  body: 'Something *old*.',
+  pinned: false,
+  createdAt: minutesAgo(9000),
+  updatedAt: minutesAgo(60),
+  deleted: true,
+};

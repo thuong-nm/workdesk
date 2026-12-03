@@ -39,4 +39,39 @@ describe('MarkdownEditor', () => {
     render(<MarkdownEditor label="Description" value="" placeholder="Add notes…" onSave={() => {}} />);
     expect(screen.getByText('Add notes…')).toBeInTheDocument();
   });
+
+  it('page variant: the caret lands in the clicked block; changes and blur are reported for autosave', () => {
+    const md = '# Tiêu đề\n\nĐoạn một.\n\n- mục **một**\n- mục hai';
+    const onChange = vi.fn();
+    const onBlur = vi.fn();
+    const onSave = vi.fn();
+    render(<MarkdownEditor variant="page" label="Note" value={md} onSave={onSave} onChange={onChange} onBlur={onBlur} hint="Saved as you type." />);
+    fireEvent.click(screen.getByText('mục hai'));
+    const area = screen.getByRole('textbox', { name: 'Note' }) as HTMLTextAreaElement;
+    expect(area).toHaveFocus();
+    expect(area.selectionStart).toBe(md.indexOf('mục hai'));
+    expect(screen.getByText('Saved as you type.')).toBeInTheDocument();
+
+    fireEvent.change(area, { target: { value: `${md}\n- mục ba` } });
+    expect(onChange).toHaveBeenCalledWith(`${md}\n- mục ba`);
+    fireEvent.blur(area);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith(`${md}\n- mục ba`);
+  });
+
+  it('page variant: Enter starts at the top; switching windows keeps editing', () => {
+    const onSave = vi.fn();
+    const onBlur = vi.fn();
+    render(<MarkdownEditor variant="page" label="Note" value={'Một\n\nHai'} onSave={onSave} onBlur={onBlur} />);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Edit note' }), { key: 'Enter' });
+    const area = screen.getByRole('textbox', { name: 'Note' }) as HTMLTextAreaElement;
+    expect(area.selectionStart).toBe(0);
+    fireEvent.change(area, { target: { value: 'Một\n\nHai ba' } });
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    fireEvent.blur(area);
+    hasFocus.mockRestore();
+    expect(onSave).toHaveBeenCalledWith('Một\n\nHai ba');
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox', { name: 'Note' })).toBe(area);
+  });
 });

@@ -52,6 +52,18 @@ const DRAWINGS = {
     g.linearPath([[48, 47], [54, 45], [52, 50], [60, 43]], o(136, { strokeWidth: 1.5 })),
     g.curve([[60, 64], [68, 58], [72, 68], [80, 60], [84, 70], [92, 62]], o(137, { strokeWidth: 1.5 })),
   ],
+  /** A page with a folded corner, a highlighted title line and a pencil (notes). */
+  page: (g) => [
+    g.rectangle(20, 22, 38, 8, swash('yellow', 151)),
+    g.linearPath([[64, 8], [12, 8], [12, 92], [84, 92], [84, 28]], o(152)),
+    g.linearPath([[64, 8], [64, 28], [84, 28], [64, 8]], o(153, { strokeWidth: 1.5 })),
+    g.line(20, 29, 56, 28, o(154, { strokeWidth: 1.5 })),
+    g.line(20, 44, 74, 44, o(155, { strokeWidth: 1.5, stroke: 'var(--wd-color-ink-faint)' })),
+    g.line(20, 56, 70, 57, o(156, { strokeWidth: 1.5, stroke: 'var(--wd-color-ink-faint)' })),
+    g.line(20, 68, 54, 68, o(157, { strokeWidth: 1.5, stroke: 'var(--wd-color-ink-faint)' })),
+    g.polygon([[62, 82], [88, 54], [95, 60], [69, 88]], o(158, { fill: 'var(--wd-color-surface)', fillStyle: 'solid' })),
+    g.polygon([[62, 82], [69, 88], [58, 92]], o(159, { fill: 'currentColor', fillStyle: 'solid' })),
+  ],
   /** A spiral being drawn (loading). */
   spiral: (g) => [
     g.curve(

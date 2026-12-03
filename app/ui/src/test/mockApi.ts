@@ -1,7 +1,7 @@
 // A vi.fn() for every `api` method, with defaults that serve the fixtures. Use with:
 //   vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 import { vi, type Mock } from 'vitest';
-import type { Api, SyncStatus, TaskFilter, TaskPatch } from '@/lib/api';
+import type { Api, NewNote, Note, NoteFilter, NotePatch, SyncStatus, TaskFilter, TaskPatch } from '@/lib/api';
 import * as fx from './fixtures';
 
 type MockApi = { [K in keyof Api]: Mock<Api[K]> };
@@ -16,6 +16,12 @@ export let profileChangedHandler: (() => void) | null = null;
 export let syncStatusHandler: ((status: SyncStatus) => void) | null = null;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const allNotes = () => [...fx.notes, fx.trashedNote];
+const findNote = (id: string): Note => {
+  const n = allNotes().find((x) => x.id === id);
+  if (!n) throw { code: 'not_found', message: 'No note with that id.' };
+  return clone(n);
+};
 
 export function resetMockApi() {
   dataChangedHandler = null;
@@ -46,6 +52,45 @@ export function resetMockApi() {
     boardDeleteTask: async (id: string) => ({ ...clone(fx.tasks.find((t) => t.id === id)!), deleted: true }),
     boardDeleteColumn: async () => null,
     boardMoveColumn: async (id: string) => clone(fx.columns.find((c) => c.id === id)!),
+    notesList: async (filter: NoteFilter) =>
+      clone(fx.notes).filter((n) => {
+        const q = filter.text?.toLowerCase();
+        return !q || q.split(/\s+/).every((w) => `${n.title} ${n.body}`.toLowerCase().includes(w));
+      }),
+    notesGet: async (id: string) => findNote(id),
+    notesCreate: async (input: NewNote) => ({
+      id: 'n-new',
+      title: input.title?.trim() || 'Untitled',
+      body: input.body ?? '',
+      pinned: !!input.pinned,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      deleted: false,
+    }),
+    notesUpdate: async (id: string, patch: NotePatch) => {
+      const n = findNote(id);
+      const onlyPin = Object.keys(patch).every((k) => k === 'pinned');
+      return { ...n, ...patch, updatedAt: onlyPin ? n.updatedAt : Date.now() };
+    },
+    notesDelete: async (id: string) => ({ ...findNote(id), deleted: true }),
+    notesRestore: async (id: string) => ({ ...findNote(id), deleted: false }),
+    notesPurge: async () => null,
+    notesListTrash: async () => [],
+    notesEmptyTrash: async () => 0,
+    notesExport: async () => null,
+    notesImport: async (paths: string[]) =>
+      paths.map((p, i) => ({
+        id: `n-imp${i}`,
+        title: p.split('/').pop()!.replace(/\.(md|markdown|txt)$/i, ''),
+        body: '',
+        pinned: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        deleted: false,
+      })),
+    canPickFiles: () => true,
+    pickMarkdownFiles: async () => [],
+    pickSavePath: async () => null,
     settingsGet: async () => null,
     settingsSet: async () => null,
     appInfo: async () => clone(fx.appInfo),
@@ -85,7 +130,10 @@ export function resetMockApi() {
     'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
     'boardListTasks', 'boardGetTask', 'boardCreateTask', 'boardUpdateTask', 'boardMoveTask', 'boardDeleteTask', 'boardRestoreTask',
     'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
-    'boardListPeople', 'boardListSources', 'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
+    'boardListPeople', 'boardListSources',
+    'notesList', 'notesGet', 'notesCreate', 'notesUpdate', 'notesDelete', 'notesRestore', 'notesPurge', 'notesListTrash',
+    'notesEmptyTrash', 'notesExport', 'notesImport', 'canPickFiles', 'pickMarkdownFiles', 'pickSavePath',
+    'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
     'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
     'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',

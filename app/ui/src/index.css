@@ -181,6 +181,26 @@
     padding-right: var(--wd-space-6);
     cursor: pointer;
   }
+  /* A page title edited in place (Notes): reads as a heading; the ruled line shows on hover, the field look on focus.
+     The swash stays low (like prose headings), so it underlines a big title instead of filling it. */
+  .title-field {
+    width: 100%;
+    min-width: 0;
+    padding: var(--wd-space-half);
+    color: var(--wd-color-ink);
+    background: transparent;
+    border: 0;
+    border-bottom: 1.5px solid transparent;
+    border-radius: var(--wd-radius-none);
+    text-overflow: ellipsis;
+  }
+  .title-field:hover {
+    border-bottom-color: var(--wd-color-ink-faint);
+  }
+  .title-field:focus {
+    border-bottom: 2px solid var(--wd-color-ink);
+    box-shadow: inset 0 -0.35em 0 var(--wd-color-highlight-yellow);
+  }
   .field-label {
     display: block;
     margin-bottom: var(--wd-space-half);

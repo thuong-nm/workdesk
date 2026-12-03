@@ -88,12 +88,12 @@ describe('Settings → Account, signed out', () => {
     mockApi.accountSignInGoogle.mockResolvedValue({
       kind: 'askImport',
       user: fx.user,
-      localSummary: { tasks: 12, columns: 5, types: 3, people: 1 },
+      localSummary: { tasks: 12, notes: 4, columns: 5, types: 3, people: 1 },
     });
     render(<AccountSection />);
     fireEvent.click(await findGoogleButton());
     const question = await screen.findByRole('group', { name: /Copy the data on this computer into your account\?/ });
-    expect(question).toHaveTextContent('This computer has 12 tasks, 5 columns, 3 types and 1 person.');
+    expect(question).toHaveTextContent('This computer has 12 tasks, 4 notes, 5 columns, 3 types and 1 person.');
     expect(question).toHaveFocus();
     expect(mockApi.accountFinishSignIn).not.toHaveBeenCalled();
 

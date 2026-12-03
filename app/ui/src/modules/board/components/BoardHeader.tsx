@@ -1,16 +1,8 @@
 import { S } from '@/lib/strings';
-import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/Button';
+import { ViewTab } from '@/components/ui/ViewTab';
 import { Icon } from '@/components/sketch/Icon';
 import { useBoard } from '../store';
-
-function ViewTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
-  return (
-    <button type="button" aria-pressed={active} onClick={onClick} className={cn('wd-text-label px-2 py-1', active ? 'text-ink' : 'text-ink-muted hover:text-ink')}>
-      <span className={cn('rounded-swash px-1', active && 'bg-highlight-yellow text-on-highlight')}>{children}</span>
-    </button>
-  );
-}
 
 /** Module header: title, Board/Trash switch, search + filters, the one primary button. */
 export function BoardHeader() {

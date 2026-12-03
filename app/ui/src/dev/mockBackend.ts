@@ -11,7 +11,11 @@ import {
   type AccountUser,
   type Color,
   type Column,
+  type NewNote,
   type NewTask,
+  type Note,
+  type NoteFilter,
+  type NotePatch,
   type Person,
   type Position,
   type SignInResult,
@@ -66,6 +70,93 @@ add('Chờ chứng chỉ ký mã cho Windows', 'c5', 't1', 'https://learn.micros
 
 const trash: Row[] = [];
 const settings = new Map<string, string>();
+
+// Notes: Vietnamese and English, headings, task lists, code, links; one pinned, one in the trash.
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const note = (title: string, body: string, ago: number, pinned = false): Note => ({
+  id: id('note'), title, body, pinned, createdAt: now() - ago - 3 * DAY, updatedAt: now() - ago, deleted: false,
+});
+const notes: Note[] = [
+  note('Họp tuần — 2/12', `Có mặt: chị Lan, An, Trâm. Claude ghi chú.
+
+## Đã chốt
+- Bản phát hành **0.2** gồm *Ghi chú* và đồng bộ.
+- Font viết tay giữ nguyên (Patrick Hand có đủ dấu tiếng Việt).
+
+## Việc cần làm
+- [x] Gửi biên bản cho khách hàng
+- [ ] An: kiểm tra chữ ký mã cho Windows
+- [ ] Trâm: viết hướng dẫn cài MCP
+- [ ] Hẹn buổi demo với chị Lan
+
+> "Làm ít nhưng làm cho tử tế." — chị Lan
+
+Xem thêm [bảng công việc](https://linear.app/example/project/workdesk) và biên bản cũ ở https://example.com/hop-tuan.`, 2 * MIN, true),
+  note('Release checklist 0.2', `## Before tagging
+
+1. \`pnpm ui:check\` is green (typecheck, lint, design lint, tests)
+2. \`cargo test --workspace\`
+3. Bump the version in **three** places:
+   - \`package.json\`
+   - \`Cargo.toml\` (workspace)
+   - \`tauri.conf.json\`
+
+\`\`\`bash
+git tag -s v0.2.0 -m "Workdesk 0.2.0"
+git push origin v0.2.0
+\`\`\`
+
+## After
+- [ ] Check the updater picks it up (\`latest.json\`)
+- [ ] Write the release notes in docs/release-notes`, 47 * MIN),
+  note('Ý tưởng cho Workdesk', `Một vài ý tưởng, chưa sắp xếp:
+
+- Ghi chú có thể **ghim** lên đầu danh sách
+- Kéo một ghi chú vào thẻ công việc để đính kèm
+- Tìm kiếm không dấu: gõ "hop tuan" vẫn ra "Họp tuần"
+- Chế độ tối giống trang giấy dưới đèn bàn
+
+| Ý tưởng | Độ khó | Ưu tiên |
+|---|---|---|
+| Ghim | dễ | cao |
+| Đính kèm | vừa | trung bình |
+| Lịch | khó | thấp |`, DAY + 3 * 60 * MIN),
+  note('MCP setup for Claude', `# MCP setup
+
+Claude can read and edit these notes through the built-in MCP server.
+
+\`\`\`json
+{
+  "mcpServers": {
+    "workdesk": { "command": "workdesk", "args": ["--mcp"] }
+  }
+}
+\`\`\`
+
+Try asking: *"Add a note with the decisions from today's meeting."*
+
+Docs: https://modelcontextprotocol.io`, 5 * DAY),
+  note('Reading list', `- [Designing Data-Intensive Applications](https://dataintensive.net/)
+- [The Elements of Typographic Style](https://en.wikipedia.org/wiki/The_Elements_of_Typographic_Style)
+- *Bullet Journal Method* — Ryder Carroll
+- ~~Clean Code~~ (đọc rồi)`, 40 * DAY),
+];
+const noteTrash: Note[] = [
+  { ...note('Kế hoạch Q3 (bản nháp cũ)', '## Kế hoạch Q3\n\nBản nháp này đã được thay bằng ghi chú họp tuần.\n\n- [ ] Mục tiêu 1\n- [ ] Mục tiêu 2', 6 * DAY), deleted: true },
+];
+/** Case- and accent-insensitive ("hop tuan" finds "Họp tuần"). */
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+const listNotes = () => [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+const findNote = (key: string) => {
+  const n = notes.find((x) => x.id === key);
+  if (!n) throw err('not_found', 'No note with that id.');
+  return n;
+};
+const NOTE_LIMIT = 1024 * 1024;
+const checkBody = (body: string) => {
+  if (new TextEncoder().encode(body).length > NOTE_LIMIT) throw err('invalid', 'A note can hold up to 1 MB of text. Split it into smaller notes.');
+};
 
 const view = (r: Row): Task => {
   const t = types.find((x) => x.id === r.typeId);
@@ -156,8 +247,12 @@ function handleAccount(cmd: string, a: Args): unknown {
         const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
         const timer = setTimeout(() => {
           signInWait = null;
-          if (!account.known && rows.length > 0) {
-            resolve({ kind: 'askImport', user, localSummary: { tasks: rows.length, columns: columns.length, types: types.length, people: people.length } });
+          if (!account.known && (rows.length > 0 || notes.length > 0)) {
+            resolve({
+              kind: 'askImport',
+              user,
+              localSummary: { tasks: rows.length, notes: notes.length, columns: columns.length, types: types.length, people: people.length },
+            });
           } else {
             account.known = true;
             switchProfile(user);
@@ -299,6 +394,66 @@ function handle(cmd: string, a: Args): unknown {
       columns.splice(columns.indexOf(c), 1);
       return null;
     }
+    case 'notes_list': {
+      const f = a.filter as NoteFilter;
+      const words = fold(f.text ?? '').split(/\s+/).filter(Boolean);
+      const hits = listNotes().filter((n) => words.every((w) => fold(`${n.title}\n${n.body}`).includes(w)));
+      return f.limit ? hits.slice(0, f.limit) : hits;
+    }
+    case 'notes_get': {
+      const n = notes.find((x) => x.id === a.note) ?? noteTrash.find((x) => x.id === a.note);
+      if (!n) throw err('not_found', 'No note with that id.');
+      return n;
+    }
+    case 'notes_create': {
+      const input = a.input as NewNote;
+      checkBody(input.body ?? '');
+      const n = note(input.title?.trim() || 'Untitled', input.body ?? '', 0, !!input.pinned);
+      notes.push(n);
+      return n;
+    }
+    case 'notes_update': {
+      const n = findNote(a.note);
+      const p = a.patch as NotePatch;
+      if (p.title !== undefined && !p.title.trim()) throw err('invalid', 'A note needs a title.');
+      if (p.body !== undefined) checkBody(p.body);
+      if (p.title !== undefined) n.title = p.title.trim();
+      if (p.body !== undefined) n.body = p.body;
+      if (p.pinned !== undefined) n.pinned = p.pinned;
+      if (p.title !== undefined || p.body !== undefined) n.updatedAt = now();
+      return n;
+    }
+    case 'notes_delete': {
+      const n = findNote(a.note);
+      notes.splice(notes.indexOf(n), 1);
+      n.deleted = true;
+      noteTrash.unshift(n);
+      return n;
+    }
+    case 'notes_restore': {
+      const i = noteTrash.findIndex((x) => x.id === a.note);
+      if (i < 0) throw err('not_found', 'No note with that id in the trash.');
+      const [n] = noteTrash.splice(i, 1);
+      n.deleted = false;
+      notes.push(n);
+      return n;
+    }
+    case 'notes_purge': {
+      const i = noteTrash.findIndex((x) => x.id === a.note);
+      if (i < 0) throw err('not_found', 'Only notes in the trash can be deleted for good.');
+      noteTrash.splice(i, 1);
+      return null;
+    }
+    case 'notes_list_trash':
+      return noteTrash;
+    case 'notes_empty_trash': {
+      const n = noteTrash.length;
+      noteTrash.length = 0;
+      return n;
+    }
+    case 'notes_export':
+    case 'notes_import':
+      throw err('invalid', 'Files need the desktop app.');
     case 'board_list_types':
       return types;
     case 'board_create_type': {
@@ -352,13 +507,15 @@ const scenario = new URLSearchParams(location.search).get('mock');
 if (scenario === 'empty') {
   columns.length = 0;
   rows.length = 0;
+  notes.length = 0;
+  noteTrash.length = 0;
 }
 
 export function installMockBackend() {
   mockIPC(
     async (cmd, payload) => {
       if (scenario === 'slow') await new Promise((r) => setTimeout(r, 4000));
-      if (scenario === 'error' && cmd.startsWith('board_list')) {
+      if (scenario === 'error' && (cmd.startsWith('board_list') || cmd.startsWith('notes_list'))) {
         throw err('storage', 'The database file is locked by another program. Close it and try again.');
       }
       // Copy results so the UI never shares objects with the "database".

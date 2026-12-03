@@ -8,7 +8,7 @@ export interface ModuleSettingsSection {
   Component: ComponentType;
 }
 
-/** A workspace module (Board today; Notes … later). Register it in `src/modules/index.ts`. */
+/** A workspace module (Board, Notes …). Register it in `src/modules/index.ts`. */
 export interface ModuleDef {
   id: string;
   name: string;

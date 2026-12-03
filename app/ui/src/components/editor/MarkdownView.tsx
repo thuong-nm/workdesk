@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, errorMessage } from '@/lib/api';
 import { S } from '@/lib/strings';
@@ -13,10 +13,13 @@ function openLink(href: string | undefined) {
   api.openUrl(href).catch((e) => toast({ title: S.common.openLinkFailed, description: errorMessage(e), variant: 'error' }));
 }
 
+/** Where a block starts and ends in the source (the editor puts the caret where you clicked). */
+const at = (node: ExtraProps['node']) => ({ 'data-md-start': node?.position?.start.offset, 'data-md-end': node?.position?.end.offset });
+
 const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4') =>
-  function Heading({ children }: { children?: ReactNode }) {
+  function Heading({ children, node }: { children?: ReactNode } & ExtraProps) {
     return (
-      <Tag>
+      <Tag {...at(node)}>
         <span>{children}</span>
       </Tag>
     );
@@ -42,6 +45,11 @@ const components: Components = {
   h4: heading('h4'),
   h5: heading('h4'),
   h6: heading('h4'),
+  p: ({ node, ...props }) => <p {...props} {...at(node)} />,
+  li: ({ node, ...props }) => <li {...props} {...at(node)} />,
+  pre: ({ node, ...props }) => <pre {...props} {...at(node)} />,
+  blockquote: ({ node, ...props }) => <blockquote {...props} {...at(node)} />,
+  tr: ({ node, ...props }) => <tr {...props} {...at(node)} />,
   input: ({ type, checked }) => (type === 'checkbox' ? <RoughCheckbox checked={!!checked} className="mt-1 text-ink" /> : null),
 };
 

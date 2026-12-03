@@ -64,6 +64,31 @@ const ICONS = {
   cloud: (g) => [
     g.path('M7 18.5 C3.5 18.5 2.5 14.5 5.2 13 C4.6 9.5 8.2 7.8 10.6 9.4 C11.6 5.6 17.6 5.8 18.1 10.4 C21.6 10.8 22 16 18.6 18.5 Z', o(42)),
   ],
+  /** Notes module: a page with a folded corner and two text lines. */
+  note: (g) => [
+    g.linearPath([[14.5, 3], [5, 3], [5, 21], [19, 21], [19, 7.5]], o(43)),
+    g.linearPath([[14.5, 3], [14.5, 7.5], [19, 7.5], [14.5, 3]], o(44, { strokeWidth: 1.5 })),
+    g.line(8, 12, 16, 12, o(45, { strokeWidth: 1.5 })),
+    g.line(8, 16, 13.5, 16, o(46, { strokeWidth: 1.5 })),
+  ],
+  /** Push pin (pinned notes). */
+  pin: (g) => [
+    g.line(8, 3.5, 16, 3.5, o(47)),
+    g.linearPath([[10, 4], [10, 9.5], [6.5, 13.5], [17.5, 13.5], [14, 9.5], [14, 4]], o(48)),
+    g.line(12, 14, 12, 21, o(49)),
+  ],
+  /** Arrow into a tray (import files). */
+  import: (g) => [
+    g.line(12, 3.5, 12, 14.5, o(50)),
+    g.linearPath([[7.5, 10.5], [12, 15], [16.5, 10.5]], o(51)),
+    g.linearPath([[4, 15], [4, 20], [20, 20], [20, 15]], o(52)),
+  ],
+  /** Arrow out of a tray (export a file). */
+  export: (g) => [
+    g.line(12, 15, 12, 4, o(53)),
+    g.linearPath([[7.5, 8], [12, 3.5], [16.5, 8]], o(54)),
+    g.linearPath([[4, 15], [4, 20], [20, 20], [20, 15]], o(55)),
+  ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;
