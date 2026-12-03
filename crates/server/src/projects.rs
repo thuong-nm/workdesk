@@ -8,8 +8,13 @@
 //!
 //! Every action that changes who may write a project locks the project's row (`FOR NO KEY UPDATE`), like a push to
 //! it does, so a push and a removal (or a deletion) are serialized: a member removed a moment ago is refused at once.
-//! A project the caller is not a member of answers `404` (it is not told apart from one that does not exist); an
-//! editor calling an owner's route gets `403`.
+//! A project the caller is not a member of answers `404` (it is not told apart from one that does not exist); a
+//! member calling an owner's route gets `403`.
+//!
+//! Roles (version 4, DECISIONS D98): the owner; managers (stored as `editor`, the only role version 3 knows), who
+//! change every record but the project's own; developers (`project_members.developer`), who see and change only the
+//! tasks assigned to their member person ([`member_person_id`], see [`crate::sync`]). A version-3 request sees
+//! `editor` for both.
 
 use std::collections::HashMap;
 
@@ -29,7 +34,7 @@ use crate::extract::{ApiJson, ApiPath, AuthUser};
 use crate::mail::{Email, Invitation, Locale};
 use crate::merge::{stamp, Version};
 use crate::oauth::normalize_email;
-use crate::protocol::{ClientProtocol, PROJECTS_SINCE};
+use crate::protocol::{ClientProtocol, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
 use crate::sync::{parse_workspace_id, WORKSPACES};
 
@@ -55,24 +60,60 @@ pub const ID_IN_USE: &str =
 pub const ALREADY_MEMBER: &str =
     "Someone with this email address is already a member of this project.";
 
+pub const NOT_A_ROLE: &str = "role must be \"manager\" or \"developer\".";
+pub const OWNER_ROLE: &str =
+    "The owner's role can't change: the owner keeps every right on the project.";
+
 /// A member's role.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// The account that registered the project; exactly one.
     Owner,
-    /// Everyone who joined.
-    Editor,
+    /// Changes every record of the project except its own `workspaces` record. Stored as `editor`; the role of every
+    /// member before version 4.
+    Manager,
+    /// Sees and changes only the tasks assigned to its member person; never deletes a task or changes the board.
+    Developer,
 }
 
 impl Role {
-    fn from_db(s: &str) -> Role {
-        if s == "owner" {
-            Role::Owner
-        } else {
-            Role::Editor
+    /// From `project_members.role` / `.developer` (and an invitation's `developer`).
+    fn from_db(role: &str, developer: bool) -> Role {
+        match role {
+            "owner" => Role::Owner,
+            _ if developer => Role::Developer,
+            _ => Role::Manager,
         }
     }
+
+    /// The name a request in `version` sees: version 3 knows `owner` and `editor` only.
+    pub fn wire(self, version: u32) -> &'static str {
+        match (self, version >= ROLES_SINCE) {
+            (Role::Owner, _) => "owner",
+            (_, false) => "editor",
+            (Role::Manager, true) => "manager",
+            (Role::Developer, true) => "developer",
+        }
+    }
+
+    /// A role a member can be given (`editor` is an older name of `manager`).
+    pub fn given(raw: &str) -> Result<Role, ApiError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "manager" | "editor" => Ok(Role::Manager),
+            "developer" => Ok(Role::Developer),
+            _ => Err(ApiError::field("role", NOT_A_ROLE)),
+        }
+    }
+
+    fn is_developer(self) -> bool {
+        self == Role::Developer
+    }
+}
+
+/// The id of a member's `people` record in a project: UUID v5 with the project id as namespace and
+/// `people/member/<user id>` as name, so every client computes it (docs/sync-protocol.md → Roles).
+pub fn member_person_id(project_id: Uuid, user_id: Uuid) -> Uuid {
+    Uuid::new_v5(&project_id, format!("people/member/{user_id}").as_bytes())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -84,7 +125,8 @@ impl Role {
 pub struct ProjectJson {
     pub id: Uuid,
     pub name: String,
-    pub role: Role,
+    /// The caller's role, as its version names it ([`Role::wire`]).
+    pub role: &'static str,
     pub owner_id: Uuid,
     /// The owner first, then by `joined_at`.
     pub members: Vec<MemberJson>,
@@ -98,7 +140,7 @@ pub struct MemberJson {
     pub user_id: Uuid,
     pub name: String,
     pub email: String,
-    pub role: Role,
+    pub role: &'static str,
     pub joined_at: i64,
 }
 
@@ -106,6 +148,8 @@ pub struct MemberJson {
 pub struct InviteJson {
     pub email: String,
     pub invited_at: i64,
+    /// The role joining gives ([`Role::wire`]; version 3 sees `editor`).
+    pub role: &'static str,
 }
 
 /// An invitation addressed to the caller.
@@ -115,6 +159,8 @@ pub struct InvitationJson {
     pub project_name: String,
     pub invited_by: InviterJson,
     pub invited_at: i64,
+    /// The role joining gives.
+    pub role: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -138,7 +184,7 @@ pub struct ProjectEnvelope {
 pub struct InviteEnvelope {
     pub invite: InviteJson,
     /// An email with a link to the project is on its way to the invited address (the server is set up for email,
-    /// and no sending limit was reached). Added within version 3 (DECISIONS D97).
+    /// and no sending limit was reached). Since version 4 (DECISIONS D97).
     pub emailed: bool,
 }
 
@@ -151,10 +197,18 @@ pub struct RegisterBody {
 #[derive(Debug, Deserialize)]
 pub struct InviteBody {
     pub email: String,
+    /// The role joining gives: `manager` (the default) or `developer`. Since version 4.
+    #[serde(default)]
+    pub role: Option<String>,
     /// The inviter's app language (`en`, `vi`, `zh`, or a tag such as `vi-VN`) for the invitation email; English
-    /// when absent or unknown. Added within version 3 (DECISIONS D97).
+    /// when absent or unknown. Since version 4 (DECISIONS D97).
     #[serde(default)]
     pub locale: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoleBody {
+    pub role: String,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -229,14 +283,14 @@ pub(crate) async fn role_of<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2",
+    let role: Option<(String, bool)> = sqlx::query_as(
+        "SELECT role, developer FROM project_members WHERE project_id = $1 AND user_id = $2",
     )
     .bind(project_id)
     .bind(user_id)
     .fetch_optional(executor)
     .await?;
-    Ok(role.as_deref().map(Role::from_db))
+    Ok(role.map(|(role, developer)| Role::from_db(&role, developer)))
 }
 
 /// For a push (or a change of the project): locks the project when the caller is a member, then reads the role again
@@ -280,7 +334,7 @@ async fn require_member(
         .ok_or(ApiError::Missing(PROJECT_NOT_FOUND))
 }
 
-/// Like [`require_member`], and `403` for an editor.
+/// Like [`require_member`], and `403` for anyone but the owner.
 async fn require_owner(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -288,8 +342,164 @@ async fn require_owner(
 ) -> Result<(), ApiError> {
     match require_member(conn, project_id, user_id).await? {
         Role::Owner => Ok(()),
-        Role::Editor => Err(ApiError::Forbidden),
+        Role::Manager | Role::Developer => Err(ApiError::Forbidden),
     }
+}
+
+/// Gives every `board_tasks`, `board_task_updates` and `board_field_values` record of the project a new sequence
+/// number, so each member pulls them again: after a role change, a developer's next pull shows or hides them. The
+/// project must be locked.
+pub(crate) async fn resequence_tasks(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE project_records SET server_seq = nextval('records_server_seq') \
+         WHERE project_id = $1 AND entity IN ('board_tasks', 'board_task_updates', 'board_field_values')",
+    )
+    .bind(project_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Stores a record the server writes itself (a project's `workspaces` record, a member's person) with the lowest
+/// stamp ([`REGISTRATION_HLC`], device [`REGISTRATION_DEVICE`], version 0), so any change by a member wins over it.
+/// The project must be locked (its sequence numbers become visible in order).
+async fn store_server_record(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    entity: &str,
+    id: &str,
+    data: Value,
+) -> Result<(), sqlx::Error> {
+    let record = Version {
+        data: data.as_object().cloned(),
+        fields: Default::default(),
+        deleted: false,
+        version: 0,
+        hlc: REGISTRATION_HLC.to_string(),
+        device_id: REGISTRATION_DEVICE.to_string(),
+    }
+    .complete();
+    let fields = Value::Object(
+        record
+            .fields
+            .iter()
+            .map(|(k, s)| (k.clone(), Value::String(s.clone())))
+            .collect(),
+    );
+    sqlx::query(
+        "INSERT INTO project_records (project_id, entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, \
+         version, hlc, deleted, device_id, server_seq, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, $10, nextval('records_server_seq'), $11)",
+    )
+    .bind(project_id)
+    .bind(entity)
+    .bind(id)
+    .bind(project_id.to_string())
+    .bind(record.data.clone().map(Value::Object))
+    .bind(fields)
+    .bind(stamp(REGISTRATION_HLC, REGISTRATION_DEVICE))
+    .bind(record.version)
+    .bind(&record.hlc)
+    .bind(&record.device_id)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Stores the member's person ([`member_person_id`]) unless the project already has that record (also a deleted or
+/// purged one: a person someone removed stays removed). Its name is the account's name, else its address; when a live
+/// person of the project already has that name, "Name (address)", so names still tell people apart. The project must
+/// be locked.
+pub(crate) async fn ensure_member_person(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let id = member_person_id(project_id, user_id).to_string();
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM project_records WHERE project_id = $1 AND entity = 'people' AND id = $2)",
+    )
+    .bind(project_id)
+    .bind(&id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if exists {
+        return Ok(());
+    }
+    let Some((name, email)): Option<(String, String)> =
+        sqlx::query_as("SELECT name, email FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?
+    else {
+        return Ok(());
+    };
+    let base = match collapse(&name) {
+        n if n.is_empty() => email.clone(),
+        n => n,
+    };
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM project_records WHERE project_id = $1 AND entity = 'people' \
+         AND NOT deleted AND data IS NOT NULL AND lower(btrim(data->>'name')) = lower($2))",
+    )
+    .bind(project_id)
+    .bind(&base)
+    .fetch_one(&mut *conn)
+    .await?;
+    let name = if taken && base != email {
+        format!("{base} ({email})")
+    } else {
+        base
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    store_server_record(
+        conn,
+        project_id,
+        "people",
+        &id,
+        json!({ "name": name, "created_at": now, "updated_at": now }),
+    )
+    .await
+}
+
+/// Spaces collapsed, trimmed (a name as people records keep it).
+fn collapse(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Gives every member of every project its person (members who joined before version 4 have none): run at start.
+/// Returns how many it stored.
+pub async fn backfill_member_people(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
+    let members: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT project_id, user_id FROM project_members ORDER BY project_id, user_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut stored = 0;
+    for (project_id, user_id) in members {
+        let id = member_person_id(project_id, user_id).to_string();
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM project_records WHERE project_id = $1 AND entity = 'people' AND id = $2)",
+        )
+        .bind(project_id)
+        .bind(&id)
+        .fetch_one(pool)
+        .await?;
+        if exists {
+            continue;
+        }
+        let mut tx = pool.begin().await?;
+        if lock_project(&mut tx, project_id).await? {
+            ensure_member_person(&mut tx, project_id, user_id).await?;
+            stored += 1;
+        }
+        tx.commit().await?;
+    }
+    Ok(stored)
 }
 
 /// The caller's current email address (trimmed and lowercased at sign-in).
@@ -305,14 +515,16 @@ fn millis(t: DateTime<Utc>) -> i64 {
     t.timestamp_millis()
 }
 
-/// The projects `user_id` is a member of (only `only` when given), oldest first, as that member sees them.
+/// The projects `user_id` is a member of (only `only` when given), oldest first, as that member sees them in protocol
+/// `version`.
 async fn load_projects(
     conn: &mut PgConnection,
     user_id: Uuid,
     only: Option<Uuid>,
+    version: u32,
 ) -> Result<Vec<ProjectJson>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT p.id, p.name, p.owner_id, p.created_at, m.role \
+        "SELECT p.id, p.name, p.owner_id, p.created_at, m.role, m.developer \
          FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = $1 \
          WHERE $2::uuid IS NULL OR p.id = $2 \
          ORDER BY p.created_at, p.id",
@@ -328,7 +540,7 @@ async fn load_projects(
         let project = ProjectJson {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
-            role: Role::from_db(&role),
+            role: Role::from_db(&role, row.try_get("developer")?).wire(version),
             owner_id: row.try_get("owner_id")?,
             members: Vec::new(),
             invites: Vec::new(),
@@ -343,7 +555,7 @@ async fn load_projects(
     let ids: Vec<Uuid> = projects.iter().map(|p| p.id).collect();
 
     let members = sqlx::query(
-        "SELECT m.project_id, m.user_id, u.name, u.email, m.role, m.joined_at \
+        "SELECT m.project_id, m.user_id, u.name, u.email, m.role, m.developer, m.joined_at \
          FROM project_members m JOIN users u ON u.id = m.user_id \
          WHERE m.project_id = ANY($1) \
          ORDER BY m.project_id, (m.role = 'owner') DESC, m.joined_at, m.user_id",
@@ -359,14 +571,14 @@ async fn load_projects(
                 user_id: row.try_get("user_id")?,
                 name: row.try_get("name")?,
                 email: row.try_get("email")?,
-                role: Role::from_db(&role),
+                role: Role::from_db(&role, row.try_get("developer")?).wire(version),
                 joined_at: millis(row.try_get("joined_at")?),
             });
         }
     }
 
     let invites = sqlx::query(
-        "SELECT project_id, email, invited_at FROM project_invites \
+        "SELECT project_id, email, invited_at, developer FROM project_invites \
          WHERE project_id = ANY($1) ORDER BY invited_at, email",
     )
     .bind(&ids)
@@ -378,6 +590,7 @@ async fn load_projects(
             projects[i].invites.push(InviteJson {
                 email: row.try_get("email")?,
                 invited_at: millis(row.try_get("invited_at")?),
+                role: Role::from_db("editor", row.try_get("developer")?).wire(version),
             });
         }
     }
@@ -388,8 +601,9 @@ async fn load_project(
     conn: &mut PgConnection,
     user_id: Uuid,
     project_id: Uuid,
+    version: u32,
 ) -> Result<ProjectJson, ApiError> {
-    load_projects(conn, user_id, Some(project_id))
+    load_projects(conn, user_id, Some(project_id), version)
         .await?
         .pop()
         .ok_or(ApiError::Missing(PROJECT_NOT_FOUND))
@@ -417,6 +631,7 @@ pub async fn require_version(
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
 ) -> Result<Json<ListResponse>, ApiError> {
     // One snapshot for every list.
     let mut tx = state.pool.begin().await?;
@@ -424,9 +639,10 @@ pub async fn list(
         .execute(&mut *tx)
         .await?;
     let email = caller_email(&mut tx, auth.user_id).await?;
-    let projects = load_projects(&mut tx, auth.user_id, None).await?;
+    let projects = load_projects(&mut tx, auth.user_id, None, version).await?;
     let rows = sqlx::query(
-        "SELECT i.project_id, p.name AS project_name, u.name AS by_name, u.email AS by_email, i.invited_at \
+        "SELECT i.project_id, p.name AS project_name, u.name AS by_name, u.email AS by_email, i.invited_at, \
+         i.developer \
          FROM project_invites i \
          JOIN projects p ON p.id = i.project_id \
          JOIN users u ON u.id = i.invited_by \
@@ -449,6 +665,7 @@ pub async fn list(
                     email: row.try_get("by_email")?,
                 },
                 invited_at: millis(row.try_get("invited_at")?),
+                role: Role::from_db("editor", row.try_get("developer")?).wire(version),
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -469,6 +686,7 @@ pub async fn list(
 pub async fn register(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
     ApiJson(body): ApiJson<RegisterBody>,
 ) -> Result<(StatusCode, Json<ProjectEnvelope>), ApiError> {
     let project_id = parse_workspace_id(&body.id)
@@ -484,7 +702,7 @@ pub async fn register(
         .ok_or(ApiError::Unauthorized)?;
 
     if let Some(owner) = owner_of(&mut tx, project_id).await? {
-        return already_registered(&mut tx, owner, auth.user_id, project_id).await;
+        return already_registered(&mut tx, owner, auth.user_id, project_id, version).await;
     }
     let workspace_taken: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = $1)")
@@ -519,7 +737,7 @@ pub async fn register(
         let owner = owner_of(&mut tx, project_id)
             .await?
             .ok_or_else(|| ApiError::internal("a conflicting project vanished"))?;
-        return already_registered(&mut tx, owner, auth.user_id, project_id).await;
+        return already_registered(&mut tx, owner, auth.user_id, project_id, version).await;
     };
     sqlx::query(
         "INSERT INTO project_members (project_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', $3)",
@@ -531,43 +749,18 @@ pub async fn register(
     .await?;
 
     let created_ms = millis(created_at);
-    let record = Version {
-        data: json!({ "name": name, "created_at": created_ms, "updated_at": created_ms })
-            .as_object()
-            .cloned(),
-        fields: Default::default(),
-        deleted: false,
-        version: 0,
-        hlc: REGISTRATION_HLC.to_string(),
-        device_id: REGISTRATION_DEVICE.to_string(),
-    }
-    .complete();
-    let fields = Value::Object(
-        record
-            .fields
-            .iter()
-            .map(|(k, s)| (k.clone(), Value::String(s.clone())))
-            .collect(),
-    );
-    sqlx::query(
-        "INSERT INTO project_records (project_id, entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, \
-         version, hlc, deleted, device_id, server_seq, updated_at) \
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, false, $9, nextval('records_server_seq'), $10)",
+    // No lock needed: nobody reaches the project before this registration commits.
+    store_server_record(
+        &mut tx,
+        project_id,
+        WORKSPACES,
+        &project_id.to_string(),
+        json!({ "name": name, "created_at": created_ms, "updated_at": created_ms }),
     )
-    .bind(project_id)
-    .bind(WORKSPACES)
-    .bind(project_id.to_string())
-    .bind(record.data.clone().map(Value::Object))
-    .bind(fields)
-    .bind(stamp(REGISTRATION_HLC, REGISTRATION_DEVICE))
-    .bind(record.version)
-    .bind(&record.hlc)
-    .bind(&record.device_id)
-    .bind(chrono::Utc::now().timestamp_millis())
-    .execute(&mut *tx)
     .await?;
+    ensure_member_person(&mut tx, project_id, auth.user_id).await?;
 
-    let project = load_project(&mut tx, auth.user_id, project_id).await?;
+    let project = load_project(&mut tx, auth.user_id, project_id, version).await?;
     tx.commit().await?;
     tracing::info!(%project_id, owner = %auth.user_id, "project registered");
     Ok((StatusCode::CREATED, Json(ProjectEnvelope { project })))
@@ -586,11 +779,12 @@ async fn already_registered(
     owner: Uuid,
     caller: Uuid,
     project_id: Uuid,
+    version: u32,
 ) -> Result<(StatusCode, Json<ProjectEnvelope>), ApiError> {
     if owner != caller {
         return Err(ApiError::Conflict(ID_IN_USE));
     }
-    let project = load_project(conn, caller, project_id).await?;
+    let project = load_project(conn, caller, project_id, version).await?;
     Ok((StatusCode::OK, Json(ProjectEnvelope { project })))
 }
 
@@ -619,6 +813,7 @@ async fn invitation_email(
     inviter: Uuid,
     project_id: Uuid,
     email: &str,
+    role: Role,
     locale: Option<&str>,
 ) -> Result<Option<Email>, ApiError> {
     if state.mailer.is_none() {
@@ -642,6 +837,7 @@ async fn invitation_email(
         inviter_name: &inviter_name,
         inviter_email: &inviter_email,
         invitee: email,
+        developer: role.is_developer(),
         locale: Locale::from_tag(locale),
     };
     Ok(Some(invitation.render(&state.config.public_url)))
@@ -660,13 +856,14 @@ fn send_invitation(
     }
 }
 
-/// `POST /v1/projects/{id}/invites {email, locale?}` (owner) → `201 {"invite", "emailed"}`; `200` with the existing
-/// invite (its email is sent again); `409` when a member has that address; `400` for a bad address or a project with
-/// [`MAX_MEMBERS_AND_INVITES`] already. With SMTP set up, the address gets an email with a link to the project
-/// ([`crate::mail`]); `emailed` says whether one is on its way.
+/// `POST /v1/projects/{id}/invites {email, role?, locale?}` (owner) → `201 {"invite", "emailed"}`; `200` with the
+/// existing invite (given the role named, if any; its email is sent again); `409` when a member has that address;
+/// `400` for a bad address or role, or a project with [`MAX_MEMBERS_AND_INVITES`] already. With SMTP set up, the
+/// address gets an email with a link to the project ([`crate::mail`]); `emailed` says whether one is on its way.
 pub async fn invite(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
     ApiPath(id): ApiPath<String>,
     ApiJson(body): ApiJson<InviteBody>,
 ) -> Result<(StatusCode, Json<InviteEnvelope>), ApiError> {
@@ -674,26 +871,48 @@ pub async fn invite(
     let mut tx = state.pool.begin().await?;
     require_owner(&mut tx, project_id, auth.user_id).await?;
     let email = valid_invite_email(&body.email)?;
+    let role = body.role.as_deref().map(Role::given).transpose()?;
     let locale = body.locale.as_deref();
 
-    let existing: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT invited_at FROM project_invites WHERE project_id = $1 AND email = $2",
+    let existing: Option<(DateTime<Utc>, bool)> = sqlx::query_as(
+        "SELECT invited_at, developer FROM project_invites WHERE project_id = $1 AND email = $2",
     )
     .bind(project_id)
     .bind(&email)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some(invited_at) = existing {
-        let message =
-            invitation_email(&state, &mut tx, auth.user_id, project_id, &email, locale).await?;
+    if let Some((invited_at, developer)) = existing {
+        let role = role.unwrap_or(Role::from_db("editor", developer));
+        if role.is_developer() != developer {
+            sqlx::query(
+                "UPDATE project_invites SET developer = $3 WHERE project_id = $1 AND email = $2",
+            )
+            .bind(project_id)
+            .bind(&email)
+            .bind(role.is_developer())
+            .execute(&mut *tx)
+            .await?;
+        }
+        let message = invitation_email(
+            &state,
+            &mut tx,
+            auth.user_id,
+            project_id,
+            &email,
+            role,
+            locale,
+        )
+        .await?;
         tx.commit().await?;
         let emailed = send_invitation(&state, auth.user_id, project_id, message);
         let invite = InviteJson {
             email,
             invited_at: millis(invited_at),
+            role: role.wire(version),
         };
         return Ok((StatusCode::OK, Json(InviteEnvelope { invite, emailed })));
     }
+    let role = role.unwrap_or(Role::Manager);
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM project_members m JOIN users u ON u.id = m.user_id \
          WHERE m.project_id = $1 AND u.email = $2)",
@@ -722,20 +941,31 @@ pub async fn invite(
         ));
     }
     let invited_at: DateTime<Utc> = sqlx::query_scalar(
-        "INSERT INTO project_invites (project_id, email, invited_by) VALUES ($1, $2, $3) RETURNING invited_at",
+        "INSERT INTO project_invites (project_id, email, invited_by, developer) VALUES ($1, $2, $3, $4) \
+         RETURNING invited_at",
     )
     .bind(project_id)
     .bind(&email)
     .bind(auth.user_id)
+    .bind(role.is_developer())
     .fetch_one(&mut *tx)
     .await?;
-    let message =
-        invitation_email(&state, &mut tx, auth.user_id, project_id, &email, locale).await?;
+    let message = invitation_email(
+        &state,
+        &mut tx,
+        auth.user_id,
+        project_id,
+        &email,
+        role,
+        locale,
+    )
+    .await?;
     tx.commit().await?;
     let emailed = send_invitation(&state, auth.user_id, project_id, message);
     let invite = InviteJson {
         email,
         invited_at: millis(invited_at),
+        role: role.wire(version),
     };
     Ok((
         StatusCode::CREATED,
@@ -761,11 +991,13 @@ pub async fn cancel_invite(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /v1/projects/{id}/join` (invited account) → `200 {"project"}`: joins as editor and removes the invitation;
-/// `200` when already a member; `404` when no invitation for the caller's email is pending.
+/// `POST /v1/projects/{id}/join` (invited account) → `200 {"project"}`: joins with the invitation's role (and gets
+/// its member person) and removes the invitation; `200` when already a member; `404` when no invitation for the
+/// caller's email is pending.
 pub async fn join(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<ProjectEnvelope>, ApiError> {
     let project_id = parse_workspace_id(&id).ok_or(ApiError::Missing(NO_INVITATION))?;
@@ -784,28 +1016,30 @@ pub async fn join(
     if !may_join || !lock_project(&mut tx, project_id).await? {
         return Err(ApiError::Missing(NO_INVITATION));
     }
-    let invited = sqlx::query("DELETE FROM project_invites WHERE project_id = $1 AND email = $2")
-        .bind(project_id)
-        .bind(&email)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        > 0;
-    match role_of(&mut *tx, project_id, auth.user_id).await? {
-        Some(_) => {}
-        None if invited => {
+    let invited: Option<bool> = sqlx::query_scalar(
+        "DELETE FROM project_invites WHERE project_id = $1 AND email = $2 RETURNING developer",
+    )
+    .bind(project_id)
+    .bind(&email)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match (role_of(&mut *tx, project_id, auth.user_id).await?, invited) {
+        (Some(_), _) => {}
+        (None, Some(developer)) => {
             sqlx::query(
-                "INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, 'editor')",
+                "INSERT INTO project_members (project_id, user_id, role, developer) VALUES ($1, $2, 'editor', $3)",
             )
             .bind(project_id)
             .bind(auth.user_id)
+            .bind(developer)
             .execute(&mut *tx)
             .await?;
-            tracing::info!(%project_id, user_id = %auth.user_id, "joined a project");
+            ensure_member_person(&mut tx, project_id, auth.user_id).await?;
+            tracing::info!(%project_id, user_id = %auth.user_id, developer, "joined a project");
         }
-        None => return Err(ApiError::Missing(NO_INVITATION)),
+        (None, None) => return Err(ApiError::Missing(NO_INVITATION)),
     }
-    let project = load_project(&mut tx, auth.user_id, project_id).await?;
+    let project = load_project(&mut tx, auth.user_id, project_id, version).await?;
     tx.commit().await?;
     Ok(Json(ProjectEnvelope { project }))
 }
@@ -829,9 +1063,9 @@ pub async fn decline(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /v1/projects/{id}/members/{user_id}` → `204`: the owner removes an editor, or an editor leaves. `400`
-/// when the owner names itself (it deletes the project instead), `404` when that user is not a member, `403` when an
-/// editor names someone else.
+/// `DELETE /v1/projects/{id}/members/{user_id}` → `204`: the owner removes a member, or a member leaves. `400`
+/// when the owner names itself (it deletes the project instead), `404` when that user is not a member, `403` when a
+/// member names someone else. The member's person stays (its assignments with it).
 pub async fn remove_member(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -861,7 +1095,7 @@ pub async fn remove_member(
                 return Err(ApiError::Missing(NOT_A_MEMBER));
             }
         }
-        Role::Editor => {
+        Role::Manager | Role::Developer => {
             if target != Some(auth.user_id) {
                 return Err(ApiError::Forbidden);
             }
@@ -875,6 +1109,51 @@ pub async fn remove_member(
     tx.commit().await?;
     tracing::info!(%project_id, "member removed");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PATCH /v1/projects/{id}/members/{user_id} {role}` (owner, version 4) → `200 {"project"}`: makes a member a
+/// `manager` or a `developer`. When the role changes, every task record of the project gets a new sequence number
+/// ([`resequence_tasks`]), so the member's next pull shows or hides them. `400` for the owner itself or a bad role,
+/// `404` when that user is not a member (or the request is version 3, which has no such route).
+pub async fn set_role(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
+    ApiPath((id, user)): ApiPath<(String, String)>,
+    ApiJson(body): ApiJson<RoleBody>,
+) -> Result<Json<ProjectEnvelope>, ApiError> {
+    if version < ROLES_SINCE {
+        return Err(ApiError::NotFound);
+    }
+    let project_id = project_in_path(&id)?;
+    let role = Role::given(&body.role)?;
+    let target = Uuid::parse_str(&user).ok();
+    let mut tx = state.pool.begin().await?;
+    require_owner(&mut tx, project_id, auth.user_id).await?;
+    let target = target.ok_or(ApiError::Missing(NOT_A_MEMBER))?;
+    if target == auth.user_id {
+        return Err(ApiError::field("user_id", OWNER_ROLE));
+    }
+    let changed = sqlx::query(
+        "UPDATE project_members SET developer = $3 \
+         WHERE project_id = $1 AND user_id = $2 AND role = 'editor' AND developer <> $3",
+    )
+    .bind(project_id)
+    .bind(target)
+    .bind(role.is_developer())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if changed {
+        resequence_tasks(&mut tx, project_id).await?;
+        tracing::info!(%project_id, user_id = %target, developer = role.is_developer(), "role changed");
+    } else if role_of(&mut *tx, project_id, target).await?.is_none() {
+        return Err(ApiError::Missing(NOT_A_MEMBER));
+    }
+    let project = load_project(&mut tx, auth.user_id, project_id, version).await?;
+    tx.commit().await?;
+    Ok(Json(ProjectEnvelope { project }))
 }
 
 #[cfg(test)]
@@ -933,9 +1212,33 @@ mod tests {
 
     #[test]
     fn roles_on_the_wire() {
-        assert_eq!(serde_json::to_value(Role::Owner).unwrap(), "owner");
-        assert_eq!(serde_json::to_value(Role::Editor).unwrap(), "editor");
-        assert_eq!(Role::from_db("owner"), Role::Owner);
-        assert_eq!(Role::from_db("editor"), Role::Editor);
+        assert_eq!(Role::from_db("owner", false), Role::Owner);
+        assert_eq!(Role::from_db("owner", true), Role::Owner);
+        assert_eq!(Role::from_db("editor", false), Role::Manager);
+        assert_eq!(Role::from_db("editor", true), Role::Developer);
+        for (role, v3, v4) in [
+            (Role::Owner, "owner", "owner"),
+            (Role::Manager, "editor", "manager"),
+            (Role::Developer, "editor", "developer"),
+        ] {
+            assert_eq!((role.wire(3), role.wire(4)), (v3, v4));
+        }
+        assert_eq!(Role::given(" Developer ").unwrap(), Role::Developer);
+        assert_eq!(Role::given("editor").unwrap(), Role::Manager);
+        assert_eq!(Role::given("manager").unwrap(), Role::Manager);
+        for bad in ["", "owner", "admin"] {
+            assert_eq!(field_of(Role::given(bad).unwrap_err()), "role", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn member_people_have_fixed_ids() {
+        let project = Uuid::parse_str("0190a5d0-0000-4000-8000-0000000000aa").unwrap();
+        let user = Uuid::parse_str("0190a5d0-0000-4000-8000-000000000001").unwrap();
+        let id = member_person_id(project, user);
+        assert_eq!(id, member_person_id(project, user));
+        assert_eq!(id.get_version_num(), 5);
+        assert_ne!(id, member_person_id(user, project));
+        assert_eq!(collapse("  Ada \t Lovelace "), "Ada Lovelace");
     }
 }

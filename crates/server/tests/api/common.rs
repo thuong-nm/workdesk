@@ -594,11 +594,26 @@ pub fn outcome<'a>(push_body: &'a Value, key: &str) -> &'a Vec<Value> {
         .unwrap_or_else(|| panic!("{key}: {push_body}"))
 }
 
-/// The ids of a pull answer's records, in order.
-pub fn ids(pull: &Value) -> Vec<String> {
+/// Whether a pulled record is a member's person, which the server writes itself when the member joins (version 4).
+pub fn is_member_person(record: &Value) -> bool {
+    record["entity"] == "people" && record["device_id"] == "server"
+}
+
+/// The records of a pull answer, in order, without the member people (so tests about other records need not count
+/// them).
+pub fn records(pull: &Value) -> Vec<Value> {
     pull["records"]
         .as_array()
         .expect("records")
+        .iter()
+        .filter(|r| !is_member_person(r))
+        .cloned()
+        .collect()
+}
+
+/// The ids of a pull answer's records, in order, without the member people.
+pub fn ids(pull: &Value) -> Vec<String> {
+    records(pull)
         .iter()
         .map(|r| r["id"].as_str().expect("id").to_string())
         .collect()

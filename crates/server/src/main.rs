@@ -62,6 +62,7 @@ async fn send_test_email(to: &str, locale: Option<&str>) -> anyhow::Result<()> {
         inviter_name: mail.from.name.as_deref().unwrap_or("Workdesk"),
         inviter_email: &sender,
         invitee: to,
+        developer: false,
         locale: Locale::from_tag(locale),
     };
     let email = invitation.render(&public_url);
@@ -122,6 +123,14 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     tracing::info!("database migrated");
+    // Members who joined before version 4 get their person (once; later members get it when they join).
+    match workdesk_server::projects::backfill_member_people(&pool).await {
+        Ok(0) => {}
+        Ok(stored) => tracing::info!(stored, "member people stored"),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot store member people; trying again at the next start")
+        }
+    }
 
     let state = AppState::new(config.clone(), pool.clone());
     spawn_maintenance(state.clone());

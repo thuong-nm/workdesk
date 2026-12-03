@@ -292,6 +292,8 @@ pub struct Invitation<'a> {
     pub inviter_email: &'a str,
     /// The invited address.
     pub invitee: &'a str,
+    /// Joining makes the invitee a developer (sees only the tasks assigned to it), else a manager.
+    pub developer: bool,
     pub locale: Locale,
 }
 
@@ -336,6 +338,8 @@ struct Texts {
     heading: &'static str,
     /// The lead sentence around three pieces: the inviter (name and address), the project.
     lead: (&'static str, &'static str, &'static str),
+    /// What the role allows: as a manager, as a developer.
+    role: (&'static str, &'static str),
     button: &'static str,
     after: &'static str,
     /// Around the invited address.
@@ -353,6 +357,10 @@ fn texts(locale: Locale) -> Texts {
             preheader: "Open the project in Workdesk to join it.",
             heading: "You’re invited to a project",
             lead: ("", " invited you to work together on ", ", a shared board in Workdesk."),
+            role: (
+                "You join as a manager: you can work on every task of the board.",
+                "You join as a developer: you see and work on the tasks assigned to you.",
+            ),
             button: "Open the project",
             after: "The button opens Workdesk on your computer and takes you straight to the board. If Workdesk \
                     isn’t installed yet, it takes you to the download page instead. Workdesk is free.",
@@ -374,6 +382,10 @@ fn texts(locale: Locale) -> Texts {
             preheader: "Mở project trong Workdesk để tham gia.",
             heading: "Bạn được mời vào một project",
             lead: ("", " đã mời bạn cùng làm việc trên ", ", một board dùng chung trong Workdesk."),
+            role: (
+                "Bạn tham gia với vai trò Manager: bạn làm việc được trên mọi task của board.",
+                "Bạn tham gia với vai trò Developer: bạn thấy và làm việc trên các task được giao cho mình.",
+            ),
             button: "Mở project",
             after: "Nút này mở Workdesk trên máy tính của bạn và đưa bạn thẳng tới board. Nếu máy chưa cài Workdesk, \
                     bạn sẽ được chuyển tới trang tải về. Workdesk miễn phí.",
@@ -395,6 +407,10 @@ fn texts(locale: Locale) -> Texts {
             preheader: "在 Workdesk 中打开项目即可加入。",
             heading: "你收到了一个项目邀请",
             lead: ("", " 邀请你一起使用 Workdesk 中的共享看板", "。"),
+            role: (
+                "你将以管理者（Manager）身份加入：可以处理看板上的所有任务。",
+                "你将以开发者（Developer）身份加入：可以查看和处理分配给你的任务。",
+            ),
             button: "打开项目",
             after: "点击按钮会在你的电脑上打开 Workdesk，并直接进入该看板。如果还没有安装 Workdesk，则会跳转到下载页面。Workdesk 是免费的。",
             account: (
@@ -447,6 +463,7 @@ impl Invitation<'_> {
             "{}{inviter_text}{}{project_quoted}{}",
             c.lead.0, c.lead.1, c.lead.2
         );
+        let role = if self.developer { c.role.1 } else { c.role.0 };
         let account = format!("{}{}{}", c.account.0, self.invitee, c.account.1);
         let footer = format!(
             "{}{}{}{}{}{who}{}",
@@ -454,7 +471,7 @@ impl Invitation<'_> {
         );
 
         let text = format!(
-            "{heading}\n\n{lead}\n\n{button}: {link}\n\n{after}\n\n{account}\n\n{ignore}\n\n-- \n{footer}\n",
+            "{heading}\n\n{lead}\n\n{role}\n\n{button}: {link}\n\n{after}\n\n{account}\n\n{ignore}\n\n-- \n{footer}\n",
             heading = c.heading,
             button = c.button,
             after = c.after,
@@ -522,6 +539,7 @@ impl Invitation<'_> {
 <tr><td style="background:{SURFACE};border:2px solid {INK};border-radius:14px;box-shadow:4px 4px 0 {INK};padding:28px;">
 <h1 style="margin:0 0 14px;font-family:{FONT};font-size:22px;line-height:1.3;font-weight:700;color:{INK};">{heading}</h1>
 <p style="{p_lead}">{lead_html}</p>
+<p style="{p_role}">{role_html}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="background:{INK};border-radius:10px;">
 <a href="{link_html}" style="display:inline-block;padding:12px 22px;font-family:{FONT};font-size:16px;font-weight:700;line-height:1.2;color:{PAPER};text-decoration:none;border-radius:10px;">{button}</a>
@@ -548,7 +566,9 @@ impl Invitation<'_> {
             after = escape(c.after),
             ignore = escape(c.ignore),
             fallback = escape(c.fallback),
-            p_lead = p("0 0 24px", 16, INK),
+            p_lead = p("0 0 10px", 16, INK),
+            p_role = p("0 0 24px", 14, INK),
+            role_html = escape(role),
             p_after = p("20px 0 0", 14, INK_MUTED),
             p_more = p("12px 0 0", 14, INK_MUTED),
             p_foot = p("0", 12, INK_MUTED),
@@ -582,6 +602,7 @@ mod tests {
             inviter_name: "Ada \"A\" Lovelace",
             inviter_email: "ada@example.com",
             invitee: "bo@example.com",
+            developer: false,
             locale,
         }
     }
@@ -623,6 +644,12 @@ mod tests {
         assert!(email
             .text
             .contains("Join with the Google account bo@example.com"));
+        assert!(email.text.contains("You join as a manager"));
+        let mut developer = invitation(Locale::En);
+        developer.developer = true;
+        let developer = developer.render("https://workdesk.example.com");
+        assert!(developer.text.contains("You join as a developer"));
+        assert!(developer.html.contains("You join as a developer"));
 
         assert_eq!(email.html.matches(&format!("href=\"{link}\"")).count(), 2);
         assert!(email.html.contains("Ada &quot;A&quot; Lovelace"));

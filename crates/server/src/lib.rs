@@ -10,11 +10,12 @@
 //! | `POST /v1/auth/refresh` | refresh-token rotation with reuse detection ([`auth`]) |
 //! | `POST /v1/auth/logout`, `GET /v1/auth/me` | Bearer |
 //! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project |
-//! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` | Bearer, version 3; shared workspaces ([`projects`]) |
-//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":3}` / `503 {"status":"unavailable",…}` |
+//! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` (`DELETE`; `PATCH` since version 4) | Bearer, version 3; shared workspaces and roles ([`projects`]) |
+//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":4}` / `503 {"status":"unavailable",…}` |
 //!
-//! Every response carries `Workdesk-Protocol: 3`; version-2 requests are still served (the personal workspace only,
-//! without field stamps), and a `/v1/*` request announcing any other version, or none, gets `426
+//! Every response carries `Workdesk-Protocol: 4`; version-3 requests are still served (no roles but owner and
+//! `editor`; a developer's version-3 request for its project gets `426`), and so are version-2 requests (the personal
+//! workspace only, without field stamps). A `/v1/*` request announcing any other version, or none, gets `426
 //! unsupported_protocol` ([`protocol`]); the browser routes of the Google sign-in are not versioned. Request bodies
 //! are limited to 5 MiB (`413 payload_too_large`).
 //!
@@ -126,7 +127,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/v1/projects/{id}/decline", post(projects::decline))
         .route(
             "/v1/projects/{id}/members/{user_id}",
-            delete(projects::remove_member),
+            delete(projects::remove_member).patch(projects::set_role),
         )
         .route_layer(axum::middleware::from_fn(projects::require_version));
 

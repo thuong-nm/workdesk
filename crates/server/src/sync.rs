@@ -11,6 +11,12 @@
 //! records: the pull query only selects the entities that version knows, so `limit`, `has_more` and `next_seq` count
 //! only those. A version-2 request reaches the personal workspace only, never sends or receives field stamps, and
 //! gets `accepted` / `rejected` answers only (docs/sync-protocol.md → Version-2 requests).
+//!
+//! A project's developer (version 4, DECISIONS D98) pulls the tasks assigned to its member person, their updates and
+//! field values, and everything else of the board; any other record reaches it as a `hidden` record (no data), so a
+//! copy it holds goes away. Its pushes may only change those tasks (never delete them) and create tasks assigned to
+//! it; anything else is `rejected` or `refused` ([`developer_may_write`]). A version-3 request of a developer gets
+//! `426`.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -27,7 +33,7 @@ use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
 use crate::merge::{is_valid_field_stamp, merge, stamp, won_everything, Fields, Version, DELETED};
 use crate::projects::{self, Role};
-use crate::protocol::{ClientProtocol, FIELDS_SINCE, PROJECTS_SINCE};
+use crate::protocol::{ClientProtocol, FIELDS_SINCE, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
 
 /// A synced entity: the client's table name and the protocol version that introduced it.
@@ -111,6 +117,16 @@ pub const MAX_PULL_LIMIT: i64 = 500;
 pub const MAX_ID_CHARS: usize = 64;
 /// `reason` of a refused record: its workspace is neither the caller's nor a project the caller is a member of.
 pub const NOT_MEMBER: &str = "not_member";
+/// `reason` of a refused record (version 4): a developer may not write it, and the server has no version of it; the
+/// client removes the row it made.
+pub const FORBIDDEN: &str = "forbidden";
+/// `reason` of a refused record (version 4): the record belongs to a task the developer can't see; the client removes
+/// its copy.
+pub const NOT_VISIBLE: &str = "not_visible";
+/// Tasks: what a developer sees depends on their `assignees`.
+pub const BOARD_TASKS: &str = "board_tasks";
+/// The entities that belong to one task (`data.task_id`), visible with it.
+pub const TASK_CHILDREN: [&str; 2] = ["board_task_updates", "board_field_values"];
 
 /// `^\d{15}-\d{5}$` (ASCII digits only).
 pub fn is_valid_hlc(hlc: &str) -> bool {
@@ -186,6 +202,10 @@ pub struct ServerRecord {
     pub server_seq: i64,
     /// When the server stored this version (milliseconds since the Unix epoch).
     pub updated_at: i64,
+    /// Version 4, a developer's pull: a record it may not see (`data` is `null`, no `fields`): the client removes its
+    /// copy, if any, without pushing anything.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -532,6 +552,137 @@ macro_rules! statements {
 const PERSONAL_STATEMENTS: Statements = statements!("records", "user_id");
 const PROJECT_STATEMENTS: Statements = statements!("project_records", "project_id");
 
+/// A developer's pull page of a project: like [`Statements::pull`], with `$6` the developer's member person. A task is
+/// visible when its `assignees` hold `$6`; an update or field value when its task is; a purge record (no data) and
+/// every other entity always. An invisible record comes without `data` and `field_hlcs`, with `hidden` set, and counts
+/// nothing towards the page size.
+const DEVELOPER_PULL: &str = concat!(
+    "SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted, ",
+    "device_id, server_seq, updated_at, hidden, page_rows FROM (",
+    " SELECT page.*,",
+    " sum(size) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING) AS upto,",
+    " row_number() OVER (ORDER BY server_seq) AS rn,",
+    " count(*) OVER () AS page_rows",
+    " FROM (",
+    "  SELECT r.entity, r.id, r.workspace_id,",
+    "  CASE WHEN v.visible THEN r.data END AS data,",
+    "  CASE WHEN v.visible THEN r.field_hlcs END AS field_hlcs,",
+    "  r.field_hlcs_stamp, r.version, r.hlc, r.deleted, r.device_id, r.server_seq, r.updated_at,",
+    "  NOT v.visible AS hidden,",
+    "  CASE WHEN v.visible THEN coalesce(octet_length(r.data::text), 0) ELSE 0 END::bigint AS size",
+    "  FROM project_records r",
+    "  CROSS JOIN LATERAL (SELECT CASE",
+    "   WHEN r.data IS NULL THEN true",
+    "   WHEN r.entity = 'board_tasks' THEN coalesce(r.data->'assignees', '[]'::jsonb) ? $6",
+    "   WHEN r.entity IN ('board_task_updates', 'board_field_values') THEN EXISTS (",
+    "    SELECT 1 FROM project_records t WHERE t.project_id = r.project_id AND t.entity = 'board_tasks'",
+    "    AND t.id = r.data->>'task_id' AND t.data IS NOT NULL",
+    "    AND coalesce(t.data->'assignees', '[]'::jsonb) ? $6)",
+    "   ELSE true END AS visible) v",
+    "  WHERE r.project_id = $1 AND r.server_seq > $2 AND r.entity = ANY($4)",
+    "  ORDER BY r.server_seq ASC LIMIT $3",
+    " ) page",
+    ") sized WHERE rn = 1 OR upto <= $5 ORDER BY server_seq ASC"
+);
+
+/// Whether a task's `data` lists `person` among its `assignees`.
+pub fn assigned_to(data: Option<&Map<String, Value>>, person: &str) -> bool {
+    data.and_then(|d| d.get("assignees"))
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(person)))
+}
+
+/// A task child's `data.task_id`.
+fn task_id_of(data: Option<&Map<String, Value>>) -> Option<&str> {
+    data.and_then(|d| d.get("task_id")).and_then(Value::as_str)
+}
+
+/// What a developer's push may do with one record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeveloperCheck {
+    /// Stored (merged) like anyone's.
+    Allowed,
+    /// Not allowed; the server has a version the developer may see, which it gets back as `rejected`.
+    Rejected,
+    /// Not allowed; `refused` with this reason ([`FORBIDDEN`], [`NOT_VISIBLE`]).
+    Refused(&'static str),
+}
+
+/// The rules for a developer whose member person is `person` (docs/sync-protocol.md → Roles), given the stored
+/// version of the record (`current`) and, for a task's update or field value, whether each task it names (the stored
+/// version's and the pushed one's `task_id`) is visible to it (`tasks_visible`, `None` when it names none).
+pub fn developer_may_write(
+    rec: &PushRecord,
+    current: Option<&Map<String, Value>>,
+    has_current: bool,
+    person: &str,
+    tasks_visible: Option<bool>,
+) -> DeveloperCheck {
+    use DeveloperCheck::*;
+    let entity = rec.entity.as_str();
+    if entity == BOARD_TASKS {
+        return match (has_current, current) {
+            (true, stored) if !assigned_to(stored, person) => Refused(NOT_VISIBLE),
+            (true, _) if rec.deleted || rec.data.is_none() => Rejected,
+            (true, _) => Allowed,
+            (false, _) if !rec.deleted && assigned_to(rec.data.as_ref(), person) => Allowed,
+            (false, _) => Refused(FORBIDDEN),
+        };
+    }
+    if TASK_CHILDREN.contains(&entity) {
+        return match (tasks_visible, has_current) {
+            (Some(true), _) => Allowed,
+            (_, true) => Refused(NOT_VISIBLE),
+            (_, false) => Refused(FORBIDDEN),
+        };
+    }
+    // The board itself: columns, types, people, fields (and the project's own record, handled before).
+    if has_current {
+        Rejected
+    } else {
+        Refused(FORBIDDEN)
+    }
+}
+
+/// Whether the task `task_id` of `stream` is assigned to `person`, loading its stored version into `stored` when the
+/// push did not name it.
+async fn task_visible(
+    conn: &mut PgConnection,
+    stored: &mut HashMap<RecordKey, Stored>,
+    stream: Stream,
+    task_id: &str,
+    person: &str,
+) -> Result<bool, sqlx::Error> {
+    let key: RecordKey = (stream, BOARD_TASKS.to_string(), task_id.to_string());
+    if !stored.contains_key(&key) {
+        let mut wanted = HashMap::new();
+        wanted.insert(stream, vec![(BOARD_TASKS.to_string(), task_id.to_string())]);
+        stored.extend(load_stored(conn, &wanted).await?);
+    }
+    Ok(stored
+        .get(&key)
+        .is_some_and(|t| assigned_to(t.version.data.as_ref(), person)))
+}
+
+/// After a task's `assignees` changed: its updates and field values get new sequence numbers, so a developer who now
+/// sees the task pulls them (one who no longer does gets them as hidden records).
+async fn resequence_children(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    task_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE project_records SET server_seq = nextval('records_server_seq') \
+         WHERE project_id = $1 AND entity IN ('board_task_updates', 'board_field_values') \
+         AND data->>'task_id' = $2",
+    )
+    .bind(project_id)
+    .bind(task_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 impl Stream {
     fn key(self) -> Uuid {
         match self {
@@ -616,6 +767,7 @@ impl Stored {
             device_id: self.version.device_id.clone(),
             server_seq: self.server_seq,
             updated_at: self.updated_at,
+            hidden: false,
         }
     }
 }
@@ -723,6 +875,10 @@ pub async fn push(
     let mut roles: HashMap<String, (Uuid, Role)> = HashMap::new();
     for project_id in project_ids {
         if let Some(role) = projects::lock_for_push(&mut tx, project_id, auth.user_id).await? {
+            if role == Role::Developer && version < ROLES_SINCE {
+                // A version-3 client would not understand what a developer is refused.
+                return Err(ApiError::UnsupportedProtocol);
+            }
             roles.insert(project_id.to_string(), (project_id, role));
         }
     }
@@ -760,7 +916,8 @@ pub async fn push(
             continue;
         };
         let key: RecordKey = (stream, rec.entity.clone(), rec.id.clone());
-        let current = stored.get(&key);
+        let current_owned = stored.get(&key).cloned();
+        let current = current_owned.as_ref();
 
         // A project's own workspaces record (its name) is the owner's, and it is never deleted through a push.
         let project_workspace = matches!(stream, Stream::Project(_)) && rec.entity == WORKSPACES;
@@ -778,6 +935,63 @@ pub async fn push(
             continue;
         }
 
+        if let (Some(Role::Developer), Stream::Project(project_id)) = (role, stream) {
+            let person = projects::member_person_id(project_id, auth.user_id).to_string();
+            let tasks_visible = if TASK_CHILDREN.contains(&rec.entity.as_str()) {
+                let mut names: Vec<String> = Vec::new();
+                for data in [
+                    current.and_then(|c| c.version.data.as_ref()),
+                    rec.data.as_ref(),
+                ] {
+                    if let Some(task_id) = task_id_of(data) {
+                        names.push(task_id.to_string());
+                    }
+                }
+                let mut visible = (!names.is_empty()).then_some(true);
+                for task_id in &names {
+                    if !task_visible(&mut tx, &mut stored, stream, task_id, &person).await? {
+                        visible = Some(false);
+                    }
+                }
+                visible
+            } else {
+                None
+            };
+            let check = developer_may_write(
+                &rec,
+                current.and_then(|c| c.version.data.as_ref()),
+                current.is_some(),
+                &person,
+                tasks_visible,
+            );
+            match (check, current) {
+                (DeveloperCheck::Allowed, _) => {}
+                (DeveloperCheck::Rejected, Some(current)) => {
+                    response.rejected.push(WithServerRecord {
+                        entity: rec.entity,
+                        id: rec.id,
+                        server_record: current.to_server_record(with_fields),
+                    });
+                    continue;
+                }
+                (DeveloperCheck::Rejected, None) | (DeveloperCheck::Refused(_), _) => {
+                    let reason = match check {
+                        DeveloperCheck::Refused(reason) => reason,
+                        _ => FORBIDDEN,
+                    };
+                    if let Some(refused) = response.refused.as_mut() {
+                        refused.push(Refused {
+                            entity: rec.entity,
+                            id: rec.id,
+                            workspace_id: rec.workspace_id,
+                            reason,
+                        });
+                    }
+                    continue;
+                }
+            }
+        }
+
         let pushed = rec.to_version();
         let result = match current {
             None => pushed.clone(),
@@ -788,6 +1002,14 @@ pub async fn push(
             Some(same) => same,
             None => {
                 let server_seq = store(&mut tx, stream, &rec, &result, now_ms).await?;
+                if let (Stream::Project(project_id), Some(before)) = (stream, current) {
+                    let assignees =
+                        |v: &Version| v.data.as_ref().and_then(|d| d.get("assignees")).cloned();
+                    if rec.entity == BOARD_TASKS && assignees(&before.version) != assignees(&result)
+                    {
+                        resequence_children(&mut tx, project_id, &rec.id).await?;
+                    }
+                }
                 if project_workspace {
                     if let Some(Value::String(name)) =
                         result.data.as_ref().and_then(|d| d.get("name"))
@@ -873,23 +1095,23 @@ fn pull_params(params: &HashMap<String, String>) -> Result<(i64, i64), ApiError>
 }
 
 /// The workspace a pull reads: `?workspace` absent or the caller's workspace id → personal; a project id → that
-/// project when the caller is a member of it now (`404` otherwise). A version-2 request always pulls the personal
-/// workspace.
+/// project when the caller is a member of it now (`404` otherwise), with the caller's member person when it is a
+/// developer there (`426` for a version-3 request). A version-2 request always pulls the personal workspace.
 async fn pull_stream(
     state: &AppState,
     auth: &AuthUser,
     version: u32,
     params: &HashMap<String, String>,
-) -> Result<Stream, ApiError> {
-    let personal = Stream::Personal(auth.user_id);
+) -> Result<(Stream, Option<String>), ApiError> {
+    let personal = Ok((Stream::Personal(auth.user_id), None));
     if version < PROJECTS_SINCE {
-        return Ok(personal);
+        return personal;
     }
     let Some(workspace) = params.get("workspace") else {
-        return Ok(personal);
+        return personal;
     };
     if *workspace == auth.workspace_id.to_string() {
-        return Ok(personal);
+        return personal;
     }
     let project_id = parse_workspace_id(workspace).ok_or_else(|| {
         ApiError::field(
@@ -898,7 +1120,12 @@ async fn pull_stream(
         )
     })?;
     match projects::role_of(&state.pool, project_id, auth.user_id).await? {
-        Some(_) => Ok(Stream::Project(project_id)),
+        Some(Role::Developer) if version < ROLES_SINCE => Err(ApiError::UnsupportedProtocol),
+        Some(Role::Developer) => Ok((
+            Stream::Project(project_id),
+            Some(projects::member_person_id(project_id, auth.user_id).to_string()),
+        )),
+        Some(_) => Ok((Stream::Project(project_id), None)),
         None => Err(ApiError::Missing(projects::PROJECT_NOT_FOUND)),
     }
 }
@@ -912,15 +1139,22 @@ pub async fn pull(
     ApiQuery(params): ApiQuery<HashMap<String, String>>,
 ) -> Result<Json<PullResponse>, ApiError> {
     let (since, limit) = pull_params(&params)?;
-    let stream = pull_stream(&state, &auth, version, &params).await?;
-    let rows = sqlx::query(stream.statements().pull)
-        .bind(stream.key())
-        .bind(since)
-        .bind(limit + 1)
-        .bind(known_entities(version))
-        .bind(PULL_PAGE_BYTES)
-        .fetch_all(&state.pool)
-        .await?;
+    let (stream, developer) = pull_stream(&state, &auth, version, &params).await?;
+    let query = sqlx::query(match developer {
+        Some(_) => DEVELOPER_PULL,
+        None => stream.statements().pull,
+    })
+    .bind(stream.key())
+    .bind(since)
+    .bind(limit + 1)
+    .bind(known_entities(version))
+    .bind(PULL_PAGE_BYTES);
+    let rows = match &developer {
+        Some(person) => query.bind(person),
+        None => query,
+    }
+    .fetch_all(&state.pool)
+    .await?;
     let page_rows: i64 = match rows.first() {
         Some(row) => row.try_get("page_rows")?,
         None => 0,
@@ -929,8 +1163,16 @@ pub async fn pull(
     let records = rows
         .iter()
         .take(limit as usize)
-        .map(|row| Stored::from_row(row).map(|s| s.to_server_record(with_fields)))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|row| {
+            let mut record = Stored::from_row(row)?.to_server_record(with_fields);
+            if developer.is_some() && row.try_get::<bool, _>("hidden")? {
+                record.hidden = true;
+                record.data = None;
+                record.fields = None;
+            }
+            Ok(record)
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
     // More follow when the page had `limit + 1` records, or when it was cut by size before its end.
     let has_more = page_rows > records.len() as i64;
     let next_seq = records.last().map_or(since, |r| r.server_seq);

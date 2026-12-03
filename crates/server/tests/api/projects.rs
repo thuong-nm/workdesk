@@ -84,7 +84,14 @@ async fn registration_and_listing() {
     );
     assert_eq!(ws["version"], 0);
     assert_eq!(ws["deleted"], false);
-    assert_eq!(pulled["next_seq"], ws["server_seq"]);
+    // Then the owner's member person, written the same way, with the account's name.
+    let person = &pulled["records"][1];
+    assert_eq!(pulled["records"].as_array().map(Vec::len), Some(2));
+    assert!(is_member_person(person), "{person}");
+    assert_eq!(person["data"]["name"], "Test User");
+    assert_eq!(person["workspace_id"], id.as_str());
+    assert_eq!(person["fields"]["name"], at_lowest);
+    assert_eq!(pulled["next_seq"], person["server_seq"]);
     // The personal workspace is another stream.
     assert_eq!(api.pull(&owner.access, 0, None).await["records"], json!([]));
 
@@ -260,7 +267,7 @@ async fn invitations_join_and_decline() {
         .expect("listed");
     assert_eq!(
         project["invites"],
-        json!([{ "email": "bo@example.com", "invited_at": invited_at }])
+        json!([{ "email": "bo@example.com", "invited_at": invited_at, "role": "manager" }])
     );
     for bad in [
         "",
@@ -282,7 +289,7 @@ async fn invitations_join_and_decline() {
             "projects": [],
             "invitations": [{ "project_id": p, "project_name": "Website",
                               "invited_by": { "name": "Test User", "email": "ada@example.com" },
-                              "invited_at": invited_at }]
+                              "invited_at": invited_at, "role": "manager" }]
         })
     );
     assert_error(
@@ -320,11 +327,11 @@ async fn invitations_join_and_decline() {
         assert_eq!(resp.status, StatusCode::NO_CONTENT);
     }
 
-    // Bo joins as editor; the invitation is gone. Joining again is fine.
+    // Bo joins as a manager (the default role); the invitation is gone. Joining again is fine.
     let joined = api.join(&bo.access, &p).await;
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.text);
     let project = &joined.body["project"];
-    assert_eq!(project["role"], "editor");
+    assert_eq!(project["role"], "manager");
     assert_eq!(project["owner_id"], owner.user["id"]);
     assert_eq!(project["invites"], json!([]));
     let members: Vec<(&str, &str)> = project["members"]
@@ -340,7 +347,7 @@ async fn invitations_join_and_decline() {
         .collect();
     assert_eq!(
         members,
-        [("ada@example.com", "owner"), ("bo@example.com", "editor")]
+        [("ada@example.com", "owner"), ("bo@example.com", "manager")]
     );
     let again = api.join(&bo.access, &p).await;
     assert_eq!(again.status, StatusCode::OK);
@@ -754,7 +761,10 @@ async fn the_project_name_is_the_owners() {
         api.projects(&invitee.access).await["invitations"][0]["project_name"],
         "Renamed"
     );
-    let now = api.pull_ws(&editor.access, &p, 0, None).await["records"][0].clone();
+    let now = records(&api.pull_ws(&editor.access, &p, 0, None).await)
+        .into_iter()
+        .find(|r| r["entity"] == "workspaces")
+        .expect("workspaces record");
     assert_eq!(
         now["data"],
         json!({ "name": "Renamed", "created_at": registered["data"]["created_at"], "updated_at": 7 })
@@ -812,12 +822,7 @@ async fn the_project_name_is_the_owners() {
         )
         .await;
     assert_eq!(outcome(&answer, "accepted").len(), 2);
-    assert_eq!(
-        api.pull_ws(&owner.access, &p, 0, None).await["records"]
-            .as_array()
-            .map(Vec::len),
-        Some(3)
-    );
+    assert_eq!(ids(&api.pull_ws(&owner.access, &p, 0, None).await).len(), 3);
 }
 
 /// Two members change different fields of one task at the same time: both changes are kept, on the server and for
@@ -946,10 +951,10 @@ async fn pulls_per_workspace() {
     }
     let qs = api.pull_ws(&owner.access, &q, 0, None).await;
     assert_eq!(ids(&qs), [q.as_str(), "same"]);
-    assert_eq!(qs["records"][1]["data"]["name"], "q 3");
+    assert_eq!(records(&qs)[1]["data"]["name"], "q 3");
     let ps = api.pull_ws(&editor.access, &p, 0, None).await;
     assert_eq!(ids(&ps), [p.as_str(), "p0", "p1", "p2", "p3"]);
-    let pulled: Vec<i64> = ps["records"].as_array().expect("records")[1..]
+    let pulled: Vec<i64> = records(&ps)[1..]
         .iter()
         .map(|r| r["server_seq"].as_i64().expect("seq"))
         .collect();
@@ -959,21 +964,24 @@ async fn pulls_per_workspace() {
         "gaps: {project_seqs:?}"
     );
 
-    // Pages of 2.
-    let page1 = api.pull_ws(&editor.access, &p, 0, Some(2)).await;
-    assert_eq!(ids(&page1), [p.as_str(), "p0"]);
+    // Pages of 2, after the records the server wrote (the project's name and its member people).
+    let start = ps["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .take_while(|r| r["id"] != "p0")
+        .last()
+        .and_then(|r| r["server_seq"].as_i64())
+        .expect("records before p0");
+    let page1 = api.pull_ws(&editor.access, &p, start, Some(2)).await;
+    assert_eq!(ids(&page1), ["p0", "p1"]);
     assert_eq!(page1["has_more"], true);
-    assert_eq!(page1["next_seq"], project_seqs[0]);
+    assert_eq!(page1["next_seq"], project_seqs[1]);
     let page2 = api
-        .pull_ws(&editor.access, &p, project_seqs[0], Some(2))
+        .pull_ws(&editor.access, &p, project_seqs[1], Some(2))
         .await;
-    assert_eq!(ids(&page2), ["p1", "p2"]);
-    assert_eq!(page2["has_more"], true);
-    let page3 = api
-        .pull_ws(&editor.access, &p, project_seqs[2], Some(2))
-        .await;
-    assert_eq!(ids(&page3), ["p3"]);
-    assert_eq!(page3["has_more"], false);
+    assert_eq!(ids(&page2), ["p2", "p3"]);
+    assert_eq!(page2["has_more"], false);
     let end = api
         .pull_ws(&editor.access, &p, project_seqs[3], Some(2))
         .await;
@@ -1091,7 +1099,7 @@ async fn a_push_across_workspaces() {
     );
     for (ws, w) in [(&shared, "shared"), (&mine, "mine")] {
         let pulled = api.pull_ws(&me.access, ws, 0, None).await;
-        assert_eq!(pulled["records"][1]["data"]["w"], w);
+        assert_eq!(records(&pulled)[1]["data"]["w"], w);
     }
     assert_eq!(
         ids(&api.pull_ws(&owner.access, &foreign, 0, None).await),

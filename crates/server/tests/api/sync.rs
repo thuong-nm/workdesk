@@ -497,7 +497,7 @@ async fn version_1_is_no_longer_served() {
     let mut unknown = n1.clone();
     unknown["entity"] = json!("not_an_entity");
 
-    for protocol in ["1", "", "0", "4"] {
+    for protocol in ["1", "", "0", "5"] {
         let push = api.push_in(protocol, &s.access, vec![task.clone()]).await;
         assert_error(&push, 426, "unsupported_protocol");
         let pull = api

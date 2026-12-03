@@ -8,4 +8,5 @@ mod google;
 mod migrations;
 mod misc;
 mod projects;
+mod roles;
 mod sync;

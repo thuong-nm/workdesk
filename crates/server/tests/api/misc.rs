@@ -13,8 +13,8 @@ async fn healthz_reports_the_database() {
     };
     let get = api.get("/healthz").await;
     assert_eq!(get.status, StatusCode::OK);
-    assert_eq!(get.body, json!({ "status": "ok", "protocol": 3 }));
-    assert_eq!(get.header("workdesk-protocol"), Some("3"));
+    assert_eq!(get.body, json!({ "status": "ok", "protocol": 4 }));
+    assert_eq!(get.header("workdesk-protocol"), Some("4"));
     let head = api.request(Method::HEAD, "/healthz", None, None, &[]).await;
     assert_eq!(head.status, StatusCode::OK);
     assert!(head.text.is_empty());
@@ -34,8 +34,8 @@ async fn healthz_reports_the_database() {
     api.server.pool().close().await;
     let down = api.get("/healthz").await;
     assert_eq!(down.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(down.body, json!({ "status": "unavailable", "protocol": 3 }));
-    assert_eq!(down.header("workdesk-protocol"), Some("3"));
+    assert_eq!(down.body, json!({ "status": "unavailable", "protocol": 4 }));
+    assert_eq!(down.header("workdesk-protocol"), Some("4"));
     let head = api.request(Method::HEAD, "/healthz", None, None, &[]).await;
     assert_eq!(head.status, StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -47,12 +47,12 @@ async fn protocol_version_header() {
 
     // Every response carries the server's version: success, JSON errors, HTML pages, redirects, 204.
     let ok = api.get_auth("/v1/sync/pull", &s.access).await;
-    assert_eq!(ok.header("workdesk-protocol"), Some("3"));
+    assert_eq!(ok.header("workdesk-protocol"), Some("4"));
     assert_eq!(
         api.get("/v1/auth/providers")
             .await
             .header("workdesk-protocol"),
-        Some("3")
+        Some("4")
     );
     assert_error(&api.get("/v1/nope").await, 404, "not_found");
     assert_error(&api.get("/nope").await, 404, "not_found");
@@ -61,19 +61,19 @@ async fn protocol_version_header() {
         .browse(&api.server.url("/v1/auth/google/callback?state=x"))
         .await;
     assert_eq!(page.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(page.headers()["workdesk-protocol"], "3");
+    assert_eq!(page.headers()["workdesk-protocol"], "4");
     let redirect = api.browse(&api.start_url()).await;
     assert_eq!(redirect.status(), StatusCode::FOUND);
-    assert_eq!(redirect.headers()["workdesk-protocol"], "3");
+    assert_eq!(redirect.headers()["workdesk-protocol"], "4");
     let logout = api
         .post_auth("/v1/auth/logout", &api.new_user().await.access, None)
         .await;
     assert_eq!(logout.status, StatusCode::NO_CONTENT);
-    assert_eq!(logout.header("workdesk-protocol"), Some("3"));
+    assert_eq!(logout.header("workdesk-protocol"), Some("4"));
 
-    // Both supported versions (N − 1 = 2, N = 3) are served (the sync tests check what each version sees). The
-    // answer always carries the server's version.
-    for version in ["2", "3"] {
+    // Every supported version (2, 3 and N = 4) is served (the sync tests check what each version sees). The answer
+    // always carries the server's version.
+    for version in ["2", "3", "4"] {
         for (method, path) in [
             (Method::GET, "/v1/sync/pull"),
             (Method::POST, "/v1/sync/push"),
@@ -94,7 +94,7 @@ async fn protocol_version_header() {
                 "{version:?} {path}: {}",
                 resp.text
             );
-            assert_eq!(resp.header("workdesk-protocol"), Some("3"));
+            assert_eq!(resp.header("workdesk-protocol"), Some("4"));
         }
     }
     // The project routes exist from version 3 on: a version-2 client gets what it got before, a 404.
@@ -111,18 +111,19 @@ async fn protocol_version_header() {
         .await;
     assert_error(&v2, 404, "not_found");
 
-    // Anything outside [N − 1, N] is refused before anything else (even authentication), and so is a request without
+    // Anything outside [2, N] is refused before anything else (even authentication), and so is a request without
     // the header (version 1, no longer served).
     for bad in [
         "1",
         "",
-        "4",
+        "5",
         "0",
         "-1",
         "one",
         "1.0",
         "2.0",
         "3.0",
+        "4.0",
         "99999999999",
     ] {
         for (method, path, token) in [
