@@ -220,5 +220,31 @@ Checks afterwards, all passed:
 Nothing outside the `workdesk` pieces was edited, restarted or removed: nginx was only tested and reloaded, never
 restarted; no PostgreSQL, firewall or SSH configuration changed; no packages installed or upgraded.
 
-Not verified on the host: a sign-in from the desktop app with a real Google account (needs a person), a restore drill
-from a dump, and the nightly backup job's first run (due 03:20 host time).
+Not verified on the host: a sign-in from the desktop app with a real Google account (needs a person) and a restore
+drill from a dump. The nightly backup job's first run (03:20 host time) wrote `workdesk-2026-12-03.dump`.
+
+## Deployment record: sync protocol 2 (2026-12-03, 04:05 UTC)
+
+The server for Notes (commit `54343bc`), before any app that speaks protocol 2 was released. No database migration
+and no nginx or PostgreSQL change came with it.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active and
+   `/healthz` → `{"protocol":1,"status":"ok"}`; the host's glibc is 2.39, like the build machine's; 76 GB free.
+2. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261203-040538.dump`, binary swapped (the
+   0.1.0 one kept as `workdesk-server.previous`), only `workdesk-server` restarted, healthy within the check (log:
+   `protocol=2`, `database migrated` with nothing new to run, no warnings or errors).
+
+Checks afterwards, all passed:
+
+- `https://workdesk.thuongnm.info.vn/healthz` → `{"protocol":2,"status":"ok"}`; `/v1/auth/providers` →
+  `{"providers":["google"]}`; an unknown `/v1/…` path → the server's JSON 404.
+- `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol: 1`, `2` or no header (version 1, Workdesk
+  0.1.0, is still accepted), `426 unsupported_protocol` with `3`.
+- A signed-in client's `GET /v1/sync/pull` was answered `200` a few seconds after the restart.
+- Rocketly's `/healthz` still `{"status":"ok"}`; nginx active and untouched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the same database (no
+migration). Once an app that speaks protocol 2 is released, a rollback stops those apps from syncing (the 0.1.0
+server answers them `426`) until protocol 2 is back; 0.1.0 apps would be sent notes again and drop them as an
+unknown entity.
+
