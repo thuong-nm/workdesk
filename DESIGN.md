@@ -405,6 +405,19 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Theme picker** (Settings → Appearance) — a radio group of three small boards drawn with the real tokens of each
   theme (System is split down the middle); the selected one gets an `ink` frame, the hard shadow and the label swash.
 
+## App icon
+
+`app-icon.svg` (1024 × 1024) is the source of every icon the app ships and of the website's favicon. It is a small
+kanban board on an ink tile: three columns of hand-drawn highlighter cards (`highlight-yellow`, `-orange`, `-pink`;
+`-blue`, `surface`; `-green` with an ink tick) with a 10px `ink` outline and a hard near-black shadow, on a rounded
+tile (880 × 880, radius 200, a top-to-bottom gradient from `#3d3630` to `#211d1a`) with a lighter `#5a5047` rim so it
+stays apart from a dark taskbar or dock. A filled tile reads the same on every background; at 16px the cards are
+colour blocks on dark, which is still the board.
+
+To change it, edit `app-icon.svg`, then from `app/`: `pnpm tauri icon ../app-icon.svg` (it also writes `android/` and
+`ios/` folders the app doesn't use: delete them), and copy `src-tauri/icons/icon.ico` to `site/favicon.ico`,
+`32x32.png` to `site/assets/img/icon-32.png` and `128x128@2x.png` to `site/assets/img/icon-256.png`.
+
 ## Do's and Don'ts
 
 Do

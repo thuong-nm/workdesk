@@ -362,6 +362,16 @@ preview there are no dialogs, so Import and Export are disabled with "Available 
 profile into an account at the first sign-in copies notes as it copies tasks: they keep their ids (trash included),
 so copying twice never duplicates one, and a note the account deleted for good is not brought back.
 
+## After 0.1.0: app icon
+
+**D63 — The app icon is a small kanban board on an ink tile.** The 0.1.0 icon (a ruled page with a red tick on a
+transparent background) looked like a generic document and lost its outline on dark taskbars. Four options in the
+app's own style were drawn and compared at 16–256px on light and dark backgrounds, in a Windows taskbar and a macOS
+dock (a yellow spiral notebook, this board, a hand-drawn "W", an open notebook); the user chose the board. It says
+what the app is at a glance, keeps the highlighter palette and hard shadows, and its filled tile reads on any
+background. The tile is 880 of 1024 pixels: a little larger than macOS's 824 grid so it doesn't look small in the
+Windows taskbar. The website uses the same images, now asked for with `?v=<commit>` like the screenshots.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
