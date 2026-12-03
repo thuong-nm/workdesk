@@ -463,9 +463,9 @@ describe('sort', () => {
     const select = screen.getByRole('combobox', { name: 'Sort by' });
     expect(select).toHaveValue('due');
     const options = within(select).getAllByRole('option').map((o) => o.textContent);
-    expect(options.slice(0, 5)).toEqual(['Due date', 'Title', 'Created', 'Updated', 'Manual']);
+    expect(options.slice(0, 6)).toEqual(['Due date', 'Title', 'Created', 'Updated', 'Priority', 'Manual']);
     // Then the custom fields that can be sorted by (no multi-select, no deleted field).
-    expect(options.slice(5)).toEqual(['Priority', 'Estimate', 'Reviewed', 'Release', 'Spec', 'Customer']);
+    expect(options.slice(6)).toEqual(['Priority', 'Estimate', 'Reviewed', 'Release', 'Spec', 'Customer']);
     // Due date: dated first (soonest first), then the rest newest-updated first.
     expect(order('Pending')).toEqual(['p3', 'p2', 'p4', 'p1']);
 

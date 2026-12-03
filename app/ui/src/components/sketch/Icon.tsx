@@ -144,6 +144,17 @@ const ICONS = {
     g.path('M9.8 19.8 C10.4 21.4 13.6 21.4 14.2 19.8', o(93, { strokeWidth: 1.5 })),
     g.line(12, 2.8, 12, 5, o(94, { strokeWidth: 1.5 })),
   ],
+  /** A task's priority: a pennant on its pole. */
+  flag: (g) => [
+    g.line(6, 3, 6, 21, o(95)),
+    g.polygon([[6.5, 4], [19, 7.5], [6.5, 12.5]], o(96)),
+  ],
+  /** Upload an image: an arrow out of a tray. */
+  upload: (g) => [
+    g.linearPath([[4, 15], [4, 20], [20, 20], [20, 15]], o(97)),
+    g.line(12, 16, 12, 4, o(98)),
+    g.linearPath([[7.5, 8.5], [12, 4], [16.5, 8.5]], o(99)),
+  ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;

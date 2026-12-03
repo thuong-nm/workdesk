@@ -1,6 +1,6 @@
 // All UI text in one place. This is the English source: every translation in lib/i18n/ has exactly its shape (the
 // typecheck says what a new string is missing). Components read `S`, the text in the language in use.
-import type { Color, FieldKind, LocalSummary, Role } from './api';
+import type { Color, FieldKind, LocalSummary, Priority, Role } from './api';
 import type { BoardSort } from '@/modules/board/sort';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -47,12 +47,15 @@ export const en = {
     searchPlaceholder: 'Search title or description…',
     filterType: 'Filter by type',
     filterAssignee: 'Filter by assignee',
+    filterProject: 'Filter by board',
+    allBoards: 'All boards',
     sortBy: 'Sort by',
     sorts: {
       due: 'Due date',
       title: 'Title',
       created: 'Created',
       updated: 'Updated',
+      priority: 'Priority',
       manual: 'Manual',
     } satisfies Record<BoardSort, string>,
     sortFields: 'Fields',
@@ -80,6 +83,8 @@ export const en = {
     createFailed: 'Could not create the task',
     deleteFailed: 'Could not delete',
     movedToTrash: (title: string) => `“${title}” moved to the trash`,
+    noSuchColumn: (project: string, column: string) =>
+      `“${project}” has no column “${column}”. Right-click the card and pick one of its own columns.`,
     undo: 'Undo',
     dragHelp:
       'Press space to pick up a card or column, use the arrow keys to move it, space again to drop, escape to cancel.',
@@ -130,10 +135,24 @@ export const en = {
     /** Before the short date on a card, for screen readers. */
     due: 'Due',
     dueOn: (day: string) => `Due ${day}`,
+    priority: 'Priority',
+    noPriority: 'No priority',
+    priorities: { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low' } satisfies Record<Priority, string>,
+    /** On a card, for screen readers. */
+    priorityOf: (p: string) => `Priority: ${p}`,
+    /** The project badge of a card on My Board. */
+    onBoard: (board: string) => `On ${board}`,
+    // Right-click menu of a card
+    actions: (title: string) => `Actions for “${title}”`,
+    open: 'Open',
+    moveToColumn: 'Move to column',
+    moveToProject: 'Move to project',
+    moveToTrash: 'Move to trash',
+    currentColumn: 'Current column',
   },
   fields: {
     title: 'Fields',
-    detail: 'Your own task properties, like Priority or Estimate. Every task gets them in its panel; pick which ones show on the cards.',
+    detail: 'Your own task properties, like Estimate or Customer. Every task gets them in its panel; pick which ones show on the cards.',
     kinds: {
       text: 'Text',
       number: 'Number',
@@ -473,7 +492,7 @@ export const en = {
     memberCount: (n: number) => (n === 1 ? '1 member' : `${n} members`),
     notSynced: 'not synced yet',
     newProject: 'New project…',
-    share: 'Share & settings…',
+    share: 'Settings…',
     localNote: 'Shared projects need a Workdesk account.',
     signIn: 'Sign in…',
     invitedYou: (who: string, project: string) => `${who} invited you to “${project}”`,
@@ -496,10 +515,23 @@ export const en = {
     name: 'Name',
     namePlaceholder: 'Website relaunch, Family trip…',
     nameRequired: 'Give the project a name.',
+    code: 'Code',
+    codePlaceholder: 'WEB',
+    codeHint: '2–10 letters or digits, e.g. WEB. Claude can name the project by it.',
+    codeRequired: 'Give the project a code.',
+    noCode: 'No code yet: give it one so Claude can name the project by it.',
+    icon: 'Icon',
+    iconNone: 'None',
+    iconPick: (emoji: string) => `Use ${emoji}`,
+    iconCustom: 'Or type or paste any emoji',
+    iconUpload: 'Upload image…',
+    iconRemove: 'Remove icon',
+    iconUnreadable: "Couldn't read that image. Pick a PNG, JPEG or WebP file.",
+    iconFailed: 'Could not save the icon',
     create: 'Create project',
     creating: 'Creating…',
     // Share & settings
-    shareTitle: (project: string) => `Share “${project}”`,
+    shareTitle: (project: string) => `“${project}” settings`,
     projectName: 'Project name',
     renameFailed: 'Could not rename the project',
     members: 'Members',

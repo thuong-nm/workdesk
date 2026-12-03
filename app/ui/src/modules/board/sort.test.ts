@@ -24,6 +24,18 @@ describe('sortTasks', () => {
     expect(ids(sortTasks(list, 'title'))).toEqual(['a1', 'a2', 'b', 'd0', 'd1']);
   });
 
+  it('priority: most urgent first, no priority last; ties as by due date', () => {
+    const list = [
+      task('none', { priority: null, dueDate: '2026-01-01' }),
+      task('low', { priority: 'low' }),
+      task('high-late', { priority: 'high', dueDate: '2026-12-20' }),
+      task('urgent', { priority: 'urgent' }),
+      task('high-soon', { priority: 'high', dueDate: '2026-12-05' }),
+      task('medium', { priority: 'medium' }),
+    ];
+    expect(ids(sortTasks(list, 'priority'))).toEqual(['urgent', 'high-soon', 'high-late', 'medium', 'low', 'none']);
+  });
+
   it('created / updated: newest first', () => {
     const list = [task('old', { createdAt: 1, updatedAt: 30 }), task('mid', { createdAt: 2, updatedAt: 10 }), task('new', { createdAt: 3, updatedAt: 20 })];
     expect(ids(sortTasks(list, 'created'))).toEqual(['new', 'mid', 'old']);

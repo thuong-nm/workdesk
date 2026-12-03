@@ -323,14 +323,13 @@ describe('task panel properties', () => {
     expect(within(props).getByRole('button', { name: 'Giao diện' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('"Add field" opens Settings → Board → Fields', async () => {
+  it('the panel offers no "Add field": fields are added in Settings → Board → Fields', async () => {
     render(<App />);
     fireEvent.click(await screen.findByText('Sửa lỗi tiếng Việt'));
     const panel = await screen.findByRole('complementary', { name: 'Task details' });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Add field' }));
-    expect(useApp.getState().view).toEqual({ kind: 'settings', section: 'fields' });
-    expect(await screen.findByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('heading', { name: 'Fields' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Add field' })).toBeNull();
+    expect(within(panel).getByRole('region', { name: 'Fields' })).toBeInTheDocument();
+    expect(useApp.getState().view).not.toEqual({ kind: 'settings', section: 'fields' });
   });
 });
 

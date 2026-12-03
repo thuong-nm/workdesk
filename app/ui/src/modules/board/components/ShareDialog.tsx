@@ -10,15 +10,18 @@ import { FieldRow, TextInput } from '@/components/ui/Field';
 import { Avatar } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
 import { useDraft } from '../hooks/useDraft';
+import { IconPicker } from './IconPicker';
+import { ProjectBadge } from './ProjectBadge';
 
 type Step = { kind: 'main' } | { kind: 'remove'; member: ProjectMember } | { kind: 'delete' } | { kind: 'leave' };
 
 const memberName = (m: ProjectMember) => m.name || m.email;
 
 /**
- * "Share & settings…" of a project. The owner renames it, invites people by email (no email is sent: they see the
- * invitation in Workdesk), cancels invitations, removes members and deletes the project; an editor sees who is in it
- * and can leave. Each destructive step asks first, in place of the main view. Errors are the commands' own sentences.
+ * "Settings…" of a project. The owner renames it, changes its code and icon, invites people by email (no email is sent:
+ * they see the invitation in Workdesk), cancels invitations, removes members and deletes the project; an editor sees
+ * them and who is in it, and can leave. Each destructive step asks first, in place of the main view. Errors are the
+ * commands' own sentences.
  */
 export function ShareDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const project = useProjects((s) => s.projects.find((p) => p.id === projectId) ?? null);
@@ -59,9 +62,22 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
     <Dialog title={S.projects.shareTitle(project.name)} onClose={onClose}>
       <div className="flex flex-col gap-5">
         {owner ? (
-          <RenameField project={project} />
+          <>
+            <RenameField project={project} />
+            <CodeField project={project} />
+            <IconField project={project} />
+          </>
         ) : (
-          <p className="wd-text-body text-ink-muted">{S.projects.editorNote(ownerMember ? memberName(ownerMember) : S.projects.theOwner)}</p>
+          <>
+            <div className="flex items-center gap-3">
+              <ProjectBadge project={project} size="lg" />
+              <div className="min-w-0">
+                <p className="wd-text-body-strong truncate text-ink">{project.name}</p>
+                {project.code && <p className="wd-text-caption text-ink-muted">{`${S.projects.code}: ${project.code}`}</p>}
+              </div>
+            </div>
+            <p className="wd-text-body text-ink-muted">{S.projects.editorNote(ownerMember ? memberName(ownerMember) : S.projects.theOwner)}</p>
+          </>
         )}
 
         <section aria-labelledby="share-members">
@@ -174,6 +190,64 @@ function RenameField({ project }: { project: Project }) {
         onBlur={() => void commit()}
       />
     </FieldRow>
+  );
+}
+
+/** The owner changes the code in place, like the name: Enter or leaving the field saves; empty puts it back. */
+function CodeField({ project }: { project: Project }) {
+  const update = useProjects((s) => s.update);
+  const code = useDraft(project.code);
+  const [error, setError] = useState<string | null>(null);
+  const commit = async () => {
+    code.setFocused(false);
+    const v = code.draft.trim().toUpperCase();
+    if (!v || v === project.code) {
+      code.setDraft(project.code);
+      return;
+    }
+    const problem = await update(project.id, { code: v });
+    setError(problem);
+    if (problem) code.setDraft(project.code);
+  };
+  return (
+    <FieldRow label={S.projects.code} htmlFor="share-project-code" hint={project.code ? S.projects.codeHint : S.projects.noCode} error={error}>
+      <TextInput
+        id="share-project-code"
+        value={code.draft}
+        maxLength={10}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={S.projects.codePlaceholder}
+        className="uppercase"
+        onFocus={() => code.setFocused(true)}
+        onChange={(e) => {
+          code.setDraft(e.target.value.toUpperCase());
+          if (error) setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        onBlur={() => void commit()}
+      />
+    </FieldRow>
+  );
+}
+
+/** The owner picks the icon; each choice is saved at once. */
+function IconField({ project }: { project: Project }) {
+  const update = useProjects((s) => s.update);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (icon: string) => {
+    setBusy(true);
+    setError(await update(project.id, { icon }));
+    setBusy(false);
+  };
+  return (
+    <div>
+      <p className="field-label">{S.projects.icon}</p>
+      <IconPicker value={project.icon} project={project} error={error} disabled={busy} onChange={(icon) => void save(icon)} />
+    </div>
   );
 }
 

@@ -6,8 +6,11 @@ import { formatDay, formatDayLong } from '@/lib/dates';
 import { S } from '@/lib/strings';
 import { AvatarStack, StatusDot, TypeBadge } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
-import { useBoard } from '../store';
+import { boardName, useProjects } from '@/stores/projects';
+import { fieldsOf, useBoard } from '../store';
 import { cardChips, type CardChip } from '../fields';
+import { PriorityBadge } from './PriorityBadge';
+import { ProjectBadge } from './ProjectBadge';
 
 export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
   task: Task;
@@ -55,12 +58,16 @@ function sourceLabel(source: string) {
 }
 
 /**
- * Task card: title, the custom fields shown on cards, then type badge, due date, source, assignee initials. Borders
- * are CSS (one of 4 shapes by id hash).
+ * Task card: title (on My Board, a project's task has its project's icon at the top right), the custom fields shown
+ * on cards, then priority, type badge, due date, source, assignee initials. Borders are CSS (one of 4 shapes by id
+ * hash).
  */
 export const TaskCard = memo(function TaskCard({ task, color, overlay, placeholder, selected, cardRef, className, ...rest }: TaskCardProps) {
   const source = task.source.trim() ? sourceLabel(task.source.trim()) : null;
-  const fields = useBoard((s) => s.fields);
+  const fields = useBoard((s) => fieldsOf(s, task.projectId));
+  // My Board: the badge of the project the task is on (not on the personal board's own tasks).
+  const foreign = useBoard((s) => s.allBoards && task.projectId !== s.boardId);
+  const project = useProjects((s) => (foreign ? s.projects.find((p) => p.id === task.projectId) : undefined));
   const chips = cardChips(task, fields);
   return (
     <div
@@ -77,7 +84,15 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
       {...rest}
     >
       <div className={cn(placeholder && 'invisible')}>
-        <p className="wd-text-card-title line-clamp-3 break-words">{task.title}</p>
+        <div className="flex items-start gap-2">
+          <p className="wd-text-card-title line-clamp-3 min-w-0 flex-1 break-words">{task.title}</p>
+          {project && (
+            <>
+              <ProjectBadge project={project} />
+              <span className="sr-only">{S.task.onBoard(boardName(project))}</span>
+            </>
+          )}
+        </div>
         {chips.length > 0 && (
           <div className="mt-1h flex flex-wrap gap-1">
             {chips.map((c) => (
@@ -85,9 +100,10 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
             ))}
           </div>
         )}
-        {(task.typeName || task.dueDate || source || task.assignees.length > 0) && (
+        {(task.priority || task.typeName || task.dueDate || source || task.assignees.length > 0) && (
           <div className="mt-2 flex items-center gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
+              {task.priority && <PriorityBadge priority={task.priority} />}
               {task.typeName && task.typeColor && <TypeBadge name={task.typeName} color={task.typeColor} className="shrink-0" />}
               {task.dueDate && (
                 <span className="wd-text-caption flex shrink-0 items-center gap-1 text-ink-muted" title={S.task.dueOn(formatDayLong(task.dueDate))}>

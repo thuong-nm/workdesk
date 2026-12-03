@@ -8,6 +8,7 @@ import { boardName, currentProject, useProjects } from '@/stores/projects';
 import { Popover } from '@/components/ui/Popover';
 import { Icon, type IconName } from '@/components/sketch/Icon';
 import { NewProjectDialog } from './NewProjectDialog';
+import { ProjectBadge } from './ProjectBadge';
 import { ShareDialog } from './ShareDialog';
 
 /** Up / Down move between the menu's entries (Tab works as well: the popover keeps focus inside). */
@@ -26,8 +27,9 @@ const ITEM = 'flex w-full items-center gap-2 rounded-sketch-1 px-2 py-1h text-le
 const SECTION = 'mt-2 border-t-thin border-dashed border-ink-faint pt-2';
 
 /**
- * The board header's title: the current board's name with a chevron. It opens the boards menu: your own board, the
- * projects, "New project…" and "Share & settings…". Invitations are in the notification bell (src/notifications).
+ * The board header's title: the current board's name (a project's with its icon) and a chevron. It opens the boards
+ * menu: your own board, the projects, "New project…" and "Settings…". Invitations are in the notification bell
+ * (src/notifications).
  */
 export function BoardSwitcher() {
   const [menu, setMenu] = useState(false);
@@ -52,6 +54,7 @@ export function BoardSwitcher() {
           onClick={() => setMenu((v) => !v)}
           className="-mx-1 flex max-w-72 items-center gap-1 rounded-sketch-1 px-1 hover:bg-surface-sunken"
         >
+          {current && !current.personal && <ProjectBadge project={current} size="md" />}
           <span className="truncate">{name}</span>
           <Icon name="chevron" className="size-5" />
         </button>
@@ -126,6 +129,7 @@ function BoardItem({ project: p, onPick }: { project: Project; onPick: () => voi
   const members = p.members.length;
   return (
     <button type="button" data-menu-item data-autofocus={p.current || undefined} aria-current={p.current || undefined} onClick={onPick} className={ITEM}>
+      {!p.personal && <ProjectBadge project={p} />}
       <span className="min-w-0 flex-1">
         <span className={cn('wd-text-body-strong block truncate', p.current && 'w-fit max-w-full rounded-swash bg-highlight-yellow px-1 text-on-highlight')}>
           {boardName(p)}

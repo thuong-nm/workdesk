@@ -7,6 +7,7 @@ import { hasFilter, useBoard } from './store';
 import { Board } from './components/Board';
 import { BoardHeader } from './components/BoardHeader';
 import { QuickCreateDialog } from './components/QuickCreateDialog';
+import { TaskContextMenu } from './components/TaskContextMenu';
 import { TaskDetailPanel } from './components/TaskDetailPanel';
 import { AddColumn } from './components/AddColumn';
 import { useCreateShortcut } from './hooks/useCreateShortcut';
@@ -64,6 +65,7 @@ export function BoardModule() {
       <BoardHeader />
       <div className="dot-grid relative min-h-0 flex-1">{body}</div>
       <TaskDetailPanel />
+      <TaskContextMenu />
       {creating && <QuickCreateDialog columnId={creating.columnId} onClose={closeCreate} />}
     </div>
   );

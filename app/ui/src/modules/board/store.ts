@@ -13,6 +13,7 @@ import {
   type NewTask,
   type Person,
   type Position,
+  type Project,
   type Task,
   type TaskFilter,
   type TaskPatch,
@@ -35,6 +36,27 @@ export interface BoardFilter {
   taskType: string;
   /** Person id, "" = anyone. */
   assignee: string;
+  /** My Board: only this board's tasks (its id), "" = every board. */
+  project: string;
+}
+
+/**
+ * What My Board knows of another board whose tasks it shows: its own columns, types, people, fields and sources (the
+ * panel, the card and the context menu of such a task use them).
+ */
+export interface BoardMeta {
+  columns: Column[];
+  types: TaskType[];
+  people: Person[];
+  fields: Field[];
+  sources: string[];
+}
+
+/** The right-click menu of a card: the task, and where to draw it (viewport coordinates). */
+export interface TaskMenu {
+  taskId: string;
+  x: number;
+  y: number;
 }
 
 type Status = 'idle' | 'loading' | 'ready' | 'error';
@@ -42,8 +64,22 @@ type Status = 'idle' | 'loading' | 'ready' | 'error';
 export interface BoardState {
   status: Status;
   error: string | null;
+  /** The board shown (its id; null until the projects are known). */
+  boardId: string | null;
+  /**
+   * My Board: the personal board shows the tasks of every board (a signed-in account with projects). A project's task
+   * shows in My Board's column of the same name as its own (see `displayColumnId`), and every command about it names
+   * its board.
+   */
+  allBoards: boolean;
+  /** My Board: the other boards' columns, types, people, fields and sources, by board id. */
+  others: Record<string, BoardMeta>;
+  /** The boards the loaded data covers (see `coverage`): a change of the projects that changes it reloads. */
+  coverage: string;
+  /** My Board: the column a project's task really is in (its own board's), by task id; `tasks` hold My Board's. */
+  homes: Record<string, { columnId: string; columnName: string }>;
   columns: Column[];
-  /** Live tasks matching the filter, board order. */
+  /** Live tasks matching the filter, board order (on My Board, a project's task under My Board's column). */
   tasks: Task[];
   types: TaskType[];
   people: Person[];
@@ -77,6 +113,8 @@ export interface BoardState {
   updatesFor: string | null;
   updatesStatus: Status;
   updatesError: string | null;
+  /** The right-click menu of a card, when open. */
+  menu: TaskMenu | null;
 
   load: () => Promise<void>;
   reload: () => Promise<void>;
@@ -106,15 +144,18 @@ export interface BoardState {
    * a drop in its own column changes nothing.
    */
   moveTask: (taskId: string, columnId: string, orderedIds: string[]) => Promise<void>;
+  /** To a column of the task's own board (on My Board, a project's task goes to its own project's column). */
   moveTaskToColumn: (taskId: string, columnId: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   /** A task that left this board (moved to another project): off the board and out of the panel. */
   dropTask: (task: Task) => void;
   /**
-   * Moves a task to another board (`board_move_task_to_project`): a copy goes there, the original to this board's
+   * Moves a task to another board (`board_move_task_to_project`): a copy goes there, the original to its board's
    * trash. Resolves with the error to show, or null when moved (a toast says so).
    */
   moveTaskToProject: (task: Task, projectId: string) => Promise<string | null>;
+  openMenu: (menu: TaskMenu) => void;
+  closeMenu: () => void;
 
   createColumn: (name: string, color?: Color) => Promise<void>;
   renameColumn: (id: string, name: string) => Promise<void>;
@@ -157,7 +198,7 @@ export interface BoardState {
 /** Newest `at` first, then the newest written. */
 export const sortUpdates = (list: TaskUpdate[]) => [...list].sort((a, b) => b.at - a.at || b.createdAt - a.createdAt);
 
-const EMPTY_FILTER: BoardFilter = { text: '', taskType: '', assignee: '' };
+const EMPTY_FILTER: BoardFilter = { text: '', taskType: '', assignee: '', project: '' };
 
 /** `board_list_fields(includeDeleted)` → active and deleted fields; null when it failed (the board still loads). */
 async function fetchFields(): Promise<{ fields: Field[]; deletedFields: Field[]; fieldsError: string | null } | { fieldsError: string }> {
@@ -177,16 +218,123 @@ function withValue(task: Task, fieldId: string, value: FieldValue | undefined): 
   return { ...task, values };
 }
 
-/** The `TaskFilter` sent to `board_list_tasks` (only the parts that are set). */
+/** The `TaskFilter` sent to `board_list_tasks` / `board_list_all_tasks` (only the parts that are set). */
 export function toTaskFilter(f: BoardFilter): TaskFilter {
   const out: TaskFilter = {};
   if (f.text.trim()) out.text = f.text.trim();
   if (f.taskType) out.taskType = f.taskType;
   if (f.assignee) out.assignee = f.assignee;
+  if (f.project) out.projects = [f.project];
   return out;
 }
 
-export const hasFilter = (f: BoardFilter) => !!(f.text.trim() || f.taskType || f.assignee);
+export const hasFilter = (f: BoardFilter) => !!(f.text.trim() || f.taskType || f.assignee || f.project);
+
+/** Names compare like the core's references: trimmed, spaces collapsed, case-insensitive. */
+const nameKey = (s: string) => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+
+/**
+ * Where a project's task shows on My Board: the column with its own column's name; else, when its own column is a done
+ * one, My Board's first done column; else the first column.
+ */
+export function displayColumnId(task: Pick<Task, 'columnId' | 'columnName'>, columns: Column[], own: Column[] | undefined): string {
+  const k = nameKey(task.columnName);
+  const same = columns.find((c) => nameKey(c.name) === k);
+  if (same) return same.id;
+  if (own?.find((c) => c.id === task.columnId)?.done) {
+    const done = columns.find((c) => c.done);
+    if (done) return done.id;
+  }
+  return columns[0]?.id ?? task.columnId;
+}
+
+/** The board a command about `task` must name: its own on My Board, when it is not the board shown; else none. */
+export const scopeOf = (s: Pick<BoardState, 'allBoards' | 'boardId'>, task: Pick<Task, 'projectId'>): string | undefined =>
+  s.allBoards && task.projectId !== s.boardId ? task.projectId : undefined;
+
+/** The board argument of a command: only when there is one, so a call on the board shown keeps its usual form. */
+const on = (scope: string | undefined): [] | [string] => (scope ? [scope] : []);
+
+/** A task's own board's metadata on My Board (stable references, for selectors); else the board shown's. */
+const metaOf = (s: BoardState, projectId: string | undefined): BoardMeta | null =>
+  projectId && s.allBoards && projectId !== s.boardId ? (s.others[projectId] ?? null) : null;
+export const columnsOf = (s: BoardState, projectId?: string) => metaOf(s, projectId)?.columns ?? s.columns;
+export const typesOf = (s: BoardState, projectId?: string) => metaOf(s, projectId)?.types ?? s.types;
+export const peopleOf = (s: BoardState, projectId?: string) => metaOf(s, projectId)?.people ?? s.people;
+export const fieldsOf = (s: BoardState, projectId?: string) => metaOf(s, projectId)?.fields ?? s.fields;
+export const sourcesOf = (s: BoardState, projectId?: string) => metaOf(s, projectId)?.sources ?? s.sources;
+
+/** The column a task really is in (on My Board, a project's task's own column). */
+export const homeColumnId = (s: Pick<BoardState, 'homes'>, task: Task) => s.homes[task.id]?.columnId ?? task.columnId;
+
+/** Which board the board shows, and whether it is My Board (the personal board, with other boards to show too). */
+function boardMode(ps: { projects: Project[] } = useProjects.getState()) {
+  const current = currentProject(ps);
+  const allBoards = !!current?.personal && ps.projects.length > 1;
+  const otherIds = allBoards ? ps.projects.filter((p) => !p.personal).map((p) => p.id) : [];
+  return { boardId: current?.id ?? null, allBoards, otherIds, coverage: [current?.id ?? '', ...otherIds].join(' ') };
+}
+
+/** The boards the board covers with these projects (`BoardState.coverage`). */
+const coverage = (ps: { projects: Project[] }) => boardMode(ps).coverage;
+
+/**
+ * Resolves once the projects are known (loading them when nobody has), so the board knows whether it is My Board
+ * before it loads. It first lets the code that started it run on: after a profile switch the projects are reset right
+ * after the board, and must not be read before that.
+ */
+async function projectsKnown(): Promise<void> {
+  await Promise.resolve();
+  const settled = (status: string) => status === 'ready' || status === 'error';
+  if (settled(useProjects.getState().status)) return;
+  await new Promise<void>((resolve) => {
+    const unsubscribe = useProjects.subscribe((ps) => {
+      if (!settled(ps.status)) return;
+      unsubscribe();
+      resolve();
+    });
+    if (useProjects.getState().status === 'idle') void useProjects.getState().load();
+    else if (settled(useProjects.getState().status)) {
+      unsubscribe();
+      resolve();
+    }
+  });
+}
+
+/** The other boards' metadata (My Board); a board that can't be read is left out (its tasks show all the same). */
+async function fetchOthers(ids: string[]): Promise<Record<string, BoardMeta>> {
+  const read = async (id: string): Promise<[string, BoardMeta]> => {
+    const [columns, types, people, fields, sources] = await Promise.all([
+      api.boardListColumns(id),
+      api.boardListTypes(id),
+      api.boardListPeople(id),
+      api.boardListFields(false, id),
+      api.boardListSources(id),
+    ]);
+    return [id, { columns, types, people, fields, sources }];
+  };
+  const settled = await Promise.allSettled(ids.map(read));
+  return Object.fromEntries(settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])));
+}
+
+/**
+ * Tasks as the board shows them: on My Board, a project's task goes under My Board's column (`displayColumnId`) and
+ * `homes` keeps its own one.
+ */
+function forDisplay(
+  tasks: Task[],
+  s: Pick<BoardState, 'allBoards' | 'boardId' | 'columns' | 'others' | 'homes'>,
+): { tasks: Task[]; homes: BoardState['homes'] } {
+  if (!s.allBoards) return { tasks, homes: s.homes };
+  const homes = { ...s.homes };
+  const out = tasks.map((t) => {
+    if (t.projectId === s.boardId) return t;
+    homes[t.id] = { columnId: t.columnId, columnName: t.columnName };
+    const columnId = displayColumnId(t, s.columns, s.others[t.projectId]?.columns);
+    return { ...t, columnId, columnName: s.columns.find((c) => c.id === columnId)?.name ?? t.columnName };
+  });
+  return { tasks: out, homes };
+}
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let tasksRequest = 0;
@@ -229,20 +377,69 @@ function recount(columns: Column[], fromId: string, toId: string): Column[] {
 }
 
 export const useBoard = create<BoardState>((set, get) => {
+  /** A task as Rust returned it: on the board (under My Board's column when it is a project's), and in the panel. */
   const replaceTask = (t: Task) =>
-    set((s) => ({
-      tasks: s.tasks.map((x) => (x.id === t.id ? t : x)),
-      selected: s.selectedId === t.id ? t : s.selected,
-    }));
+    set((s) => {
+      const view = forDisplay([t], s);
+      return {
+        tasks: s.tasks.map((x) => (x.id === t.id ? view.tasks[0] : x)),
+        homes: view.homes,
+        selected: s.selectedId === t.id ? t : s.selected,
+      };
+    });
+  /** The task with that id: on the board, or the one open in the panel. */
+  const findTask = (id: string) => {
+    const s = get();
+    return s.tasks.find((t) => t.id === id) ?? (s.selected?.id === id ? s.selected : null);
+  };
+  /** The board to name for the task with that id (see `scopeOf`). */
+  const scopeFor = (id: string) => {
+    const t = findTask(id);
+    return t ? scopeOf(get(), t) : undefined;
+  };
+  /** The board of the task whose updates are shown (an update is named by its own id). */
+  const updatesScope = () => {
+    const taskId = get().updatesFor;
+    return taskId ? scopeFor(taskId) : undefined;
+  };
 
-  const refreshLists = async () => {
+  /** The people and sources of the task's board changed (an assignee or source was added). */
+  const refreshLists = async (project?: string) => {
+    if (project) {
+      const [people, sources] = await Promise.all([api.boardListPeople(project), api.boardListSources(project)]);
+      set((s) => (s.others[project] ? { others: { ...s.others, [project]: { ...s.others[project], people, sources } } } : {}));
+      return;
+    }
     const [columns, people, sources] = await Promise.all([api.boardListColumns(), api.boardListPeople(), api.boardListSources()]);
     set({ columns, people, sources });
+  };
+
+  /** All of the board shown, in one go (the first load, and silent reloads). */
+  const fetchBoard = async () => {
+    await projectsKnown();
+    const mode = boardMode();
+    const filter = toTaskFilter(get().filter);
+    const [columns, tasks, types, people, sources, fields, others] = await Promise.all([
+      api.boardListColumns(),
+      mode.allBoards ? api.boardListAllTasks(filter) : api.boardListTasks(filter),
+      api.boardListTypes(),
+      api.boardListPeople(),
+      api.boardListSources(),
+      fetchFields(),
+      mode.allBoards ? fetchOthers(mode.otherIds) : Promise.resolve({}),
+    ]);
+    const view = forDisplay(tasks, { allBoards: mode.allBoards, boardId: mode.boardId, columns, others, homes: {} });
+    return { boardId: mode.boardId, allBoards: mode.allBoards, coverage: mode.coverage, others, columns, types, people, sources, fields, view };
   };
 
   return {
     status: 'idle',
     error: null,
+    boardId: null,
+    allBoards: false,
+    others: {},
+    coverage: '',
+    homes: {},
     columns: [],
     tasks: [],
     types: [],
@@ -263,22 +460,16 @@ export const useBoard = create<BoardState>((set, get) => {
     updatesFor: null,
     updatesStatus: 'idle',
     updatesError: null,
+    menu: null,
 
     load: async () => {
       set({ status: 'loading', error: null });
       const req = ++tasksRequest;
       const ep = epoch;
       try {
-        const [columns, tasks, types, people, sources, fields] = await Promise.all([
-          api.boardListColumns(),
-          api.boardListTasks(toTaskFilter(get().filter)),
-          api.boardListTypes(),
-          api.boardListPeople(),
-          api.boardListSources(),
-          fetchFields(),
-        ]);
+        const { view, fields, ...rest } = await fetchBoard();
         if (ep !== epoch) return;
-        set({ columns, types, people, sources, ...fields, status: 'ready', ...(req === tasksRequest ? { tasks } : {}) });
+        set({ ...rest, ...fields, status: 'ready', ...(req === tasksRequest ? { tasks: view.tasks, homes: view.homes } : {}) });
       } catch (e) {
         if (ep === epoch) set({ status: 'error', error: errorMessage(e) });
       }
@@ -290,16 +481,9 @@ export const useBoard = create<BoardState>((set, get) => {
       const req = ++tasksRequest;
       const ep = epoch;
       try {
-        const [columns, tasks, types, people, sources, fields] = await Promise.all([
-          api.boardListColumns(),
-          api.boardListTasks(toTaskFilter(get().filter)),
-          api.boardListTypes(),
-          api.boardListPeople(),
-          api.boardListSources(),
-          fetchFields(),
-        ]);
+        const { view, fields, ...rest } = await fetchBoard();
         if (ep !== epoch) return;
-        set({ columns, types, people, sources, ...fields, ...(req === tasksRequest ? { tasks } : {}) });
+        set({ ...rest, ...fields, ...(req === tasksRequest ? { tasks: view.tasks, homes: view.homes } : {}) });
       } catch (e) {
         if (ep !== epoch) return;
         toastError(S.board.errorTitle, e);
@@ -308,7 +492,7 @@ export const useBoard = create<BoardState>((set, get) => {
       if (selectedId && updatesFor === selectedId) void get().loadUpdates(selectedId);
       if (selectedId) {
         try {
-          const t = await api.boardGetTask(selectedId);
+          const t = await api.boardGetTask(selectedId, ...on(scopeFor(selectedId)));
           if (get().selectedId === t.id) set({ selected: t.deleted ? null : t, selectedGone: t.deleted });
         } catch (e) {
           if (toApiError(e).code === 'not_found' && get().selectedId === selectedId) set({ selected: null, selectedGone: true });
@@ -340,8 +524,12 @@ export const useBoard = create<BoardState>((set, get) => {
     reloadTasks: async () => {
       const req = ++tasksRequest;
       try {
-        const tasks = await api.boardListTasks(toTaskFilter(get().filter));
-        if (req === tasksRequest) set({ tasks });
+        const filter = toTaskFilter(get().filter);
+        const tasks = await (get().allBoards ? api.boardListAllTasks(filter) : api.boardListTasks(filter));
+        if (req === tasksRequest) {
+          const view = forDisplay(tasks, get());
+          set({ tasks: view.tasks, homes: view.homes });
+        }
       } catch (e) {
         if (req === tasksRequest) toastError(S.board.errorTitle, e);
       }
@@ -408,10 +596,11 @@ export const useBoard = create<BoardState>((set, get) => {
     },
 
     updateTask: async (id, patch) => {
+      const scope = scopeFor(id);
       try {
-        const task = await api.boardUpdateTask(id, patch);
+        const task = await api.boardUpdateTask(id, patch, ...on(scope));
         replaceTask(task);
-        if (patch.assignees || patch.source !== undefined) void refreshLists().catch(() => {});
+        if (patch.assignees || patch.source !== undefined) void refreshLists(scope).catch(() => {});
         // The filter may now hide or show it.
         if (hasFilter(get().filter)) void get().reloadTasks();
         return true;
@@ -429,11 +618,30 @@ export const useBoard = create<BoardState>((set, get) => {
       const manual = effectiveSort(sort, fields) === 'manual';
       // Sorted: the card goes back to its sorted place in its own column; in another column it goes on top.
       if (!manual && task.columnId === columnId) return;
-      // Cards of the column below the drawn ones (`orderedIds` has the drawn ones only).
-      const here = tasks.filter((t) => t.columnId === columnId && t.id !== taskId);
-      const more = here.some((t) => !orderedIds.includes(t.id));
-      const position: Position = manual ? dropPosition(orderedIds, taskId, more) : { kind: 'top' };
+      const scope = scopeOf(s, task);
       const column = columns.find((c) => c.id === columnId);
+      // On My Board a project's task goes to its own board's column of that name (or its done column, dropped in a
+      // done one); its place is among the cards of its own board.
+      let target = columnId;
+      if (scope) {
+        const own = s.others[scope]?.columns ?? [];
+        const home =
+          task.columnId === columnId
+            ? own.find((c) => c.id === homeColumnId(s, task))
+            : (own.find((c) => nameKey(c.name) === nameKey(column?.name ?? '')) ?? (column?.done ? own.find((c) => c.done) : undefined));
+        if (!home) {
+          const p = useProjects.getState().projects.find((x) => x.id === scope);
+          toast({ title: S.board.moveFailed, description: S.board.noSuchColumn(p ? boardName(p) : '', column?.name ?? ''), variant: 'error' });
+          return;
+        }
+        target = home.id;
+      }
+      const sameBoard = (id: string) => id === taskId || tasks.find((t) => t.id === id)?.projectId === task.projectId;
+      const siblings = orderedIds.filter(sameBoard);
+      // Cards of the column below the drawn ones (`orderedIds` has the drawn ones only).
+      const here = tasks.filter((t) => t.columnId === columnId && t.id !== taskId && t.projectId === task.projectId);
+      const more = here.some((t) => !orderedIds.includes(t.id));
+      const position: Position = manual ? dropPosition(siblings, taskId, more) : { kind: 'top' };
       const moved = { ...task, columnId, columnName: column?.name ?? task.columnName };
       // A card dropped into a column that draws all it can: it draws one more, so the card stays in sight.
       const grow = task.columnId !== columnId && here.length >= shownIn(s, columnId);
@@ -443,7 +651,7 @@ export const useBoard = create<BoardState>((set, get) => {
         ...(grow ? { shown: { ...s.shown, [columnId]: shownIn(s, columnId) + 1 } } : {}),
       });
       try {
-        const result = await api.boardMoveTask(taskId, columnId, position);
+        const result = await api.boardMoveTask(taskId, target, position, ...on(scope));
         replaceTask(result);
       } catch (e) {
         set({ tasks, columns });
@@ -454,7 +662,19 @@ export const useBoard = create<BoardState>((set, get) => {
     moveTaskToColumn: async (taskId, columnId) => {
       const { tasks, columns, selected } = get();
       const task = tasks.find((t) => t.id === taskId) ?? (selected?.id === taskId ? selected : null);
-      if (!task || task.columnId === columnId) return;
+      if (!task) return;
+      const scope = scopeOf(get(), task);
+      if (scope) {
+        // A project's task on My Board: to a column of its own board; it shows wherever that column's name leads.
+        if (homeColumnId(get(), task) === columnId) return;
+        try {
+          replaceTask(await api.boardMoveTask(taskId, columnId, { kind: 'top' }, ...on(scope)));
+        } catch (e) {
+          toastError(S.board.moveFailed, e);
+        }
+        return;
+      }
+      if (task.columnId === columnId) return;
       const column = columns.find((c) => c.id === columnId);
       const moved = { ...task, columnId, columnName: column?.name ?? task.columnName };
       const position: Position = { kind: 'top' };
@@ -472,12 +692,14 @@ export const useBoard = create<BoardState>((set, get) => {
     },
 
     deleteTask: async (id) => {
-      const project = currentProject(useProjects.getState())?.id;
+      const scope = scopeFor(id);
+      const project = scope ?? currentProject(useProjects.getState())?.id;
       try {
-        const task = await api.boardDeleteTask(id);
+        const task = await api.boardDeleteTask(id, ...on(scope));
         set((s) => ({
           tasks: s.tasks.filter((t) => t.id !== id),
-          columns: s.columns.map((c) => (c.id === task.columnId ? { ...c, taskCount: Math.max(0, c.taskCount - 1) } : c)),
+          // A project's task (My Board) is not counted in My Board's columns.
+          columns: scope ? s.columns : s.columns.map((c) => (c.id === task.columnId ? { ...c, taskCount: Math.max(0, c.taskCount - 1) } : c)),
           selectedId: s.selectedId === id ? null : s.selectedId,
           selected: s.selectedId === id ? null : s.selected,
         }));
@@ -493,19 +715,22 @@ export const useBoard = create<BoardState>((set, get) => {
     dropTask: (task) =>
       set((s) => ({
         tasks: s.tasks.filter((t) => t.id !== task.id),
-        columns: s.columns.map((c) => (c.id === task.columnId ? { ...c, taskCount: Math.max(0, c.taskCount - 1) } : c)),
+        columns: scopeOf(s, task) ? s.columns : s.columns.map((c) => (c.id === task.columnId ? { ...c, taskCount: Math.max(0, c.taskCount - 1) } : c)),
         selectedId: s.selectedId === task.id ? null : s.selectedId,
         selected: s.selectedId === task.id ? null : s.selected,
       })),
 
     moveTaskToProject: async (task, projectId) => {
       const target = useProjects.getState().projects.find((p) => p.id === projectId);
+      const from = scopeOf(get(), task);
       try {
-        await api.boardMoveTaskToProject(task.id, projectId);
+        await api.boardMoveTaskToProject(task.id, projectId, ...on(from));
       } catch (e) {
         return projectErrorMessage(e);
       }
       get().dropTask(task);
+      // My Board shows the board it went to as well: the copy appears there.
+      if (get().allBoards) void Promise.all([get().reloadTasks(), api.boardListColumns().then((columns) => set({ columns }))]);
       toast({
         title: S.projects.moved(task.title, target ? boardName(target) : ''),
         description: S.projects.movedDetail,
@@ -513,6 +738,8 @@ export const useBoard = create<BoardState>((set, get) => {
       });
       return null;
     },
+    openMenu: (menu) => set({ menu }),
+    closeMenu: () => set({ menu: null }),
 
     createColumn: async (name, color = 'pencil') => {
       try {
@@ -584,8 +811,8 @@ export const useBoard = create<BoardState>((set, get) => {
     restoreTask: async (id, project) => {
       try {
         await api.boardRestoreTask(id, project);
-        // Switched boards since: the task went back to its own board, not this one.
-        if (project && currentProject(useProjects.getState())?.id !== project) return;
+        // Switched boards since: the task went back to its own board, not this one (My Board shows them all).
+        if (project && currentProject(useProjects.getState())?.id !== project && !get().allBoards) return;
         await Promise.all([get().reloadTasks(), api.boardListColumns().then((columns) => set({ columns }))]);
       } catch (e) {
         toastError(S.board.saveFailed, e);
@@ -688,6 +915,7 @@ export const useBoard = create<BoardState>((set, get) => {
       }
     },
     setFieldValue: async (taskId, fieldId, value) => {
+      const scope = scopeFor(taskId);
       const { tasks, selected } = get();
       const previous = (tasks.find((t) => t.id === taskId) ?? (selected?.id === taskId ? selected : null))?.values?.[fieldId];
       const apply = (v: FieldValue | undefined) =>
@@ -697,7 +925,7 @@ export const useBoard = create<BoardState>((set, get) => {
         }));
       apply(value);
       try {
-        apply(await api.boardSetFieldValue(taskId, fieldId, isEmptyValue(value) ? null : value));
+        apply(await api.boardSetFieldValue(taskId, fieldId, isEmptyValue(value) ? null : value, ...on(scope)));
         return true;
       } catch (e) {
         apply(previous);
@@ -712,7 +940,7 @@ export const useBoard = create<BoardState>((set, get) => {
       if (!shown) set({ updatesFor: taskId, updates: [], updatesStatus: 'loading', updatesError: null });
       const current = () => ep === epoch && get().updatesFor === taskId;
       try {
-        const list = await api.boardListTaskUpdates(taskId);
+        const list = await api.boardListTaskUpdates(taskId, ...on(scopeFor(taskId)));
         if (current()) set({ updates: sortUpdates(list), updatesStatus: 'ready', updatesError: null });
       } catch (e) {
         // A silent reload that fails keeps what is shown.
@@ -721,7 +949,7 @@ export const useBoard = create<BoardState>((set, get) => {
     },
     addUpdate: async (taskId, text, at) => {
       try {
-        const update = await api.boardAddTaskUpdate(taskId, text, at);
+        const update = await api.boardAddTaskUpdate(taskId, text, at, ...on(scopeFor(taskId)));
         if (get().updatesFor === update.taskId) set((s) => ({ updates: sortUpdates([update, ...s.updates.filter((u) => u.id !== update.id)]) }));
         return true;
       } catch (e) {
@@ -731,7 +959,7 @@ export const useBoard = create<BoardState>((set, get) => {
     },
     editUpdate: async (id, changes) => {
       try {
-        const update = await api.boardUpdateTaskUpdate(id, changes);
+        const update = await api.boardUpdateTaskUpdate(id, changes, ...on(updatesScope()));
         set((s) => ({ updates: sortUpdates(s.updates.map((u) => (u.id === id ? update : u))) }));
         return true;
       } catch (e) {
@@ -744,7 +972,7 @@ export const useBoard = create<BoardState>((set, get) => {
       const gone = before.find((u) => u.id === id);
       set({ updates: before.filter((u) => u.id !== id) });
       try {
-        await api.boardDeleteTaskUpdate(id);
+        await api.boardDeleteTaskUpdate(id, ...on(updatesScope()));
         toast({ title: S.updates.deleted, action: { label: S.updates.undo, onClick: () => void get().restoreUpdate(id) } });
       } catch (e) {
         if (gone && get().updatesFor === gone.taskId) set((s) => ({ updates: sortUpdates([gone, ...s.updates.filter((u) => u.id !== id)]) }));
@@ -753,7 +981,7 @@ export const useBoard = create<BoardState>((set, get) => {
     },
     restoreUpdate: async (id) => {
       try {
-        const update = await api.boardRestoreTaskUpdate(id);
+        const update = await api.boardRestoreTaskUpdate(id, ...on(updatesScope()));
         if (get().updatesFor === update.taskId) set((s) => ({ updates: sortUpdates([update, ...s.updates.filter((u) => u.id !== id)]) }));
       } catch (e) {
         toastError(S.updates.restoreFailed, e);
@@ -765,10 +993,18 @@ export const useBoard = create<BoardState>((set, get) => {
 // The board shows the current project. When another one becomes current (switched here, or the current one is gone),
 // forget this board and load that one. Not on the first load of the projects, nor across a profile switch (where
 // `resetForProfile` reloads), nor before the board was ever opened (it loads the current one then).
+// My Board shows every board: when the boards it covers change (a project is created, joined, left or deleted), it
+// reloads quietly.
 useProjects.subscribe((s, prev) => {
   const now = currentProject(s)?.id;
   const before = currentProject(prev)?.id;
-  if (now && before && now !== before && useBoard.getState().status !== 'idle') void useBoard.getState().resetForProject();
+  const board = useBoard.getState();
+  if (board.status === 'idle') return;
+  if (now && before && now !== before) {
+    void board.resetForProject();
+    return;
+  }
+  if (board.status === 'ready' && s.status === 'ready' && coverage(s) !== board.coverage) void board.reload();
 });
 
 /** Default column for new tasks: "Pending" (case-insensitive), else the first column. */

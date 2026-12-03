@@ -25,7 +25,9 @@ import {
   type NotePatch,
   type Person,
   type Position,
+  type Priority,
   type Project,
+  type ProjectChanges,
   type ProjectInvite,
   type ProjectMember,
   type ProjectsState,
@@ -75,7 +77,7 @@ let people: Person[] = [
   { id: 'p3', name: 'Claude' },
 ];
 
-interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assignees'> {
+interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assignees' | 'projectId'> {
   assigneeIds: string[];
 }
 let rows: Row[] = [];
@@ -90,6 +92,7 @@ interface Extra {
   description?: string;
   startDate?: string;
   dueDate?: string;
+  priority?: Priority;
   values?: Record<string, FieldValue>;
   /** Created / updated that long ago. */
   ago?: number;
@@ -97,17 +100,17 @@ interface Extra {
 const add = (title: string, col: string, typeId: string | null, source: string, assigneeIds: string[], x: Extra = {}) =>
   rows.push({
     id: id('task'), title, columnId: col, typeId, source, description: x.description ?? '', assigneeIds, sortKey: '',
-    startDate: x.startDate ?? null, dueDate: x.dueDate ?? null, values: x.values ?? {},
+    startDate: x.startDate ?? null, dueDate: x.dueDate ?? null, priority: x.priority ?? null, values: x.values ?? {},
     createdAt: now() - (x.ago ?? 0) - DAY, updatedAt: now() - (x.ago ?? 0), deleted: false,
   });
 
 add('Sửa lỗi hiển thị tiếng Việt trong ô tìm kiếm', 'c1', 't1', 'https://github.com/example/workdesk/issues/12', ['p1'], {
-  startDate: dayFromToday(-2), dueDate: dayFromToday(3), ago: 20 * MIN,
+  priority: 'urgent', startDate: dayFromToday(-2), dueDate: dayFromToday(3), ago: 20 * MIN,
   values: { f1: 'o1', f2: 3, f3: ['o4', 'o5'], f4: true, f5: 'https://unicode.org/reports/tr15/' }, description: '## Mô tả\nKhi gõ **"Đặng Thuỳ Trâm ưỡn ẹo ở Huế"** thì kết quả không khớp.\n\n- [x] Tái hiện lỗi\n- [ ] Viết test\n- [ ] Sửa `normalize()`\n\nXem thêm https://unicode.org/reports/tr15/' });
-add('Viết tài liệu cài đặt MCP', 'c1', 't4', 'Họp tuần', ['p3'], { dueDate: dayFromToday(9), ago: 3 * DAY });
+add('Viết tài liệu cài đặt MCP', 'c1', 't4', 'Họp tuần', ['p3'], { dueDate: dayFromToday(9), priority: 'medium', ago: 3 * DAY });
 add('Prepare Q1 planning notes', 'c1', null, '', [], { ago: 2 * 60 * MIN });
 add('Kéo thả thẻ giữa các cột', 'c2', 't2', 'https://linear.app/example/issue/WD-7', ['p1', 'p2'], {
-  dueDate: dayFromToday(1), ago: 5 * MIN, values: { f1: 'o2', f2: 5, f3: ['o4'], f7: 'Chị Lan' },
+  priority: 'high', dueDate: dayFromToday(1), ago: 5 * MIN, values: { f1: 'o2', f2: 5, f3: ['o4'], f7: 'Chị Lan' },
 });
 add('Review pull request #42 — hand-drawn borders', 'c2', 't2', 'github.com', ['p2', 'p3', 'p1', 'p3'], { ago: DAY });
 add('Họp với khách hàng về bản phát hành 0.2', 'c3', 't3', 'Email từ chị Lan', ['p2'], {
@@ -115,7 +118,7 @@ add('Họp với khách hàng về bản phát hành 0.2', 'c3', 't3', 'Email t�
 });
 add('Chọn font viết tay hỗ trợ tiếng Việt', 'c4', 't4', '', ['p1'], { ago: 6 * DAY });
 add('Bảng màu tương phản ≥ 4.5:1', 'c4', null, 'DESIGN.md', [], { ago: 7 * DAY });
-add('Chờ chứng chỉ ký mã cho Windows', 'c5', 't1', 'https://learn.microsoft.com/', ['p2'], { dueDate: dayFromToday(-1), ago: 2 * DAY });
+add('Chờ chứng chỉ ký mã cho Windows', 'c5', 't1', 'https://learn.microsoft.com/', ['p2'], { dueDate: dayFromToday(-1), priority: 'low', ago: 2 * DAY });
 if (scenario === 'many') {
   for (let i = 1; i <= 45; i++) add(`Việc đã xong số ${i}`, 'c4', i % 3 ? null : 't4', '', i % 4 ? [] : ['p1'], { ago: 8 * DAY + i * 60 * MIN });
 }
@@ -125,7 +128,7 @@ const field = (fid: string, name: string, kind: Field['kind'], showOnCard: boole
   id: fid, name, kind, options, showOnCard, sortKey: fid, deleted: false, createdAt: now(), updatedAt: now(),
 });
 let fields: Field[] = [
-  field('f1', 'Priority', 'select', true, [
+  field('f1', 'Impact', 'select', true, [
     { id: 'o1', name: 'High', color: 'red' },
     { id: 'o2', name: 'Medium', color: 'orange' },
     { id: 'o3', name: 'Low', color: 'green' },
@@ -361,6 +364,7 @@ const view = (r: Row): Task => {
   const { assigneeIds, ...rest } = r;
   return {
     ...rest,
+    projectId: currentBoard,
     columnName: columns.find((c) => c.id === r.columnId)?.name ?? '',
     typeName: t?.name ?? null,
     typeColor: t?.color ?? null,
@@ -551,21 +555,23 @@ function newBoard(boardId: string, seed?: () => void): BoardData {
 
 const member = (m: { userId: string; name: string; email: string }, role: ProjectMember['role'], joinedAt: number): ProjectMember => ({ ...m, role, joinedAt });
 type MockProject = Omit<Project, 'current'>;
+/** The emoji `cp` (by code point: the design check keeps emoji out of the source) as a project icon. */
+const emojiIcon = (cp: number) => `emoji:${String.fromCodePoint(cp)}`;
 const projects: MockProject[] = [
   {
-    id: 'w-web', name: 'Website relaunch', personal: false, role: 'owner', ownerId: ME.id, registered: true,
+    id: 'w-web', name: 'Website relaunch', code: 'WEB', icon: emojiIcon(0x1f680), personal: false, role: 'owner', ownerId: ME.id, registered: true,
     members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now() - 30 * DAY), member(AN, 'editor', now() - 20 * DAY)],
     invites: [{ email: 'lan@example.com', invitedAt: now() - 2 * DAY }],
   },
   {
-    id: 'w-design', name: 'Nhóm thiết kế', personal: false, role: 'editor', ownerId: HA.userId, registered: true,
+    id: 'w-design', name: 'Nhóm thiết kế', code: 'DSN', icon: '', personal: false, role: 'editor', ownerId: HA.userId, registered: true,
     members: [member(HA, 'owner', now() - 60 * DAY), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now() - 10 * DAY), member(AN, 'editor', now() - 5 * DAY)],
     invites: [],
   },
 ];
 newBoard('w-web', () => {
   const [an] = personIds(['Nguyễn Văn An']);
-  add('Thiết kế lại trang chủ', columns[1].id, types[1].id, 'Figma', [an], { dueDate: dayFromToday(4), ago: 30 * MIN });
+  add('Thiết kế lại trang chủ', columns[1].id, types[1].id, 'Figma', [an], { dueDate: dayFromToday(4), priority: 'high', ago: 30 * MIN });
   add('Viết nội dung trang Giới thiệu', columns[0].id, null, '', [], { ago: DAY });
   add('Đo tốc độ tải trang', columns[3].id, types[0].id, 'https://pagespeed.web.dev/', [an], { ago: 3 * DAY });
   add('Gửi bản phác thảo cho khách hàng', columns[2].id, null, 'Email', [an], { dueDate: dayFromToday(0), ago: 2 * 60 * MIN });
@@ -582,7 +588,7 @@ let invitations: Invitation[] = [
 ];
 
 const personalProject = (): Project => ({
-  id: PERSONAL, name: 'Personal', personal: true, role: 'owner', ownerId: account.user ? ME.id : '',
+  id: PERSONAL, name: 'Personal', code: '', icon: '', personal: true, role: 'owner', ownerId: account.user ? ME.id : '',
   members: [], invites: [], registered: !!account.user, current: currentBoard === PERSONAL,
 });
 const listProjects = (): Project[] => [
@@ -599,9 +605,32 @@ const online = () => {
 };
 const findProject = (key: string): MockProject => {
   const k = String(key).toLowerCase();
-  const p = projects.find((x) => x.id === key || x.name.toLowerCase() === k);
+  const p =
+    projects.find((x) => x.id === key) ??
+    projects.find((x) => x.code && x.code.toLowerCase() === k) ??
+    projects.find((x) => x.name.toLowerCase() === k);
   if (!p) throw err('not_found', `No project “${key}”. Your projects: ${projects.map((x) => x.name).join(', ') || 'none'}.`);
   return p;
+};
+const checkProjectCode = (code: unknown, self?: MockProject): string => {
+  const v = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  if (!v) throw err('invalid', 'A project needs a code: 2 to 10 letters or digits, e.g. WEB or APP2.');
+  if (!/^[A-Z][A-Z0-9]{1,9}$/.test(v)) {
+    throw err('invalid', `“${v}” can't be a project code: use 2 to 10 letters A–Z or digits, starting with a letter, e.g. WEB or APP2.`);
+  }
+  const other = projects.find((p) => p !== self && p.code === v);
+  if (other) throw err('invalid', `“${other.name}” already has the code ${v}. Pick another code.`);
+  return v;
+};
+const checkProjectIcon = (icon: unknown): string => {
+  const v = typeof icon === 'string' ? icon.trim() : '';
+  if (!v) return '';
+  if (v.startsWith('emoji:') && v.length > 6 && [...v.slice(6)].length <= 16) return v;
+  if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) {
+    if (v.length > 96 * 1024) throw err('invalid', 'That image is too big for an icon (at most 96 KB once shrunk). Pick a simpler image.');
+    return v;
+  }
+  throw err('invalid', 'An icon is an emoji or a PNG, JPEG or WebP image.');
 };
 const ownerOnly = (p: MockProject) => {
   if (p.role !== 'owner') {
@@ -638,7 +667,8 @@ const dropProject = (projectId: string) => {
   removeMe: (projectId: string) => afterSync(() => dropProject(projectId), 0),
 };
 
-function moveTaskToProject(taskKey: string, projectKey: string): Task {
+function moveTaskToProject(taskKey: string, projectKey: string, fromKey?: string): Task {
+  if (fromKey) return onBoard(fromKey, () => moveTaskToProject(taskKey, projectKey));
   needsAccount();
   const targetId = projectKey === PERSONAL || String(projectKey).toLowerCase() === 'personal' ? PERSONAL : findProject(projectKey).id;
   if (targetId === currentBoard) throw err('invalid', 'The task is already on that board. Pick another project.');
@@ -696,8 +726,10 @@ function handleProjects(cmd: string, a: Args): unknown {
   switch (cmd) {
     case 'projects_create': {
       const name = checkProjectName(a.name);
+      const code = checkProjectCode(a.code);
+      const icon = checkProjectIcon(a.icon);
       const p: MockProject = {
-        id: id('w'), name, personal: false, role: 'owner', ownerId: ME.id, registered: false,
+        id: id('w'), name, code, icon, personal: false, role: 'owner', ownerId: ME.id, registered: false,
         members: [member({ userId: ME.id, name: ME.name, email: ME.email }, 'owner', now())], invites: [],
       };
       projects.push(p);
@@ -709,6 +741,16 @@ function handleProjects(cmd: string, a: Args): unknown {
       const p = findProject(a.project);
       ownerOnly(p);
       p.name = checkProjectName(a.name, p);
+      return { ...p, current: p.id === currentBoard };
+    }
+    case 'projects_update': {
+      const p = findProject(a.project);
+      ownerOnly(p);
+      const c = a.changes as ProjectChanges;
+      const name = c.name !== undefined ? checkProjectName(c.name, p) : p.name;
+      const code = c.code !== undefined ? checkProjectCode(c.code, p) : p.code;
+      const icon = c.icon !== undefined ? checkProjectIcon(c.icon) : p.icon;
+      Object.assign(p, { name, code, icon });
       return { ...p, current: p.id === currentBoard };
     }
     case 'projects_delete': {
@@ -768,7 +810,7 @@ function handleProjects(cmd: string, a: Args): unknown {
       afterSync(() => {
         invitations = invitations.filter((i) => i !== inv);
         projects.push({
-          id: inv.projectId, name: inv.projectName, personal: false, role: 'editor', ownerId: HA.userId, registered: true,
+          id: inv.projectId, name: inv.projectName, code: 'Q1', icon: emojiIcon(0x1f4c8), personal: false, role: 'editor', ownerId: HA.userId, registered: true,
           members: [member(HA, 'owner', inv.invitedAt), member({ userId: ME.id, name: ME.name, email: ME.email }, 'editor', now())], invites: [],
         });
         newBoard(inv.projectId, () => {
@@ -789,6 +831,36 @@ function handleProjects(cmd: string, a: Args): unknown {
 
 /** The boards of the open database: the personal one, and the projects when signed in. */
 const boardIds = () => [PERSONAL, ...(account.user ? projects.map((p) => p.id) : [])];
+const PRIORITY_WORDS: readonly Priority[] = ['urgent', 'high', 'medium', 'low'];
+const checkPriority = (p: string | undefined): Priority | null => {
+  const v = (p ?? '').trim().toLowerCase();
+  if (!v) return null;
+  if (!(PRIORITY_WORDS as readonly string[]).includes(v)) {
+    throw err('invalid', `“${p}” is not a priority. Use one of: ${PRIORITY_WORDS.join(', ')}, or leave it empty for none.`);
+  }
+  return v as Priority;
+};
+/** `board_list_all_tasks` (My Board): every board's live tasks; a column, type or person matches by name. */
+function allTasks(f: TaskFilter): Task[] {
+  const nameOf = (key: string | undefined, list: { id: string; name: string }[]) => (key ? (list.find((x) => x.id === key)?.name ?? key) : null);
+  const column = nameOf(f.column, columns);
+  const type = nameOf(f.taskType, types);
+  const person = nameOf(f.assignee, people);
+  const wanted = f.projects?.length ? boardIds().filter((b) => f.projects!.includes(b)) : boardIds();
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const q = f.text?.toLowerCase();
+  return wanted.flatMap((b) =>
+    onBoard(b, () =>
+      ordered()
+        .filter((r) => !column || same(columns.find((c) => c.id === r.columnId)?.name ?? '', column))
+        .filter((r) => !type || same(types.find((t) => t.id === r.typeId)?.name ?? '', type))
+        .filter((r) => !person || r.assigneeIds.some((pid) => same(people.find((x) => x.id === pid)?.name ?? '', person)))
+        .filter((r) => !f.priority || r.priority === f.priority)
+        .filter((r) => !q || r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q))
+        .map(view),
+    ),
+  );
+}
 /** Runs `fn` with board `key` (id or name) as the current one, like the commands that take `project`. */
 function onBoard<T>(key: string, fn: () => T): T {
   const k = String(key);
@@ -841,11 +913,12 @@ function dueTasks(today: string, until: string) {
 function handle(cmd: string, a: Args): unknown {
   if (cmd.startsWith('account_') || cmd.startsWith('sync_')) return handleAccount(cmd, a);
   if (cmd.startsWith('projects_')) return handleProjects(cmd, a);
-  if (cmd === 'board_move_task_to_project') return moveTaskToProject(a.task, a.project);
+  if (cmd === 'board_move_task_to_project') return moveTaskToProject(a.task, a.project, a.from);
   if (cmd === 'board_list_trash_all') return trashAll();
+  if (cmd === 'board_list_all_tasks') return allTasks(a.filter as TaskFilter);
   if (cmd === 'notifications_due') return dueTasks(a.today, a.until);
-  // The Trash view acts on a task of any board.
-  if (a.project && ['board_restore_task', 'board_purge_task', 'board_empty_trash'].includes(cmd)) {
+  // My Board and the Trash view act on a task of any board.
+  if (a.project && cmd.startsWith('board_')) {
     return onBoard(a.project, () => handle(cmd, { ...a, project: undefined }));
   }
   switch (cmd) {
@@ -857,6 +930,7 @@ function handle(cmd: string, a: Args): unknown {
       return ordered()
         .filter((r) => !f.taskType || r.typeId === f.taskType)
         .filter((r) => !f.assignee || r.assigneeIds.includes(f.assignee))
+        .filter((r) => !f.priority || r.priority === f.priority)
         .filter((r) => !q || r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q))
         .map(view);
     }
@@ -875,7 +949,7 @@ function handle(cmd: string, a: Args): unknown {
       const r: Row = {
         id: id('task'), title: input.title.trim(), columnId: col.id, typeId: input.taskType ? (findType(input.taskType)?.id ?? null) : null,
         source: input.source ?? '', description: input.description ?? '', assigneeIds: personIds(input.assignees ?? []),
-        sortKey: '', startDate, dueDate, values: {}, createdAt: now(), updatedAt: now(), deleted: false,
+        sortKey: '', startDate, dueDate, priority: checkPriority(input.priority), values: {}, createdAt: now(), updatedAt: now(), deleted: false,
       };
       place(rows, r, input.position ?? { kind: 'top' }, (x) => x.columnId === col.id);
       return view(r);
@@ -888,8 +962,10 @@ function handle(cmd: string, a: Args): unknown {
       const startDate = p.startDate !== undefined ? parseDate('Start date', p.startDate) : r.startDate;
       const dueDate = p.dueDate !== undefined ? parseDate('Due date', p.dueDate) : r.dueDate;
       checkOrder(startDate, dueDate);
+      const priority = p.priority !== undefined ? checkPriority(p.priority) : r.priority;
       r.startDate = startDate;
       r.dueDate = dueDate;
+      r.priority = priority;
       if (p.title !== undefined) r.title = p.title;
       if (p.taskType !== undefined) r.typeId = p.taskType ? (findType(p.taskType)?.id ?? null) : null;
       if (p.source !== undefined) r.source = p.source;

@@ -17,10 +17,13 @@ export const people: Person[] = [
 ];
 
 const base = {
+  // The personal board of the signed-in account (the local profile's tasks never name their board).
+  projectId: 'w-me',
   description: '',
   sortKey: 'a',
   startDate: null,
   dueDate: null,
+  priority: null,
   values: {},
   createdAt: 1_700_000_000_000,
   updatedAt: 1_700_000_000_000,
@@ -200,6 +203,8 @@ const member = (userId: string, name: string, email: string, role: ProjectMember
 export const localBoard: Project = {
   id: 'w-local',
   name: 'Personal',
+  code: '',
+  icon: '',
   personal: true,
   role: 'owner',
   ownerId: '',
@@ -215,6 +220,8 @@ export const personalBoard: Project = { ...localBoard, id: 'w-me', ownerId: 'u1'
 export const ownedProject: Project = {
   id: 'w-web',
   name: 'Website relaunch',
+  code: 'WEB',
+  icon: `emoji:${String.fromCodePoint(0x1f680)}`,
   personal: false,
   role: 'owner',
   ownerId: 'u1',
@@ -227,6 +234,8 @@ export const ownedProject: Project = {
 export const sharedProject: Project = {
   id: 'w-design',
   name: 'Nhóm thiết kế',
+  code: 'DSN',
+  icon: '',
   personal: false,
   role: 'editor',
   ownerId: 'u9',

@@ -13,6 +13,7 @@ import type {
   NotePatch,
   Position,
   Project,
+  ProjectChanges,
   ProjectsState,
   SyncStatus,
   TaskFilter,
@@ -52,6 +53,14 @@ export function resetMockApi() {
   const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
     boardListColumns: async () => clone(fx.columns),
     boardListTasks: async (filter: TaskFilter) =>
+      clone(fx.tasks).filter(
+        (t) =>
+          (!filter.taskType || t.typeId === filter.taskType) &&
+          (!filter.assignee || t.assignees.some((p) => p.id === filter.assignee)) &&
+          (!filter.text || t.title.toLowerCase().includes(filter.text.toLowerCase())),
+      ),
+    // My Board: the fixtures' tasks are all on one board.
+    boardListAllTasks: async (filter: TaskFilter) =>
       clone(fx.tasks).filter(
         (t) =>
           (!filter.taskType || t.typeId === filter.taskType) &&
@@ -193,16 +202,23 @@ export function resetMockApi() {
       if (!p) throw { code: 'not_found', message: 'No board with that id.' };
       return { ...clone(p), current: true };
     },
-    projectsCreate: async (name: string): Promise<Project> => ({
+    projectsCreate: async (name: string, code: string, icon?: string): Promise<Project> => ({
       ...clone(fx.ownedProject),
       id: 'w-new',
       name,
+      code: code.toUpperCase(),
+      icon: icon ?? '',
       members: [clone(fx.ownedProject.members[0])],
       invites: [],
       registered: false,
       current: false,
     }),
     projectsRename: async (project: string, name: string) => ({ ...clone(fx.accountBoards().find((p) => p.id === project)!), name }),
+    projectsUpdate: async (project: string, changes: ProjectChanges) => ({
+      ...clone(fx.accountBoards().find((p) => p.id === project)!),
+      ...changes,
+      ...(changes.code ? { code: changes.code.toUpperCase() } : {}),
+    }),
     projectsDelete: async () => null,
     projectsInvite: async (_project: string, email: string) => ({ email, invitedAt: Date.now() }),
     projectsCancelInvite: async () => null,
@@ -220,7 +236,7 @@ export function resetMockApi() {
   };
   const names: (keyof Api)[] = [
     'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
-    'boardListTasks', 'boardGetTask', 'boardCreateTask', 'boardUpdateTask', 'boardMoveTask', 'boardDeleteTask', 'boardRestoreTask',
+    'boardListTasks', 'boardListAllTasks', 'boardGetTask', 'boardCreateTask', 'boardUpdateTask', 'boardMoveTask', 'boardDeleteTask', 'boardRestoreTask',
     'boardPurgeTask', 'boardListTrash', 'boardEmptyTrash', 'boardListTypes', 'boardCreateType', 'boardUpdateType', 'boardDeleteType',
     'boardListPeople', 'boardListSources',
     'boardListFields', 'boardCreateField', 'boardUpdateField', 'boardMoveField', 'boardDeleteField', 'boardRestoreField',
@@ -232,7 +248,7 @@ export function resetMockApi() {
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
     'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
     'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',
-    'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename',
+    'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename', 'projectsUpdate',
     'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',
     'projectsJoin', 'projectsDecline', 'onProjectsChanged',
     'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue',

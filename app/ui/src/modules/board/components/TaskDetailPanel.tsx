@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api, errorMessage, type Task, type TaskPatch } from '@/lib/api';
+import { api, errorMessage, PRIORITIES, type Priority, type Task, type TaskPatch } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { dateLocale } from '@/lib/i18n';
 import { asUrl } from '@/lib/sketch';
@@ -8,15 +8,15 @@ import { toast } from '@/stores/toasts';
 import { useAccount } from '@/stores/account';
 import { useProjects } from '@/stores/projects';
 import { Button } from '@/components/ui/Button';
-import { FieldRow, Select, TextInput } from '@/components/ui/Field';
+import { Select, TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
 import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
-import { useBoard } from '../store';
+import { sourcesOf, typesOf, useBoard } from '../store';
 import { AssigneesInput } from './AssigneesInput';
 import { TaskUpdates } from './TaskUpdates';
 import { DateInput } from './DateInput';
-import { TaskProperties } from './TaskProperties';
+import { PropertyRow, TaskProperties } from './TaskProperties';
 import { useDraft } from '../hooks/useDraft';
 import { MoveToProjectDialog } from './MoveToProjectDialog';
 
@@ -42,7 +42,8 @@ interface Sheet {
 }
 
 /**
- * Right-side panel: edit every field, autosave on blur, delete to trash. Escape or a press outside it closes it (a
+ * Right-side panel: the title, then every property as a "label | value" row (built-in ones, then the board's custom
+ * fields), the description and the updates; Move to project and Move to trash stay at its foot. Autosave on blur. Escape or a press outside it closes it (a
  * press on a card opens that card instead); picking another task slides the old sheet out, then the new one in.
  */
 export function TaskDetailPanel() {
@@ -165,15 +166,13 @@ export function TaskDetailPanel() {
 }
 
 function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
-  const columns = useBoard((s) => s.columns);
-  const types = useBoard((s) => s.types);
-  const sources = useBoard((s) => s.sources);
+  const types = useBoard((s) => typesOf(s, task.projectId));
+  const sources = useBoard((s) => sourcesOf(s, task.projectId));
   const updateTask = useBoard((s) => s.updateTask);
-  const moveTaskToColumn = useBoard((s) => s.moveTaskToColumn);
   const deleteTask = useBoard((s) => s.deleteTask);
-  // Another board to move it to: projects need an account, and there must be a board besides this one.
+  // Another board to move it to: projects need an account, and there must be a board besides the task's own.
   const signedIn = useAccount((s) => s.status?.profile === 'account');
-  const otherBoards = useProjects((s) => s.projects.length > 1);
+  const otherBoards = useProjects((s) => s.projects.some((p) => p.id !== task.projectId));
   const canMove = signedIn && otherBoards;
   const [moving, setMoving] = useState(false);
   const title = useDraft(task.title);
@@ -187,10 +186,11 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-6 pt-2">
-      <FieldRow label={S.task.title} htmlFor="task-title">
+    <>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 pt-1">
         <TextInput
           id="task-title"
+          aria-label={S.task.title}
           strong
           value={title.draft}
           onFocus={() => title.setFocused(true)}
@@ -203,118 +203,120 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
             else if (v !== task.title) save({ title: v });
           }}
         />
-      </FieldRow>
 
-      <div className="grid grid-cols-2 gap-4">
-        <FieldRow label={S.task.type} htmlFor="task-type">
-          <Select
-            id="task-type"
-            value={task.typeId ?? ''}
-            onChange={(e) => {
-              if (e.target.value !== (task.typeId ?? '')) save({ taskType: e.target.value });
-            }}
-          >
-            <option value="">{S.task.noType}</option>
-            {types.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </Select>
-        </FieldRow>
-        <FieldRow label={S.task.column} htmlFor="task-column">
-          <Select id="task-column" value={task.columnId} onChange={(e) => void moveTaskToColumn(task.id, e.target.value)}>
-            {columns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </FieldRow>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <FieldRow label={S.task.startDate} htmlFor="task-start">
-          <DateInput id="task-start" value={task.startDate} max={task.dueDate ?? undefined} onSave={(startDate) => saveDate({ startDate })} />
-        </FieldRow>
-        <FieldRow label={S.task.dueDate} htmlFor="task-due">
-          <DateInput id="task-due" value={task.dueDate} min={task.startDate ?? undefined} onSave={(dueDate) => saveDate({ dueDate })} />
-        </FieldRow>
-      </div>
-
-      <TaskProperties task={task} />
-
-      <FieldRow label={S.task.source} htmlFor="task-source">
-        <div className="flex items-center gap-2">
-          <TextInput
-            id="task-source"
-            list="task-source-suggestions"
-            value={source.draft}
-            placeholder={S.task.sourcePlaceholder}
-            onFocus={() => source.setFocused(true)}
-            onChange={(e) => source.setDraft(e.target.value)}
-            onKeyDown={blurOnEnter}
-            onBlur={() => {
-              source.setFocused(false);
-              const v = source.draft.trim();
-              if (v !== task.source) save({ source: v });
-            }}
-          />
-          {url && (
-            <Button
-              variant="quiet"
-              aria-label={S.task.openSource}
-              title={url.href}
-              onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
+        <section aria-label={S.task.details} className="flex flex-col gap-1">
+          <PropertyRow icon="select" label={S.task.type} htmlFor="task-type">
+            <Select
+              id="task-type"
+              value={task.typeId ?? ''}
+              onChange={(e) => {
+                if (e.target.value !== (task.typeId ?? '')) save({ taskType: e.target.value });
+              }}
             >
-              <Icon name="external" />
-            </Button>
-          )}
+              <option value="">{S.task.noType}</option>
+              {types.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          </PropertyRow>
+          <PropertyRow icon="flag" label={S.task.priority} htmlFor="task-priority">
+            <Select
+              id="task-priority"
+              value={task.priority ?? ''}
+              onChange={(e) => {
+                const v = e.target.value as Priority | '';
+                if (v !== (task.priority ?? '')) save({ priority: v });
+              }}
+            >
+              <option value="">{S.task.noPriority}</option>
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {S.task.priorities[p]}
+                </option>
+              ))}
+            </Select>
+          </PropertyRow>
+          <PropertyRow icon="calendar" label={S.task.startDate} htmlFor="task-start">
+            <DateInput id="task-start" value={task.startDate} max={task.dueDate ?? undefined} onSave={(startDate) => saveDate({ startDate })} />
+          </PropertyRow>
+          <PropertyRow icon="calendar" label={S.task.dueDate} htmlFor="task-due">
+            <DateInput id="task-due" value={task.dueDate} min={task.startDate ?? undefined} onSave={(dueDate) => saveDate({ dueDate })} />
+          </PropertyRow>
+          <PropertyRow icon="people" label={S.task.assignees} htmlFor="task-assignees">
+            <AssigneesInput projectId={task.projectId} value={task.assignees} onChange={(names) => save({ assignees: names })} />
+          </PropertyRow>
+          <PropertyRow icon="link" label={S.task.source} htmlFor="task-source">
+            <div className="flex items-center gap-2">
+              <TextInput
+                id="task-source"
+                list="task-source-suggestions"
+                value={source.draft}
+                placeholder={S.task.sourcePlaceholder}
+                onFocus={() => source.setFocused(true)}
+                onChange={(e) => source.setDraft(e.target.value)}
+                onKeyDown={blurOnEnter}
+                onBlur={() => {
+                  source.setFocused(false);
+                  const v = source.draft.trim();
+                  if (v !== task.source) save({ source: v });
+                }}
+              />
+              {url && (
+                <Button
+                  variant="quiet"
+                  aria-label={S.task.openSource}
+                  title={url.href}
+                  onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
+                >
+                  <Icon name="external" />
+                </Button>
+              )}
+            </div>
+            <datalist id="task-source-suggestions">
+              {sources.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          </PropertyRow>
+          <TaskProperties task={task} />
+        </section>
+
+        <div>
+          <p className="field-label" id="task-description-label">
+            {S.task.description}
+          </p>
+          <MarkdownEditor
+            label={S.task.description}
+            value={task.description}
+            placeholder={S.task.descriptionEmpty}
+            onSave={(description) => save({ description })}
+          />
         </div>
-        <datalist id="task-source-suggestions">
-          {sources.map((s) => (
-            <option key={s} value={s} />
-          ))}
-        </datalist>
-      </FieldRow>
 
-      <AssigneesInput value={task.assignees} onChange={(names) => save({ assignees: names })} />
+        <TaskUpdates taskId={task.id} />
 
-      <div>
-        <p className="field-label" id="task-description-label">
-          {S.task.description}
+        <p className="wd-text-caption text-ink-muted">
+          {S.task.created} {fmt(task.createdAt)} · {S.task.updated} {fmt(task.updatedAt)}
         </p>
-        <MarkdownEditor
-          label={S.task.description}
-          value={task.description}
-          placeholder={S.task.descriptionEmpty}
-          onSave={(description) => save({ description })}
-        />
       </div>
 
-      <TaskUpdates taskId={task.id} />
-
-      <div className="mt-auto flex items-end justify-between gap-3 pt-4">
-        <p className="wd-text-caption text-ink-muted">
-          {S.task.created} {fmt(task.createdAt)}
-          <br />
-          {S.task.updated} {fmt(task.updatedAt)}
-        </p>
-        <div className="flex flex-wrap justify-end gap-3">
-          {canMove && <Button onClick={() => setMoving(true)}>{S.projects.moveToProject}</Button>}
-          <Button
-            variant="danger"
-            onClick={() => {
-              void deleteTask(task.id);
-              onClose();
-            }}
-          >
-            <Icon name="trash" className="size-4" />
-            {S.task.delete}
-          </Button>
-        </div>
+      {/* Always in sight, whatever the panel is scrolled to. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t-thin border-dashed border-ink-faint px-5 py-3">
+        {canMove && <Button onClick={() => setMoving(true)}>{S.projects.moveToProject}</Button>}
+        <Button
+          variant="danger"
+          onClick={() => {
+            void deleteTask(task.id);
+            onClose();
+          }}
+        >
+          <Icon name="trash" className="size-4" />
+          {S.task.delete}
+        </Button>
       </div>
       {moving && <MoveToProjectDialog task={task} onClose={() => setMoving(false)} />}
-    </div>
+    </>
   );
 }

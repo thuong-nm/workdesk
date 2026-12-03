@@ -1,15 +1,15 @@
 // How the cards inside each column are ordered (the sort control in the board header). Pure and unit-tested.
 // The choice belongs to this computer, not to an account, so it lives in localStorage (like the theme).
-import type { Field, Task } from '@/lib/api';
+import { PRIORITIES, type Field, type Task } from '@/lib/api';
 import { SORTABLE_KINDS, isEmptyValue, valueOf } from './fields';
 
 /** The built-in sorts. */
-export type BoardSort = 'due' | 'title' | 'created' | 'updated' | 'manual';
+export type BoardSort = 'due' | 'title' | 'created' | 'updated' | 'priority' | 'manual';
 /** Sort by a custom field (`field:<id>`). */
 export type FieldSort = `field:${string}`;
 export type SortChoice = BoardSort | FieldSort;
 /** In the order the sort control lists them (custom fields follow). `manual` = drag order (`sortKey`). */
-export const BOARD_SORTS: readonly BoardSort[] = ['due', 'title', 'created', 'updated', 'manual'];
+export const BOARD_SORTS: readonly BoardSort[] = ['due', 'title', 'created', 'updated', 'priority', 'manual'];
 export const DEFAULT_SORT: BoardSort = 'due';
 export const SORT_STORAGE_KEY = 'workdesk.board.sort';
 
@@ -53,13 +53,19 @@ const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** Vietnamese-aware, ignoring case and accents ("anh" = "Ánh"). */
 const titles = new Intl.Collator('vi', { sensitivity: 'base' });
 
+/** Tasks with a due date first, soonest first; then the others, most recently updated first. */
+const byDue = (a: Task, b: Task) => {
+  if (a.dueDate && b.dueDate) return cmp(a.dueDate, b.dueDate);
+  if (a.dueDate || b.dueDate) return a.dueDate ? -1 : 1;
+  return b.updatedAt - a.updatedAt;
+};
+/** Most urgent first; no priority last. */
+const rank = (t: Task) => (t.priority ? PRIORITIES.indexOf(t.priority) : PRIORITIES.length);
+
 const ORDER: Record<Exclude<BoardSort, 'manual'>, (a: Task, b: Task) => number> = {
-  // Tasks with a due date first, soonest first; then the others, most recently updated first.
-  due: (a, b) => {
-    if (a.dueDate && b.dueDate) return cmp(a.dueDate, b.dueDate);
-    if (a.dueDate || b.dueDate) return a.dueDate ? -1 : 1;
-    return b.updatedAt - a.updatedAt;
-  },
+  due: byDue,
+  // Most urgent first, then as by due date.
+  priority: (a, b) => rank(a) - rank(b) || byDue(a, b),
   title: (a, b) => titles.compare(a.title, b.title),
   created: (a, b) => b.createdAt - a.createdAt,
   updated: (a, b) => b.updatedAt - a.updatedAt,

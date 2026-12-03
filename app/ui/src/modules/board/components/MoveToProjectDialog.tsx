@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/Button';
 import { FieldRow, Select } from '@/components/ui/Field';
 import { useBoard } from '../store';
 
-/** "Move to project…" (task panel): pick another board; a copy goes there and the original to this board's trash. */
+/** "Move to project…" (task panel): pick another board; a copy goes there and the original to its board's trash. */
 export function MoveToProjectDialog({ task, onClose }: { task: Task; onClose: () => void }) {
-  const targets = useProjects((s) => s.projects).filter((p) => !p.current);
+  const targets = useProjects((s) => s.projects).filter((p) => p.id !== task.projectId);
   const moveTaskToProject = useBoard((s) => s.moveTaskToProject);
   const [target, setTarget] = useState(targets[0]?.id ?? '');
   const [error, setError] = useState<string | null>(null);

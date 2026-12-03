@@ -2,7 +2,7 @@
 // store: the board follows `currentProject` (modules/board/store.ts subscribes), and anything that shows invitations
 // reads them here. `workdesk://projects-changed` arrives through `apply` (App.tsx).
 import { create } from 'zustand';
-import { api, toApiError, type Invitation, type Project, type ProjectsState } from '@/lib/api';
+import { api, toApiError, type Invitation, type Project, type ProjectChanges, type ProjectsState } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { toast } from './toasts';
 
@@ -31,9 +31,11 @@ interface ProjectsStore {
   switchTo: (id: string) => Promise<boolean>;
 
   // The rest resolve with the error to show (the command's own sentence, D3), or null when done.
-  /** Creates the project and opens it. */
-  create: (name: string) => Promise<string | null>;
+  /** Creates the project and opens it. `code` is required; `icon` as in `Project.icon` ("" = none). */
+  create: (name: string, code: string, icon?: string) => Promise<string | null>;
   rename: (id: string, name: string) => Promise<string | null>;
+  /** Changes the name, code and/or icon (owner only). */
+  update: (id: string, changes: ProjectChanges) => Promise<string | null>;
   invite: (id: string, email: string) => Promise<string | null>;
   cancelInvite: (id: string, email: string) => Promise<string | null>;
   removeMember: (id: string, userId: string) => Promise<string | null>;
@@ -167,9 +169,9 @@ export const useProjects = create<ProjectsStore>((set, get) => {
       }
     },
 
-    create: async (name) => {
+    create: async (name, code, icon) => {
       try {
-        const p = await api.projectsCreate(name);
+        const p = await (icon ? api.projectsCreate(name, code, icon) : api.projectsCreate(name, code));
         replace({ ...p, current: false });
         await get().switchTo(p.id);
         return null;
@@ -182,6 +184,16 @@ export const useProjects = create<ProjectsStore>((set, get) => {
       try {
         // Which board is current is this device's business: keep it as it is here.
         const p = await api.projectsRename(id, name);
+        replace({ ...p, current: currentProject(get())?.id === p.id });
+        return null;
+      } catch (e) {
+        return projectErrorMessage(e);
+      }
+    },
+
+    update: async (id, changes) => {
+      try {
+        const p = await api.projectsUpdate(id, changes);
         replace({ ...p, current: currentProject(get())?.id === p.id });
         return null;
       } catch (e) {

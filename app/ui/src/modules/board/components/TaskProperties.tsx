@@ -1,17 +1,16 @@
-import { useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { api, errorMessage, type Field, type FieldValue, type Task } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { ROLE_MARK, asUrl } from '@/lib/sketch';
 import { S } from '@/lib/strings';
 import { toast } from '@/stores/toasts';
-import { useApp } from '@/stores/app';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/Field';
 import { Popover } from '@/components/ui/Popover';
 import { TypeBadge } from '@/components/ui/Marks';
-import { Icon } from '@/components/sketch/Icon';
+import { Icon, type IconName } from '@/components/sketch/Icon';
 import { RoughCheckbox } from '@/components/sketch/rough';
-import { useBoard } from '../store';
+import { fieldsOf, useBoard } from '../store';
 import { useDraft } from '../hooks/useDraft';
 import { KIND_ICON, optionOf, valueOf } from '../fields';
 import { DateInput } from './DateInput';
@@ -199,14 +198,36 @@ const EDITORS: Record<Field['kind'], (p: ValueProps) => ReactElement> = {
   date: DateValue,
 };
 
+/** One property of the task panel, Notion-like: icon + name on the left, the value on the right. */
+export function PropertyRow({ icon, label, htmlFor, labelId, children }: {
+  icon: IconName;
+  label: string;
+  /** The control the label names (none for a group, e.g. a multi-select: it points at `labelId` instead). */
+  htmlFor?: string;
+  labelId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <label id={labelId} htmlFor={htmlFor} className="flex min-h-control-sm w-32 shrink-0 items-center gap-2 text-ink-muted">
+        <Icon name={icon} className="size-4 shrink-0" />
+        <span className="wd-text-body truncate" title={label}>
+          {label}
+        </span>
+      </label>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
 /**
- * The task's custom fields as Notion-like rows: kind icon + name on the left, the value on the right, each saved on
- * its own. "Add field" leads to Settings → Board → Fields.
+ * The task's custom fields (its own board's) as property rows, each saved on its own. Fields are added and changed in
+ * Settings → Board → Fields.
  */
 export function TaskProperties({ task }: { task: Task }) {
-  const fields = useBoard((s) => s.fields);
+  const fields = useBoard((s) => fieldsOf(s, task.projectId));
   const setFieldValue = useBoard((s) => s.setFieldValue);
-  const setView = useApp((s) => s.setView);
+  if (fields.length === 0) return null;
   return (
     <section aria-label={S.fields.title} className="flex flex-col gap-1">
       {fields.map((f) => {
@@ -214,27 +235,11 @@ export function TaskProperties({ task }: { task: Task }) {
         const labelId = `${id}-label`;
         const Editor = EDITORS[f.kind];
         return (
-          <div key={f.id} className="flex items-start gap-3">
-            <label id={labelId} htmlFor={f.kind === 'multi_select' ? undefined : id} className="flex min-h-control-sm w-40 shrink-0 items-center gap-2 text-ink-muted">
-              <Icon name={KIND_ICON[f.kind]} className="size-4 shrink-0" />
-              <span className="wd-text-body truncate" title={f.name}>
-                {f.name}
-              </span>
-            </label>
-            <div className="min-w-0 flex-1">
-              <Editor id={id} labelId={labelId} field={f} value={valueOf(task, f.id)} save={(v) => setFieldValue(task.id, f.id, v)} />
-            </div>
-          </div>
+          <PropertyRow key={f.id} icon={KIND_ICON[f.kind]} label={f.name} labelId={labelId} htmlFor={f.kind === 'multi_select' ? undefined : id}>
+            <Editor id={id} labelId={labelId} field={f} value={valueOf(task, f.id)} save={(v) => setFieldValue(task.id, f.id, v)} />
+          </PropertyRow>
         );
       })}
-      <button
-        type="button"
-        className="btn-quiet wd-text-label mt-1 self-start px-2 text-ink-muted hover:text-ink"
-        onClick={() => setView({ kind: 'settings', section: 'fields' })}
-      >
-        <Icon name="plus" className="size-4" />
-        {S.fields.addField}
-      </button>
     </section>
   );
 }

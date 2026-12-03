@@ -2,16 +2,17 @@ import { useState, type KeyboardEvent } from 'react';
 import type { Person } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { Icon } from '@/components/sketch/Icon';
-import { useBoard } from '../store';
+import { peopleOf, useBoard } from '../store';
 
 const same = (a: string, b: string) => a.normalize('NFC').toLocaleLowerCase('vi') === b.normalize('NFC').toLocaleLowerCase('vi');
 
 /**
- * Assignees as chips. Typing a name and pressing Enter (or comma, or leaving the field) adds it — an unknown name
- * creates the person. Backspace in the empty field removes the last chip. Saves as a list of names (replaces).
+ * Assignees as chips (the input is `#task-assignees`, which the caller labels). Typing a name and pressing Enter (or
+ * comma, or leaving the field) adds it — an unknown name creates the person on the task's board. Backspace in the empty
+ * field removes the last chip. Saves as a list of names (replaces).
  */
-export function AssigneesInput({ value, onChange }: { value: Person[]; onChange: (names: string[]) => void }) {
-  const people = useBoard((s) => s.people);
+export function AssigneesInput({ projectId, value, onChange }: { projectId: string; value: Person[]; onChange: (names: string[]) => void }) {
+  const people = useBoard((s) => peopleOf(s, projectId));
   const [text, setText] = useState('');
   const names = value.map((p) => p.name);
   const suggestions = people.filter((p) => !names.some((n) => same(n, p.name)));
@@ -37,9 +38,6 @@ export function AssigneesInput({ value, onChange }: { value: Person[]; onChange:
 
   return (
     <div>
-      <label htmlFor="task-assignees" className="field-label">
-        {S.task.assignees}
-      </label>
       <div className="flex flex-wrap items-center gap-2">
         {value.map((p) => (
           <span key={p.id} className="wd-text-body inline-flex items-center gap-1 rounded-swash border-thin border-ink bg-surface py-half pl-2 pr-half">

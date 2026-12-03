@@ -33,8 +33,13 @@ export interface Person {
   id: string;
   name: string;
 }
+/** A task's priority, most urgent first; null = none. */
+export type Priority = 'urgent' | 'high' | 'medium' | 'low';
+export const PRIORITIES: readonly Priority[] = ['urgent', 'high', 'medium', 'low'];
 export interface Task {
   id: string;
+  /** The board it is on: the personal board's id or a project's. */
+  projectId: string;
   title: string;
   columnId: string;
   columnName: string;
@@ -50,6 +55,7 @@ export interface Task {
   startDate: string | null;
   /** Calendar date `YYYY-MM-DD`; null = not set. Never before `startDate`. */
   dueDate: string | null;
+  priority: Priority | null;
   /** Custom field values by field id: active fields only, never null (a missing key = empty). */
   values: Record<string, FieldValue>;
   createdAt: number;
@@ -74,6 +80,8 @@ export interface NewTask {
   startDate?: string;
   /** `YYYY-MM-DD`; missing or "" = not set. Not before the start date. */
   dueDate?: string;
+  /** Missing or "" = none. */
+  priority?: Priority | '';
 }
 export interface TaskPatch {
   title?: string;
@@ -87,6 +95,8 @@ export interface TaskPatch {
   startDate?: string;
   /** `YYYY-MM-DD`; "" clears it. */
   dueDate?: string;
+  /** "" clears it. */
+  priority?: Priority | '';
 }
 /** Kind of a custom task field (like a Notion property). */
 export type FieldKind = 'text' | 'number' | 'select' | 'multi_select' | 'date' | 'checkbox' | 'url';
@@ -144,8 +154,11 @@ export interface TaskFilter {
   column?: string;
   assignee?: string;
   taskType?: string;
+  priority?: Priority;
   text?: string;
   limit?: number;
+  /** `boardListAllTasks` only: the boards to list (ids); missing or [] = every board. */
+  projects?: string[];
 }
 /** A Markdown note (Notes module). */
 export interface Note {
@@ -288,6 +301,10 @@ export interface Project {
   /** Its workspace id. */
   id: string;
   name: string;
+  /** Short code, upper case (e.g. "WEB"); "" = none (the personal board, a project from before codes). */
+  code: string;
+  /** "emoji:<emoji>", a `data:image/…;base64,…` URL, or "" = none. */
+  icon: string;
   /** The personal board: can't be shared, renamed, deleted or left. */
   personal: boolean;
   /** This account's role ('owner' for the personal board). */
@@ -304,6 +321,13 @@ export interface Project {
   current: boolean;
 }
 /** An invitation to this account, as of the last sync (so it shows offline). */
+/** A change of a project's settings (`projectsUpdate`): what is missing stays as it is. */
+export interface ProjectChanges {
+  name?: string;
+  code?: string;
+  /** "" removes the icon. */
+  icon?: string;
+}
 export interface Invitation {
   projectId: string;
   projectName: string;
@@ -393,6 +417,12 @@ export function nfc<T>(value: T): T {
   return value;
 }
 
+/** `args` with `project` when one is given (a command then works on that board instead of the current one). */
+function withProject(args: Record<string, unknown>, project: string | undefined): Record<string, unknown> | undefined {
+  if (project) return { ...args, project };
+  return Object.keys(args).length ? args : undefined;
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return nfc(await invoke<T>(cmd, args ? nfc(args) : undefined));
@@ -417,7 +447,8 @@ async function dialog<T>(run: () => Promise<T>): Promise<T> {
 
 export const api = {
   // Board — columns
-  boardListColumns: () => call<Column[]>('board_list_columns'),
+  /** `project`: another board than the current one (My Board acting on a project's task). */
+  boardListColumns: (project?: string) => call<Column[]>('board_list_columns', withProject({}, project)),
   boardCreateColumn: (name: string, color?: Color, position?: Position) =>
     call<Column>('board_create_column', { name, color, position }),
   boardRenameColumn: (column: string, name: string) => call<Column>('board_rename_column', { column, name }),
@@ -430,12 +461,16 @@ export const api = {
 
   // Board — tasks
   boardListTasks: (filter: TaskFilter) => call<Task[]>('board_list_tasks', { filter }),
-  boardGetTask: (task: string) => call<Task>('board_get_task', { task }),
+  /** My Board: the tasks of every board (`filter.projects` narrows it); column, type and person match by name. */
+  boardListAllTasks: (filter: TaskFilter) => call<Task[]>('board_list_all_tasks', { filter }),
+  // `project` (optional, last): the task's board when it is not the current one (My Board).
+  boardGetTask: (task: string, project?: string) => call<Task>('board_get_task', withProject({ task }, project)),
   boardCreateTask: (input: NewTask) => call<Task>('board_create_task', { input }),
-  boardUpdateTask: (task: string, patch: TaskPatch) => call<Task>('board_update_task', { task, patch }),
-  boardMoveTask: (task: string, column: string | null, position: Position) =>
-    call<Task>('board_move_task', { task, column, position }),
-  boardDeleteTask: (task: string) => call<Task>('board_delete_task', { task }),
+  boardUpdateTask: (task: string, patch: TaskPatch, project?: string) =>
+    call<Task>('board_update_task', withProject({ task, patch }, project)),
+  boardMoveTask: (task: string, column: string | null, position: Position, project?: string) =>
+    call<Task>('board_move_task', withProject({ task, column, position }, project)),
+  boardDeleteTask: (task: string, project?: string) => call<Task>('board_delete_task', withProject({ task }, project)),
   /** `project`: the board the task is in (`TrashedTask.board.id`); omitted = the current board. */
   boardRestoreTask: (task: string, project?: string) =>
     call<Task>('board_restore_task', project ? { task, project } : { task }),
@@ -448,17 +483,18 @@ export const api = {
   boardListTrashAll: () => call<TrashedTask[]>('board_list_trash_all'),
 
   // Board — types, people, sources
-  boardListTypes: () => call<TaskType[]>('board_list_types'),
+  boardListTypes: (project?: string) => call<TaskType[]>('board_list_types', withProject({}, project)),
   boardCreateType: (name: string, color?: Color) => call<TaskType>('board_create_type', { name, color }),
   boardUpdateType: (taskType: string, changes: { name?: string; color?: Color }) =>
     call<TaskType>('board_update_type', { taskType, ...changes }),
   boardDeleteType: (taskType: string) => call<number>('board_delete_type', { taskType }),
-  boardListPeople: () => call<Person[]>('board_list_people'),
-  boardListSources: () => call<string[]>('board_list_sources'),
+  boardListPeople: (project?: string) => call<Person[]>('board_list_people', withProject({}, project)),
+  boardListSources: (project?: string) => call<string[]>('board_list_sources', withProject({}, project)),
 
   // Board — custom fields
   /** In order; `includeDeleted` adds the soft-deleted ones (`deleted: true`). */
-  boardListFields: (includeDeleted = false) => call<Field[]>('board_list_fields', { includeDeleted }),
+  boardListFields: (includeDeleted = false, project?: string) =>
+    call<Field[]>('board_list_fields', withProject({ includeDeleted }, project)),
   boardCreateField: (input: NewField) => call<Field>('board_create_field', { input }),
   boardUpdateField: (field: string, changes: FieldChanges) => call<Field>('board_update_field', { field, changes }),
   boardMoveField: (field: string, position: Position) => call<Field>('board_move_field', { field, position }),
@@ -466,22 +502,29 @@ export const api = {
   boardDeleteField: (field: string) => call<unknown>('board_delete_field', { field }),
   boardRestoreField: (field: string) => call<unknown>('board_restore_field', { field }),
   /** Resolves with the stored value (null = empty). */
-  boardSetFieldValue: (task: string, field: string, value: FieldValue) =>
-    call<FieldValue>('board_set_field_value', { task, field, value }),
+  boardSetFieldValue: (task: string, field: string, value: FieldValue, project?: string) =>
+    call<FieldValue>('board_set_field_value', withProject({ task, field, value }, project)),
 
   // Board — task updates (timeline)
   /** Newest `at` first, then newest `createdAt`. */
-  boardListTaskUpdates: (task: string) => call<TaskUpdate[]>('board_list_task_updates', { task }),
+  boardListTaskUpdates: (task: string, project?: string) =>
+    call<TaskUpdate[]>('board_list_task_updates', withProject({ task }, project)),
   /** `at` defaults to now. */
-  boardAddTaskUpdate: (task: string, text: string, at?: number) =>
-    call<TaskUpdate>('board_add_task_update', at === undefined ? { task, text } : { task, at, text }),
-  boardUpdateTaskUpdate: (update: string, changes: { at?: number; text?: string }) =>
-    call<TaskUpdate>('board_update_task_update', { update, ...changes }),
+  boardAddTaskUpdate: (task: string, text: string, at?: number, project?: string) =>
+    call<TaskUpdate>('board_add_task_update', withProject(at === undefined ? { task, text } : { task, at, text }, project)),
+  boardUpdateTaskUpdate: (update: string, changes: { at?: number; text?: string }, project?: string) =>
+    call<TaskUpdate>('board_update_task_update', withProject({ update, ...changes }, project)),
   /** Soft delete (`boardRestoreTaskUpdate` brings it back). */
-  boardDeleteTaskUpdate: (update: string) => call<null>('board_delete_task_update', { update }),
-  boardRestoreTaskUpdate: (update: string) => call<TaskUpdate>('board_restore_task_update', { update }),
-  /** Copies the task into another board (`project`: its id) and moves the original to this board's trash. Resolves with the new task. */
-  boardMoveTaskToProject: (task: string, project: string) => call<Task>('board_move_task_to_project', { task, project }),
+  boardDeleteTaskUpdate: (update: string, project?: string) =>
+    call<null>('board_delete_task_update', withProject({ update }, project)),
+  boardRestoreTaskUpdate: (update: string, project?: string) =>
+    call<TaskUpdate>('board_restore_task_update', withProject({ update }, project)),
+  /**
+   * Copies the task into another board (`project`: its id) and moves the original to its board's trash (`from`: that
+   * board, when it is not the current one). Resolves with the new task.
+   */
+  boardMoveTaskToProject: (task: string, project: string, from?: string) =>
+    call<Task>('board_move_task_to_project', from ? { task, project, from } : { task, project }),
 
   // Projects (shared boards). Membership commands need the server (`offline` otherwise); their result arrives with
   // the sync that follows, as `workdesk://projects-changed`.
@@ -490,10 +533,13 @@ export const api = {
   projectsCurrent: () => call<Project>('projects_current'),
   /** The `board_*` commands work on that board from now on (kept on this device only). */
   projectsSetCurrent: (project: string) => call<Project>('projects_set_current', { project }),
-  /** Works offline (`registered: false` until the next sync). */
-  projectsCreate: (name: string) => call<Project>('projects_create', { name }),
+  /** Works offline (`registered: false` until the next sync). `code` is required; `icon` as in `Project.icon`. */
+  projectsCreate: (name: string, code: string, icon?: string) =>
+    call<Project>('projects_create', icon ? { name, code, icon } : { name, code }),
   /** Owner only. */
   projectsRename: (project: string, name: string) => call<Project>('projects_rename', { project, name }),
+  /** Owner only: the name, code and/or icon ("" removes the icon). */
+  projectsUpdate: (project: string, changes: ProjectChanges) => call<Project>('projects_update', { project, changes }),
   /** Owner only; deleted for every member. */
   projectsDelete: (project: string) => call<null>('projects_delete', { project }),
   /** Owner only. The server sends no email: the person sees it in Workdesk once signed in with that address. */
