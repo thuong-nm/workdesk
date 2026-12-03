@@ -1,0 +1,63 @@
+name: Microsoft Store package
+
+# Builds the MSIX package that is uploaded to the Microsoft Store in Partner Center (RELEASING.md → Microsoft
+# Store). The Store signs it and delivers its updates; in that build the built-in updater is off, the data folder is
+# the package's LocalState folder and Claude starts the MCP server through the app execution alias (DECISIONS
+# D66–D68).
+#
+# Runs for a release tag v* (next to the Release workflow, which it does not touch), for a push to a branch named
+# msstore/** (to try packaging changes) and by hand. The package is a workflow artifact, not a release asset: it is
+# unsigned, so people install it from the Store, not from GitHub.
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['msstore/**']
+  workflow_dispatch:
+
+concurrency:
+  group: msstore-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  msix:
+    name: Build the MSIX package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # pnpm version: "packageManager" in package.json (the action refuses a different `version` input).
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msstore
+      - run: pnpm install --frozen-lockfile
+      # tauri::generate_context!() embeds app/ui/dist at compile time, so the UI must be built before clippy.
+      - name: Build the UI (app/ui/dist)
+        run: pnpm ui:build
+      # The Linux CI never compiles the Windows-only code (workdesk_core::msix).
+      - name: Clippy (Windows)
+        run: cargo clippy -p workdesk-core -p workdesk --all-targets -- -D warnings
+      - name: Build workdesk.exe
+        working-directory: app
+        run: pnpm tauri build --no-bundle
+      - id: pack
+        name: Package (unsigned MSIX)
+        run: node scripts/pack-msix.mjs --exe target/release/workdesk.exe --out dist/msix
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Workdesk-${{ steps.pack.outputs.version }}-x64-msix
+          path: ${{ steps.pack.outputs.msix }}
+          if-no-files-found: error

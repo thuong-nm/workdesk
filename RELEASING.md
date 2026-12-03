@@ -16,6 +16,7 @@ background, and ask before restarting into it. Settings → About → **Check fo
 | Windows 10/11 x64 | `Workdesk-windows-x64-setup.exe` (NSIS) | yes (passive installer, closes and reopens Workdesk) |
 | macOS (Apple Silicon + Intel) | `Workdesk-macos-universal.dmg` | yes (`.app.tar.gz`) |
 | Linux x86_64 | `Workdesk-linux-x86_64.AppImage` | yes (the AppImage file is replaced) |
+| Windows 10/11 x64, Microsoft Store | `Workdesk-<version>-x64.msix`, uploaded in Partner Center | no: the Store updates it ([Microsoft Store](#microsoft-store-msix)) |
 
 Every asset of a release names its platform, with no version in the name:
 
@@ -175,6 +176,92 @@ Do this once after the first release, and again after any change to the updater,
 the installed binary. On Windows the NSIS updater closes running Workdesk processes, including the MCP server, so
 the files can be replaced; Claude reconnects to the MCP server when it is restarted (or restart Claude). On macOS
 and Linux the running MCP process keeps the old binary until it is restarted.
+
+## Microsoft Store (MSIX)
+
+The Store gets its own Windows build: an **unsigned MSIX** package that Microsoft signs after certification and
+then keeps up to date on every computer that installed it from the Store. Compared with the NSIS installer
+(DECISIONS D66–D68):
+
+- the built-in updater is off (Settings → About: "The Microsoft Store keeps this copy of Workdesk up to date");
+- the data folder is the package's `%LOCALAPPDATA%\Packages\<package family>\LocalState`, not
+  `%APPDATA%\io.github.thuongnm.workdesk`, so the two Windows builds can sit side by side, each with its own data;
+- Claude starts the MCP server through the app execution alias
+  `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe` (Settings → MCP shows it), which survives updates.
+
+Pieces: [`app/msix/AppxManifest.xml`](app/msix/AppxManifest.xml) (identity, alias, capabilities),
+[`scripts/pack-msix.mjs`](scripts/pack-msix.mjs) (version, layout, logos rendered from `app-icon.svg`,
+`makepri` + `makeappx`) and [`.github/workflows/msstore.yml`](.github/workflows/msstore.yml), which builds the
+package for every tag `v*` next to the Release workflow (and for a push to a branch `msstore/**`, or by hand) and
+keeps it as the workflow artifact `Workdesk-<version>-x64-msix`. It is not a release asset: unsigned, it only
+installs through the Store.
+
+**Version.** An MSIX version is `major.minor.patch.0`: the first part cannot be 0, the fourth is reserved for the
+Store, and a pre-release has no MSIX form. `pack-msix.mjs` refuses such versions.
+
+### One-time setup (Partner Center)
+
+1. Create an **individual** developer account, starting at <https://storedeveloper.microsoft.com> (other entry
+   points open the older flow). Registration is free; it asks for a government ID and a selfie, and the
+   country/region cannot be changed later.
+2. Apps and games → **New product** → MSIX or PWA app → reserve the name (**Workdesk**, or another one if it is
+   taken).
+3. The product → Product management → **Product identity**: copy `Package/Identity/Name`,
+   `Package/Identity/Publisher` (`CN=…`) and `Package/Properties/PublisherDisplayName` into
+   `app/msix/AppxManifest.xml` (`Identity Name`, `Identity Publisher`, `PublisherDisplayName`); the
+   `DisplayName` elements must be the reserved name. These values are public, not secrets. Until they are in, the
+   manifest has a development identity: the package installs for testing only, and the workflow warns about it.
+4. Commit and push; the next tag (or a manual run of the workflow) builds a package the Store accepts.
+
+### Submitting a version
+
+1. Release as usual ([Release checklist](#release-checklist)). Pushing the tag also starts **Microsoft Store
+   package**.
+2. Download its artifact:
+
+   ```bash
+   gh run list --workflow msstore.yml --limit 3
+   gh run download <run id> --name Workdesk-<version>-x64-msix
+   ```
+
+3. Partner Center → the app → **Start update** (the first time: Start your submission) → Packages: upload
+   `Workdesk-<version>-x64.msix`. Keep every other section as it was unless something changed, then
+   **Submit for certification** (up to three business days).
+
+The first submission also needs:
+
+- **Pricing and availability**: Free, the markets to offer it in.
+- **Properties**: category Productivity; privacy policy URL <https://workdesk.thuongnm.info.vn/privacy>.
+- **Age ratings**: the questionnaire.
+- **Store listings** (English): description, short description, keywords and at least one screenshot of the app
+  window as a PNG of 1366×768 or larger (the website's images are wide WebP banners, so take new ones).
+- **Submission options** → restricted capability `runFullTrust`: "Workdesk is a Win32 desktop application (Tauri
+  and WebView2). It needs full trust to keep its SQLite database, store the sync token in Windows Credential
+  Manager and run its MCP server for Claude."
+
+### Trying a package before submitting it
+
+On a Windows computer with **Developer Mode** on (Settings → System → For developers), register the package from
+its folder (an `.msix` is a zip):
+
+```powershell
+Expand-Archive Workdesk-<version>-x64.msix -DestinationPath $env:TEMP\workdesk-msix
+Add-AppxPackage -Register $env:TEMP\workdesk-msix\AppxManifest.xml
+```
+
+Workdesk appears in the Start menu. Check Settings → About (the Store message), Settings → MCP (the alias path) and
+`workdesk.exe --mcp` from a terminal (it runs the MCP server on the same data). The test copy keeps its data in its
+own `LocalState` folder, so it never touches the installer build's board. Remove it with
+`Get-AppxPackage Workdesk.Development | Remove-AppxPackage` (with the real identity, use its `Identity Name`).
+
+To build a package on a Windows computer with the Windows SDK:
+
+```powershell
+cd app; pnpm tauri build --no-bundle; cd ..
+node scripts/pack-msix.mjs --exe target/release/workdesk.exe   # → dist/msix/Workdesk-<version>-x64.msix
+```
+
+On another OS, `--layout-only` stops before `makepri`/`makeappx` and leaves the folder in `dist/msix/layout`.
 
 ## Notes
 
