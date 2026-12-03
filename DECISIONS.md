@@ -646,6 +646,52 @@ it and every task's value of it (`board_purge_field`), with the shared-project w
 change: purging a field and its values was already part of protocol 3 (`docs/sync-protocol.md` → Entities). The MCP
 server still has no tool to delete a field, so it gets none to purge one.
 
+## After 1.2.0: invitation emails, links and project roles (protocol 4)
+
+**D97 — The sync server emails invitations.** Asked by the user, replacing D68's "the server sends no email". With
+`SMTP_*` set (the operator's Gmail account through an app password), inviting an address sends it one email: HTML and
+text, in the inviter's app language (`locale` in the request: en, vi, zh), naming the project, the inviter (replies go
+to them) and the role, with one button to `<PUBLIC_URL>/invite#<project id>`. The template is the app's paper look in
+inline styles (email clients ignore stylesheets), with the icon from the website. The email goes out in the
+background after the invitation commits, so a slow or failing SMTP server never fails or slows the invitation; the
+answer's `emailed` only says that one was queued. Limits keep the server from being a way to flood an address or to
+use up the mailbox's daily quota: 3 per address, 20 per inviting account, 50 for the server, each refilling slowly.
+Inviting the same address again sends the email again (the owner's "resend"), within those limits. Logs name the
+project, never an address; an SMTP failure is logged by kind and reply code only (a server's text may quote the
+address). `workdesk-server --send-test-email` checks the settings on a host. Without `SMTP_HOST` nothing changes.
+
+**D98 — Project roles: owner, manager, developer; developers only see their tasks (protocol 4).** Asked by the user,
+who chose the details: a developer changes everything on the tasks assigned to it and creates tasks (assigned to
+itself), but deletes none and can't change columns, types, people or fields; a manager does everything an editor did
+(editors become managers); only the owner manages the project and its members. "Only sees" is enforced by the server:
+a developer's pull carries other tasks and their updates and field values as **hidden** records (no data), and its
+pushes of them are refused, so neither the app nor Claude (MCP) on its computer can read them. A task is assigned to a
+member through the member's **person**, a `people` record with a deterministic id (UUID v5 of the project and
+`people/member/<user id>`) that the server writes when the member joins, so assignments need no new entity and old
+clients see an ordinary person. Visibility follows `assignees`; when they change, or a member's role does, the
+server re-numbers the affected records so the next pull shows or hides them (a pull is by sequence number and could
+not otherwise know). Hidden records remove local copies without pushing and without remembering a purge, so a task
+comes back when it is assigned again. This changes what a client must understand, so it is protocol 4 (server first);
+a version-3 developer gets `426` ("update Workdesk") rather than data it would mishandle. Roles are stored additively:
+managers keep the role `editor` and developers get `project_members.developer`, so the previous server binary still
+runs after a rollback, at the cost of reading developers as managers until it is redeployed (DEPLOY.md).
+
+**D99 — `workdesk://project/<id>` links through a page on the website.** Asked by the user: the email's link opens the
+project when Workdesk is installed and goes to the download otherwise. An email can't know what is installed, so it
+links to `https://workdesk.thuongnm.info.vn/invite#<id>`, a static page that asks the browser to open
+`workdesk://project/<id>` and goes on to `/#download` when the page is still in front 2.5 s later (the app, or the
+browser's "Open Workdesk?" prompt, takes the focus). The id stays in the fragment, which no server sees. Firefox
+shows an error page for an unknown scheme and the site's CSP allows no frame to try it in, so there the page only
+offers both buttons. The app registers the scheme with Tauri's deep-link plugin (installers on Windows and macOS, at
+start for the AppImage, a `windows.protocol` extension in the Store package) and runs as a single instance in release
+builds, so a link reaches the running app, which comes to the front. Opening a link joins the project when this
+account is invited (the button was the yes) and shows its board once the sync brings it; signed out, it asks to sign
+in and opens it afterwards.
+
+**D100 — The server keeps serving protocol 2.** The rule is to serve `N` and `N − 1`; serving 2 as well cost nothing
+(the code paths and their tests stay as they are), while dropping it would only have cut off very old copies (0.1.x)
+and rewritten many tests.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

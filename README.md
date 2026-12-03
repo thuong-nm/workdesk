@@ -157,19 +157,22 @@ The protocol is documented in [`docs/sync-protocol.md`](docs/sync-protocol.md).
 ## Self-hosting the sync server
 
 The server is `crates/server`: one binary (Axum) and a PostgreSQL database. It stores each account's records,
-issues tokens and runs the Google sign-in; it keeps no other data and sends no email.
+issues tokens and runs the Google sign-in; it keeps no other data. With SMTP settings it emails project invitations
+(a link that opens the project in Workdesk); without them it sends no email.
 
 1. Build it: `cargo build --release -p workdesk-server` (Rust 1.94 or newer) → `target/release/workdesk-server`.
 2. Create a PostgreSQL database and role for it. Migrations run when the server starts.
 3. Configure it with environment variables; [`crates/server/.env.example`](crates/server/.env.example) lists them
    (`DATABASE_URL`, `JWT_SECRET`, `BIND_ADDR`, `PUBLIC_URL`, `TRUST_PROXY`, and optionally `GOOGLE_CLIENT_ID` /
-   `GOOGLE_CLIENT_SECRET`). Keep the real values in a file only the service can read; never commit them.
+   `GOOGLE_CLIENT_SECRET` and the `SMTP_*` settings of invitation emails). Keep the real values in a file only the
+   service can read; never commit them. `workdesk-server --send-test-email <address>` checks the SMTP settings.
 4. For Google sign-in, create an OAuth client of type *Web application* in the Google Cloud Console with the
    authorized redirect URI `<PUBLIC_URL>/v1/auth/google/callback`. Without it the server runs and the app simply
    shows no sign-in button.
 5. Put it behind a reverse proxy with HTTPS that forwards `/v1/` and `/healthz`, and set `TRUST_PROXY=true`.
-   `GET /healthz` answers `{"status":"ok","protocol":2}` when the server and its database are up (`protocol` is the
-   newest sync protocol version the server speaks; Workdesk 0.1.0 speaks 1 and still syncs with it).
+   `GET /healthz` answers `{"status":"ok","protocol":4}` when the server and its database are up (`protocol` is the
+   newest sync protocol version the server speaks; it also serves versions 3 and 2). The invitation emails link to
+   `<PUBLIC_URL>/invite#<project>`, so serve the website's `site/invite.html` there (the public server does).
 
 [`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
 server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic

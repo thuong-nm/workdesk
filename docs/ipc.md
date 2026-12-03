@@ -168,6 +168,22 @@ Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
   reloads what it shows. Emitted within ~1 s of the write; the app's own writes don't trigger it.
 - `workdesk://projects-changed` (payload `ProjectsState`, see [Projects](#projects)): such a write changed the
   projects or the invitations.
+- `workdesk://open-project` (no payload): a `workdesk://project/<id>` link reached the app (see [Links](#links)); the
+  UI takes it with `app_take_open_request`.
+
+## Links
+
+`workdesk://project/<project id>` (DECISIONS D99) is the link the website's `/invite#<id>` page opens: the button of an
+invitation email. The installers register the scheme (Windows: NSIS and the Store package; macOS: the app bundle;
+Linux: the AppImage registers itself at start). A link starts the app or reaches the running one (one instance; it
+comes to the front), and Rust keeps the project id until the UI takes it:
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `app_take_open_request` | — | `string \| null`: the project id of the last link, once. The UI calls it at start and on `workdesk://open-project` |
+
+The UI then shows the board: the project when this database holds it; else it joins it (`projects_join`, the email's
+button being the yes) and opens it when the sync brings it; signed out, it asks to sign in first and opens it after.
 
 URLs (task Source, links in descriptions) open in the system browser with `openUrl` from
 `@tauri-apps/plugin-opener`.
@@ -265,9 +281,16 @@ account's database holds its **personal** board (private, the only home of the n
 that their owner shares with other Workdesk accounts by email address. The local profile has the personal board only.
 
 ```ts
-type Role = 'owner' | 'editor';
-interface ProjectMember { userId: string; name: string; email: string; role: Role; joinedAt: number }
-interface ProjectInvite { email: string; invitedAt: number }  // pending: invited, not joined yet
+// owner: everything; manager: every task and the board (columns, types, people, fields); developer: sees and changes
+// only the tasks assigned to them, creates tasks (assigned to them), deletes none, can't change the board
+// (docs/sync-protocol.md → Roles). The board_* commands refuse a developer's other changes with `invalid`.
+type Role = 'owner' | 'manager' | 'developer';
+interface ProjectMember {
+  userId: string; name: string; email: string; role: Role; joinedAt: number;
+  personId: string;           // the member's person on the board: assigning a task to it assigns the member
+}
+interface ProjectInvite { email: string; invitedAt: number; role: Role }  // pending: invited, not joined yet
+interface SentInvite extends ProjectInvite { emailed: boolean }  // projects_invite: an email went out
 interface Project {
   id: string;                 // its workspace id
   name: string;
@@ -276,6 +299,7 @@ interface Project {
   icon: string;               // "emoji:<emoji>", "data:image/(png|jpeg|webp);base64,…" (at most 96 KB), or "" = none
   personal: boolean;          // the personal board: can't be shared, renamed, deleted or left
   role: Role;                 // this account's role ('owner' for the personal board)
+  personId: string;           // this account's person on the board ("" for the personal board)
   ownerId: string;            // "" while unknown (before the first sync, or a project created offline)
   members: ProjectMember[];   // the owner first, then by joining time; [] for the personal board
   invites: ProjectInvite[];   // oldest first
@@ -285,6 +309,7 @@ interface Project {
 }
 interface Invitation {        // an invitation to this account, as of the last sync (so it shows offline)
   projectId: string; projectName: string; invitedByName: string; invitedByEmail: string; invitedAt: number;
+  role: Role;                 // the role joining gives
 }
 interface ProjectsState { projects: Project[]; invitations: Invitation[] }
 ```
@@ -306,7 +331,8 @@ interface ProjectPatch { name?: string; code?: string /* can change, not be remo
 | `projects_rename` | `{ project, name }` | `Project`. Owner only; `invalid` for the personal board or a taken name. Synced like any edit |
 | `projects_update` | `{ project, changes: ProjectPatch }` | `Project`. Owner only (`not_owner` names the owner); `invalid` for the personal board (it has no name, code or icon to change) and as for `projects_create`. Synced like any edit |
 | `projects_delete` | `{ project }` | `null`. Owner only; `invalid` for the personal board. Not registered yet: deleted on this device at once, no network needed. Registered: deleted on the server, for every member; the sync that follows removes it here |
-| `projects_invite` | `{ project, email }` | `ProjectInvite`. Owner only. The server sends no email: the UI tells the user to let the person know; they see the invitation in Workdesk once signed in with that address. Inviting the same address again answers the pending invite. `invalid` for a bad address, for someone who is already a member, and while `registered` is false (a sync is asked for: try again in a few seconds) |
+| `projects_invite` | `{ project, email, role?, locale? }` | `SentInvite`. Owner only. `role`: `manager` (default) or `developer`. A server set up for email sends the address a link to the project (`/invite#<id>`, which opens it in Workdesk) in `locale`, the app's language (`en`, `vi`, `zh`); `emailed` says whether one went out, else the UI tells the user to let the person know. They also see the invitation in Workdesk once signed in with that address. Inviting the same address again answers the pending invite with the role given and emails it again. `invalid` for a bad address or role, for someone who is already a member, and while `registered` is false (a sync is asked for: try again in a few seconds) |
+| `projects_set_member_role` | `{ project, member, role }` | `null`. Owner only: `role` `manager` or `developer`; `member` as for `projects_remove_member`. `invalid` for the owner or another role. The member's next sync shows or hides the tasks |
 | `projects_cancel_invite` | `{ project, email }` | `null` (also when that address had no invitation). Owner only |
 | `projects_remove_member` | `{ project, member }` | `null`. Owner only. `member`: a user id, an email address or a name (case-insensitive); `not_found` lists the members, `ambiguous` when a name matches two; `invalid` for the owner (delete the project instead) |
 | `projects_leave` | `{ project }` | `null`. Editors only: `invalid` for the owner (who deletes instead) and for the personal board. The sync that follows removes the project from this device **with its changes not synced yet**: the UI confirms first |

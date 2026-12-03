@@ -71,6 +71,32 @@ then `systemctl restart workdesk-server`.
 `{"providers":["google"]}` when it is on, `{"providers":[]}` when it is off (the app then shows no sign-in button).
 Without the header the request counts as protocol 1, which is no longer served (`426`).
 
+### Invitation emails
+
+The server emails invitations (DECISIONS D97) when `/opt/workdesk/.env` has SMTP settings. The public server sends
+through a Gmail account with an app password (Google account → Security → App passwords; the account needs 2-Step
+Verification). Add them on the host without printing them, then restart:
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_TLS=starttls
+SMTP_USERNAME=…@gmail.com
+SMTP_PASSWORD=…            # the app password, spaces and all
+SMTP_FROM=Workdesk <…@gmail.com>
+```
+
+Check them with one test email (it goes to the address given; systemd reads the file, so the values stay on the
+host):
+
+```bash
+ssh <host> 'systemd-run --quiet --wait --pipe -p EnvironmentFile=/opt/workdesk/.env -p User=workdesk \
+  /opt/workdesk/bin/workdesk-server --send-test-email you@example.com'
+```
+
+The log says `email=true` at start. The emails link to `/invite` on the website, so deploy the website too. Gmail
+sends about 500 emails a day from one account; the server's own limits stay well below.
+
 ## Updating
 
 ### The sync server
@@ -93,6 +119,9 @@ least the build machine's), uploads it next to the running one, and then, on the
    `ROLLBACK ALSO FAILED — restore the pre-deploy dump …, see DEPLOY.md → Updating` with the dump's path. It exits
    with status 1 in both cases (the update did not happen). On the very first deployment there is no previous
    binary: it reports the failure and leaves the service as it is.
+
+A rollback across protocol 4 (Workdesk 1.3) puts back a server that does not know project roles: it reads every
+developer as a manager (who sees the whole board) until the new release is deployed again.
 
 Migrations only move forward, and they are **additive only**: new tables, new columns that are nullable or have a
 default, new indexes; never a drop, rename or type change (see `crates/server/src/db.rs`). The server runs its

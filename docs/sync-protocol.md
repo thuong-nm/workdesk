@@ -4,8 +4,8 @@ Contract between the sync server (`crates/server`) and the desktop client (`crat
 `crates/core::sync`). Both sides follow this document exactly; change it first when the protocol changes. The second
 half (*Client rules*) is binding for `crates/core` and the app even though it is not on the wire.
 
-- **Protocol version: 3.** The client sends `Workdesk-Protocol: 3` on every `/v1/*` request; the server answers with
-  its own version in the same header and still serves version 2. See [Versioning](#versioning).
+- **Protocol version: 4.** The client sends `Workdesk-Protocol: 4` on every `/v1/*` request; the server answers with
+  its own version in the same header and still serves versions 3 and 2. See [Versioning](#versioning).
 - Base URL: `<server>/v1` (default server `https://workdesk.thuongnm.info.vn`; local development
   `http://127.0.0.1:8790`). JSON bodies, UTF-8.
 - **Wire field names are `snake_case`** (the Tauri ↔ UI models are camelCase; see `docs/ipc.md`).
@@ -21,8 +21,9 @@ version behind it.
 - `Workdesk-Protocol: <n>` request header, a positive integer. A request without it is treated as version 1. The
   two routes a browser opens during the Google sign-in (`GET /v1/auth/google/start` and `/callback`) are not
   versioned: a browser sends no header.
-- The server supports its current version `N` and `N − 1`. Any other value → `426 unsupported_protocol` ("Update
-  Workdesk to keep syncing."). Clients show that message and stop syncing until updated.
+- The server supports its current version `N` and at least `N − 1` (version 4 keeps serving 2 as well: it costs
+  nothing). Any other value → `426 unsupported_protocol` ("Update Workdesk to keep syncing."). Clients show that
+  message and stop syncing until updated.
 - Every response carries `Workdesk-Protocol: <N>` (the server's current version).
 - Rules for a new version: the server is deployed first; it keeps the `N − 1` behaviour for requests that say
   `N − 1`; fields are only added (never renamed or retyped); a new entity is only sent to clients that announce a
@@ -47,6 +48,7 @@ version behind it.
 | 1 | First version (Workdesk 0.1.0). |
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
 | 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`); task start and due dates; entities `board_task_updates`, `board_fields` and `board_field_values` (task timelines and custom fields). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
+| 4 | [Roles](#roles) (Workdesk 1.3): `manager` (was `editor`) and `developer`, who pulls only the tasks assigned to it (other records come `hidden`) and is refused other changes (`refused` reasons `forbidden` and `not_visible`); [member people](#member-people); an invitation's `role`, its [email](#invitation-emails) (`locale`, `emailed`) and `PATCH /v1/projects/{id}/members/{user_id}`. No new entity. A version-3 client sees `editor` for both roles and is served as before, except that a developer's version-3 request for its project is `426`. |
 
 ## Errors
 
@@ -94,7 +96,7 @@ an internal error or SQL.
 
 ## Auth endpoints (`/v1/auth/*`)
 
-There is no email/password sign-in and the server sends no email. The only sign-in is Google.
+There is no email/password sign-in; the only sign-in is Google. The only email the server sends is an invitation (version 4, see [Invitation emails](#invitation-emails)).
 
 | Method & path | Auth | Input | Response |
 |---|---|---|---|
@@ -154,14 +156,15 @@ tasks, trash) that its owner can share with other accounts. Notes belong to the 
   and in `?workspace=`; a pushed record naming another spelling is `refused`). Its records are the same entities as a personal board's (`workspaces`,
   `people`, `board_columns`, `board_task_types`, `board_tasks`; never `notes`), carry `workspace_id` = the project id,
   and are stored **once per project**, not per member.
-- Roles: `owner` (the account that registered it; exactly one) and `editor` (everyone who joined). Every member may
-  push and pull every record of the project — tasks, columns, types, people, the trash — except the project's own
-  `workspaces` record (its name), which only the owner changes. Only the owner invites, cancels invitations, removes
-  members and deletes the project. An editor may leave.
-- Invitations are by **email address**. The server sends no email: the invitation waits until an account whose
-  current email (the Google account's verified address, updated at each sign-in) equals the invited address asks for
-  its projects; that account then joins or declines. Joining makes the account a member **by its user id**: if the
-  address later passes to someone else, membership does not follow it (only invitations still pending do).
+- Roles: `owner` (the account that registered it; exactly one), `manager` and `developer` (see [Roles](#roles); before
+  version 4 everyone who joined was an `editor`, now a manager). Only the owner invites, cancels invitations, gives
+  roles, removes members and deletes the project. A manager or a developer may leave.
+- Invitations are by **email address**, with the role joining gives. The server emails the address a link to the
+  project when it is set up for it ([Invitation emails](#invitation-emails)), and the invitation waits until an
+  account whose current email (the Google account's verified address, updated at each sign-in) equals the invited
+  address asks for its projects; that account then joins or declines. Joining makes the account a member **by its
+  user id**: if the address later passes to someone else, membership does not follow it (only invitations still
+  pending do).
 - Members see each other's name and email, and the pending invitations of their projects.
 - Version-2 requests know no projects: every `/v1/projects` route answers them `404 not_found`.
 
@@ -172,18 +175,18 @@ tasks, trash) that its owner can share with other accounts. Notes belong to the 
 {
   "id": "uuid",                 // = the project's workspace_id
   "name": "Website",            // the name of its workspaces record (the name given at registration until then)
-  "role": "owner",              // the caller's role: "owner" | "editor"
+  "role": "owner",              // the caller's role: "owner" | "manager" | "developer" (version 3: "editor" for both)
   "owner_id": "uuid",
   "members": [                  // the owner first, then by joined_at
     { "user_id": "uuid", "name": "Ada", "email": "ada@example.com", "role": "owner", "joined_at": 1731340800000 }
   ],
-  "invites": [ { "email": "bo@example.com", "invited_at": 1731340800000 } ],   // pending, oldest first
+  "invites": [ { "email": "bo@example.com", "invited_at": 1731340800000, "role": "developer" } ],   // pending, oldest first
   "created_at": 1731340800000
 }
 
 // Invitation addressed to the caller.
 { "project_id": "uuid", "project_name": "Website",
-  "invited_by": { "name": "Ada", "email": "ada@example.com" }, "invited_at": 1731340800000 }
+  "invited_by": { "name": "Ada", "email": "ada@example.com" }, "invited_at": 1731340800000, "role": "manager" }
 ```
 
 Email addresses are compared trimmed and lowercased; an invited address is 3–254 characters with one `@` that is
@@ -196,18 +199,66 @@ neither first nor last, and no whitespace or control characters. A project name 
 | `GET /` | any account | – | `200 {"projects": [Project], "invitations": [Invitation]}`: every project the caller is a member of (oldest first) and every pending invitation to the caller's email for a project it is not a member of. |
 | `POST /` | any account | `{id, name}` | Registers a project owned by the caller. `201 {"project": Project}`; `200` with the same body when the caller already owns that id (idempotent; the name is left as it is); `409 conflict` when the id is another account's project or an account's workspace id; `400 validation` for an id that is not a UUID, a bad name, or more than the owner may own. |
 | `DELETE /{id}` | owner | – | `204`. Deletes the project with its members, invitations and records, for everyone. |
-| `POST /{id}/invites` | owner | `{email}` | `201 {"invite": {email, invited_at}}`; `200` with the existing invite when already invited; `409 conflict` when a member has that email; `400 validation` for a bad address or a full project. |
+| `POST /{id}/invites` | owner | `{email, role?, locale?}` | `201 {"invite": {email, invited_at, role}, "emailed": bool}`; `200` with the existing invite when already invited (given the `role` named, if any; its email goes out again); `409 conflict` when a member has that email; `400 validation` for a bad address or role, or a full project. `role`: `manager` (default) or `developer` (`editor` reads as `manager`). `locale`: the inviter's app language for the email (`en`, `vi`, `zh` or a tag such as `vi-VN`; English otherwise). `emailed`: an email is on its way (version 4). |
 | `DELETE /{id}/invites/{email}` | owner | – | `204` (also when there was no such invitation). |
-| `POST /{id}/join` | invited account | – | Joins as `editor` and removes the invitation: `200 {"project": Project}`. `200` when already a member; `404 not_found` when no invitation for the caller's email is pending. |
+| `POST /{id}/join` | invited account | – | Joins with the invitation's role (its member person is stored, see [Member people](#member-people)) and removes the invitation: `200 {"project": Project}`. `200` when already a member; `404 not_found` when no invitation for the caller's email is pending. |
 | `POST /{id}/decline` | invited account | – | `204`; removes the invitation for the caller's email (also when there was none). |
-| `DELETE /{id}/members/{user_id}` | owner, or the member itself | – | `204`. The owner removes an editor, or an editor leaves. `400 validation` when the owner names itself (the owner deletes the project instead); `404 not_found` when that user is not a member. |
+| `DELETE /{id}/members/{user_id}` | owner, or the member itself | – | `204`. The owner removes a member, or a member leaves. `400 validation` when the owner names itself (the owner deletes the project instead); `404 not_found` when that user is not a member. The member's person stays. |
+| `PATCH /{id}/members/{user_id}` | owner (version 4) | `{role}` | `200 {"project": Project}`: the member is now a `manager` or a `developer`. When the role changes, every `board_tasks`, `board_task_updates` and `board_field_values` record of the project gets a new `server_seq`, so the member's next pull shows or hides them. `400 validation` for the owner itself or another role; `404 not_found` when that user is not a member, and for a version-3 request. |
 
 A project the caller is not a member of answers `404 not_found` on every route above except `join` and `decline`,
-which only need a pending invitation; an editor calling an owner's route gets `403 forbidden`. Deleting an account
+which only need a pending invitation; a manager or developer calling an owner's route gets `403 forbidden`. Deleting an account
 deletes the projects it owns and its memberships.
 
 The server keeps the project's name for invitations: it is set at registration and follows every accepted change to
 the project's `workspaces` record.
+
+### Roles
+
+Since version 4 (DECISIONS D98):
+
+| Role | Pulls | May push |
+|---|---|---|
+| `owner` | every record of the project | every record; the only one to change the project's `workspaces` record |
+| `manager` | every record of the project | every record except the project's `workspaces` record |
+| `developer` | the project's `workspaces` record, `people`, `board_columns`, `board_task_types` and `board_fields`; the `board_tasks` whose `assignees` hold its [member person](#member-people) and the `board_task_updates` and `board_field_values` of those tasks; every purge record. Any other record comes **hidden**: `{entity, id, workspace_id, version, hlc, deleted, device_id, server_seq, updated_at, "data": null, "hidden": true}` without `fields` | a `board_tasks` record the server holds assigned to it (stored version), never deleting or purging it; a new task whose pushed `assignees` hold its person; `board_task_updates` and `board_field_values` of tasks assigned to it (by the stored version's and the pushed `task_id`). Nothing else |
+
+What a developer may not push is answered without storing anything:
+
+- the server holds a version the developer may see (a column, a task assigned to it it tried to delete) →
+  **rejected** with that version, as for an owner-only record;
+- the server holds the record but the developer may not see it (another task, or an update of one) → **refused**
+  with `reason: "not_visible"`;
+- the server holds no version (a new column, a task not assigned to it, an update of another task) → **refused** with
+  `reason: "forbidden"`.
+
+When a task's `assignees` change, its `board_task_updates` and `board_field_values` get new `server_seq`s, so a
+developer who now sees the task pulls them (and one who no longer does gets them hidden). A role change re-numbers
+every task record of the project the same way (see `PATCH /{id}/members/{user_id}`). A version-3 request of a
+developer for its project — a pull of it, or a push naming it — is `426 unsupported_protocol`: such a client would not
+understand hidden records. On the server, managers keep the stored role `editor` and developers are `editor` with
+`project_members.developer`; a previous binary (a rollback) reads developers as managers.
+
+### Member people
+
+Every member has a `people` record in the project, so a task is assigned to a member by putting that person in its
+`assignees`. Its id is **deterministic**: UUID v5 with the project id as namespace and `people/member/<user id>` as
+name, which every client computes. The server writes it when the member joins (the owner: at registration; members
+who joined before version 4: once, at the server's start), with the lowest stamp (`000000000000000-00000/server`,
+version 0), like a project's `workspaces` record, so any change by a member wins. Its `name` is the account's name,
+else its email address; when a live person of the project already has that name, "Name (address)". A person someone
+removed stays removed, and a member who leaves keeps their person (and the tasks assigned to it).
+
+### Invitation emails
+
+Since version 4 (DECISIONS D97), a server with SMTP settings (`SMTP_HOST`, see the server's configuration) emails the
+invited address when the owner invites it, and again when the owner invites it again. The email (HTML and text, in
+the `locale` of the request) names the project, the inviter (name and address; replies go to them) and the role, and
+links to `<PUBLIC_URL>/invite#<project id>`: the website's page that opens `workdesk://project/<project id>` in the
+app, or goes on to the download section when no app takes the link. It is sent after the invitation is stored; a
+failure is logged (without the address) and changes nothing else. Limits: 3 emails per address (then one every 6
+hours), 20 per inviting account (then one every 30 minutes), 50 for the whole server (then one every 5 minutes); an
+invitation over a limit is stored all the same, with `emailed: false`.
 
 ## Sync endpoints (`/v1/sync/*`, Bearer)
 
@@ -366,9 +417,11 @@ For each record, atomically per (workspace, entity, id), the server first decide
 
 - a `workspace_id` that is neither the account's nor a project the caller is a member of now → **refused**
   (`reason: "not_member"`); nothing is stored;
-- a project's `workspaces` record pushed by an editor, or one that sets `deleted` or is a purge (whoever pushes it;
-  a project is deleted with `DELETE /v1/projects/{id}`) → **rejected**; nothing is stored. Registration stores that
-  record (see below), so there is always one to return.
+- a project's `workspaces` record pushed by a manager or a developer, or one that sets `deleted` or is a purge
+  (whoever pushes it; a project is deleted with `DELETE /v1/projects/{id}`) → **rejected**; nothing is stored.
+  Registration stores that record (see below), so there is always one to return;
+- a record a developer may not write (version 4, see [Roles](#roles)) → **rejected** with the stored version it may
+  see, or **refused** with `reason: "not_visible"` or `"forbidden"`; nothing is stored.
 
 Otherwise it stores the pushed version when there is none, else the [merge](#fields-and-conflicts) of the stored and
 the pushed version. Whenever the stored version changes it gets a new, strictly increasing `server_seq`. Then:
@@ -382,8 +435,9 @@ the pushed version. Whenever the stored version changes it gets a new, strictly 
 - **rejected** `{entity, id, server_record}`: the change is not allowed (above); `server_record` is the stored
   version. The client **replaces** its row with it as it is, without merging (its own stamps are newer and would win
   again).
-- **refused** `{entity, id, workspace_id, reason}`: the client leaves the row as it is and refreshes its projects;
-  when the project is gone it removes it (see [Projects on the client](#projects-on-the-client)).
+- **refused** `{entity, id, workspace_id, reason}`: the client refreshes its projects; when the project is gone it
+  removes it (see [Projects on the client](#projects-on-the-client)). For `not_member` it leaves the row as it is; for
+  `forbidden` and `not_visible` (version 4) it removes the row (see *A developer's device*).
 
 ```json
 { "accepted": [{"entity": "board_tasks", "id": "…", "server_seq": 43}],
@@ -419,6 +473,10 @@ the caller's own pushes and tombstones):
 ```json
 { "records": [Record], "next_seq": 42, "has_more": false }
 ```
+
+A developer's pull of its project sends what it may not see as hidden records (see [Roles](#roles)); they count
+like any record (in `limit`, `has_more`, `next_seq`) but carry no `data`, so they count nothing towards the size budget
+below.
 
 `next_seq` = `server_seq` of the last returned record, or `since` when none. `has_more` = more records **of those
 entities** follow. Records of newer entities are left out by the query itself: they neither take a place in `limit`
@@ -634,9 +692,18 @@ be shared), and the error says so. Notes always belong to the personal workspace
   request the server processes only after a later refresh — the client gave up on it long before — brings the
   project back as an empty project of this account.) A registered project is deleted on the server by the app (see
   *Member actions*).
-- **Owner-only changes**: on an editor's device, core refuses to rename or delete the project, to change its
-  `workspaces` row in any other way, and to manage members, with an error that names the owner. The server enforces
-  the same (`rejected`, `403`).
+- **Owner-only changes**: on a manager's or developer's device, core refuses to rename or delete the project, to
+  change its `workspaces` row in any other way, and to manage members, with an error that names the owner. The server
+  enforces the same (`rejected`, `403`).
+- **A developer's device** (version 4, see [Roles](#roles)): core refuses, with an error that says who can, to create,
+  change or delete columns, task types, custom fields or people (assigning a task to a name that is not a person yet
+  creates one, so that is refused too), to delete, purge or empty the trash of tasks, and to move a task to or from
+  that project. A task it creates is assigned to its member person too (the project's `Project.personId`; computed from
+  the signed-in account's user id), or it would be refused. A pulled **hidden** record removes the local row with what
+  hangs on it (a task's assignee rows, updates and field values), and a pending purge of it, with stamping
+  suppressed: nothing is pushed and nothing is remembered as purged, so the row comes back when it is visible again. A
+  push answer `refused` with `forbidden` or `not_visible` removes the row the same way (a row something still points
+  at, such as a column with tasks, is only marked clean). Other `refused` reasons leave the row as it is.
 - **Member actions** (invite, cancel an invite, remove a member, leave, delete the project, join, decline) are API
   calls made by the app, not records; each is followed by a sync cycle, which refreshes the projects and removes
   what must go. They need the network; offline they fail with `offline` and change nothing.
