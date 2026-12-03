@@ -18,7 +18,9 @@ half (*Client rules*) is binding for `crates/core` and the app even though it is
 The app updates itself one installation at a time, so a server must keep serving clients that are one protocol
 version behind it.
 
-- `Workdesk-Protocol: <n>` request header, a positive integer. A request without it is treated as version 1.
+- `Workdesk-Protocol: <n>` request header, a positive integer. A request without it is treated as version 1. The
+  two routes a browser opens during the Google sign-in (`GET /v1/auth/google/start` and `/callback`) are not
+  versioned: a browser sends no header.
 - The server supports its current version `N` and `N − 1`. Any other value → `426 unsupported_protocol` ("Update
   Workdesk to keep syncing."). Clients show that message and stop syncing until updated.
 - Every response carries `Workdesk-Protocol: <N>` (the server's current version).
@@ -44,7 +46,7 @@ version behind it.
 |---|---|
 | 1 | First version (Workdesk 0.1.0). |
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
-| 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
+| 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`); task start and due dates; entities `board_task_updates`, `board_fields` and `board_field_values` (task timelines and custom fields). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
 
 ## Errors
 
@@ -148,7 +150,8 @@ only one a version-2 client knows. A **project** is another workspace (its own b
 tasks, trash) that its owner can share with other accounts. Notes belong to the personal workspace only.
 
 - A project's id **is** its `workspace_id`: a UUID the owner's client creates (so a project can be made offline) and
-  registers with `POST /v1/projects`. Its records are the same entities as a personal board's (`workspaces`,
+  registers with `POST /v1/projects`, written in lowercase with hyphens (`400 validation` otherwise, at registration
+  and in `?workspace=`; a pushed record naming another spelling is `refused`). Its records are the same entities as a personal board's (`workspaces`,
   `people`, `board_columns`, `board_task_types`, `board_tasks`; never `notes`), carry `workspace_id` = the project id,
   and are stored **once per project**, not per member.
 - Roles: `owner` (the account that registered it; exactly one) and `editor` (everyone who joined). Every member may
@@ -160,6 +163,7 @@ tasks, trash) that its owner can share with other accounts. Notes belong to the 
   its projects; that account then joins or declines. Joining makes the account a member **by its user id**: if the
   address later passes to someone else, membership does not follow it (only invitations still pending do).
 - Members see each other's name and email, and the pending invitations of their projects.
+- Version-2 requests know no projects: every `/v1/projects` route answers them `404 not_found`.
 
 ### Objects
 
@@ -216,11 +220,36 @@ records of entities listed before it), with the protocol version that introduced
 |---|---|---|---|
 | 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at` |
 | 2 | `people` | 1 | `name`, `created_at`, `updated_at` |
-| 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
+| 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at`; since version 3 also `done` (integer 0/1: tasks in this column are finished, so they get no due-date reminders) |
 | 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at` |
+| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`) |
 | 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
+| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at` |
+| 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
+| 9 | `board_field_values` | 3 | `task_id`, `field_id` (a `board_fields` id of the same workspace), `value` (see below), `created_at`, `updated_at` |
 
+- A task's **updates** (its timeline) are records of their own, not a list inside the task: two members adding an
+  update at the same time both keep theirs, and editing one update never touches the others.
+- **Custom fields** (`board_fields`) are a board's own task properties, as in Notion: every member of a project sees
+  and edits the same ones. A task's value of a field is a record of its own, so two people filling in two fields of
+  one task at once both keep theirs. Its id is **deterministic** — UUID v5 with the workspace id as namespace and
+  `"board_field_values/<task_id>/<field_id>"` as name — so two devices that set the same field of the same task
+  offline write the same record, and the later value wins. `value` by kind: `text` and `url` a string; `number` a
+  finite JSON number; `select` an option id; `multi_select` an array of option ids; `date` `"YYYY-MM-DD"`;
+  `checkbox` 0/1; for every kind `null` means empty. Clients ignore an option id the field no longer has. A
+  trashed field hides its values, and restoring it shows them again; purging a field purges its values in the
+  same transaction (each a purge record of its own, pushed like any other), and so does purging a task (its values
+  and its updates). A client that applies a pulled purge of a field or task removes the children it holds without
+  pushing anything: the device that purged pushed their purges. A value record whose id is not the deterministic id
+  of its `task_id` and `field_id` is ignored, so each task has at most one value per field.
+- Known limits, accepted for now:
+  - `options` is a single key, so two devices editing a field's options at once keep one list.
+  - Field names are unique per device only: two devices that create "Priority" offline make two fields.
+  - An update or value written while another device purges its task stays on the server; clients keep it unapplied
+    (its task is gone) and never show it.
+- A column's **`done`** flag is 0 unless set. The default "Done" column is seeded with `done = 1`. Upgrading a
+  database to protocol 3 sets `done = 1` on its columns named "Done" (trimmed, case-insensitive) without stamping,
+  so the key sits at the record stamp and every device derives the same value.
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
@@ -285,19 +314,25 @@ the envelope's soft-delete flag (no entity has a `data` key of that name).
 `data`, and for `deleted`:
 
 - the version with the greater stamp for that key wins it: its value and its stamp. A version whose `data` lacks the
-  key has no stamp for it and loses. Equal stamps are the same change: either value (they are equal);
+  key has no stamp for it and loses. Equal stamps are the same change, so their values should be equal; where they
+  are not (a client could not keep the value as it is, e.g. an assignee whose person it does not have), **the
+  server's value stands**: the server keeps its stored version on a tie, and a client merging a server record keeps
+  the server's value;
 - the result's `data`, `deleted` and `fields` are the winners'; the result's record stamp is the greater of the two
   record stamps, its `version` the greater of the two.
 
-This merge is commutative, associative and idempotent: the server and every client, merging the same versions in
-any order, end with the same record. Two people who change different fields of a task at the same time both keep
+This merge is commutative and idempotent, and associative among versions that have `data`: the server and every
+client, merging the same versions in any order, end with the same record. (With a purge in between it is not
+associative — a version that beats a purge is kept whole, while merged straight into an older version it keeps that
+version's newer fields — but the copies still converge: a client whose merge differs from the server's record keeps
+its row dirty and pushes it, and the server's merge of the two is the result everywhere.) Two people who change different fields of a task at the same time both keep
 their change (one edits the description while the other drags the task to another column); when they change the
 same field, the later change wins (**last writer wins, per field**). A task's `assignees` list is one field; moving a
 task sets `column_id` and `sort_key` in one change, so they stay together.
 
 **Purges** stay whole-record. A purge (`data: null`) and a version with `data` are compared by record stamp and the
 greater wins whole; a version with `data` that beats a stored purge is stored as it is. Of two purges the greater
-stamp wins.
+stamp wins. On equal record stamps the server's version stands, as above.
 
 ### `POST /push`
 
@@ -557,7 +592,8 @@ be shared), and the error says so. Notes always belong to the personal workspace
   inserts the `projects` row (`role = 'owner'`, `owner_id` = the account's user id, `members` = the owner alone,
   `registered = 0`). Its rows are pushed once it is registered.
 - **Refresh** (start of every cycle, see below): `GET /v1/projects`. On success, in one transaction:
-  - every listed project gets its `projects` row (role, owner, members, invites, `registered = 1`); a listed project
+  - every listed project gets its `projects` row (role, owner, members, invites, `registered = 1`), except one deleted
+    here before its registration was confirmed (see *Delete before registration*); a listed project
     with no `workspaces` row here (joined on another device, or created on another device of the owner) gets a
     **placeholder** row like the personal one (the server's name, HLC zero, not dirty) and cursor 0, and the pull
     of this cycle fetches the rest;
@@ -569,6 +605,17 @@ be shared), and the error says so. Notes always belong to the personal workspace
   
   A project with `registered = 0` is then registered (`POST /v1/projects {id, name}`; `200`/`201` → `registered = 1`).
   A failed refresh or registration changes nothing and the cycle goes on with the projects it already knows.
+- **Delete before registration** (owner; works offline): a project with `registered = 0` is removed at once like a
+  project gone from the account (nothing is pushed), in a transaction that checks `registered = 0` again and adds its
+  id to `sync_state.deleted_projects`. The server may have it all the same (the registration went through but its
+  answer was lost, or a cycle was registering it meanwhile). Such a project never comes back: a refresh that lists it
+  writes nothing for it, and the answer of a registration that raced the deletion writes nothing either. The engine
+  then sends `DELETE /v1/projects/{id}` when the server lists the project as this account's (role `owner`), or right
+  after that registration answer. The id is forgotten once the server answers the `DELETE` (`404` included) or a
+  successful refresh does not list it; any other failure keeps it for the next cycle. (Left open: a registration
+  request the server processes only after a later refresh — the client gave up on it long before — brings the
+  project back as an empty project of this account.) A registered project is deleted on the server by the app (see
+  *Member actions*).
 - **Owner-only changes**: on an editor's device, core refuses to rename or delete the project, to change its
   `workspaces` row in any other way, and to manage members, with an error that names the owner. The server enforces
   the same (`rejected`, `403`).
@@ -578,16 +625,24 @@ be shared), and the error says so. Notes always belong to the personal workspace
 - **Moving a task to another project** (any two workspaces of the database, personal included): a new task with a new
   id in the target — same title, source, description; the column with the same name (trimmed, case-insensitive),
   else the target's default column, at the top; the type with the same name, else a new type of that name and colour
-  in the target; assignees by name (unknown names create people, as everywhere) — and the original goes to its
-  board's trash, in one transaction. A new id is used because a row's id is unique across the database.
+  in the target; assignees by name (unknown names create people, as everywhere); start and due dates; each update
+  copied with a new id (same `at`, `text`, `author`); custom field values to the target's field of the same name and
+  kind (created when missing, with its options), select options matched by name (added when missing); a value is
+  dropped when the target's field of that name has another kind or the target already has 50 fields, an option when
+  the field already has 100 — and the original goes to its board's trash, in one transaction. A new id is used because a row's id is unique across the database.
 - **The current project** (`app_settings` `board.project`) falls back to the personal workspace when it names a
   project that is gone.
 
 ## Sync cycle
 
 A sync engine is bound to one account database **and** that account's session. It refuses to run (error
-`wrong_account`) when the database's personal workspace id is not the signed-in user's `workspace_id`, and it is
-stopped before the app switches profile, so one account's rows are never pushed with another account's token.
+`wrong_account`) when the database's personal workspace id is not the workspace id it was given, or when its session
+belongs to another account: the session's user (when the transport knows it) must have the database's workspace id
+as its `workspace_id`, and the user id the database last synced as. The check runs before the first request of a
+cycle, and again after each request that may have started the session (a transport may learn its account only from
+a token refresh) — before anything is pushed, registered or written here — so a refusal moves no cursor and leaves
+every change waiting. The engine is also stopped before the app switches profile, so one account's rows are never
+pushed with another account's token.
 
 One cycle (serialized per database; the engine uses **its own connection** to the active account database):
 
@@ -615,15 +670,23 @@ One cycle (serialized per database; the engine uses **its own connection** to th
      belongs to a row of another workspace, is dropped with a warning;
    - local row present, both with data → **merge** them ([Fields and conflicts](#fields-and-conflicts)) and write
      the result (values, `field_hlcs`, the greater record stamp, the greater `version`); for a task, replace its
-     assignees when `assignees` came from the remote version (positions 0…n−1, unknown person ids skipped). The row
-     is clean (`dirty = 0`) when the result equals the remote record (on every key the remote names, and the record
-     stamp), else it stays dirty: it holds a change the server has not seen yet;
+     assignees when `assignees` came from the remote version (positions 0…n−1; ids that name no person of the
+     task's workspace are skipped). The row is **dirty exactly when the result differs from the remote record** as
+     this client can keep it (those skipped assignees left out): in the value or field stamp of any key of either,
+     in `deleted` or its stamp, or in the record stamp. A key the remote version lacks (a version-2 record has no
+     `due_date`) reads as that column's default at the remote's record stamp. So a clean row becomes dirty when the
+     merge kept something of its own (a change the server has not seen, e.g. after a version that beat a purge
+     replaced the server's record whole), and a dirty row becomes clean when the remote already has all of it. This
+     does not loop: the server merges the pushed result with its stored version and gets the same result back, and
+     merging that here gives a result equal to it;
    - a purge, or a local row that is a purge (`sync_purged` entry): compare record stamps; the greater wins whole
      (remote purge wins → delete the row; remote data wins over a local purge → write it and drop the
      `sync_purged` entry); equal → mark clean / drop the `sync_purged` entry;
    - no local row and no pending purge → write the record as it is (clean);
-   - a record whose references are missing locally (a task's `column_id`, a non-null `type_id`) stays in the inbox
-     for the next cycle instead of failing the transaction; everything else is removed from the inbox;
+   - a record whose references are missing locally (a task's `column_id`, a non-null `type_id`; an update's
+     `task_id`; a value's `task_id` and `field_id`) stays in the inbox for the next cycle instead of failing the
+     transaction; a reference to a row of **another workspace** counts as missing (a reference must name a row of
+     the record's own workspace). Everything else is removed from the inbox;
    - a remote purge of a row that local rows still reference (a column, type, person or workspace — nothing purges
      those today) is applied as a soft delete carrying the purge's version, so it can never fail the transaction.
 5. **Repair**, for each workspace (personal and every project): when no live column is left (two devices deleted the
