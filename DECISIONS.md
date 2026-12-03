@@ -307,6 +307,61 @@ so the app has one switch pattern. ARIA tabs with automatic activation; the last
 runs (app store, not saved). `view.section` (the sync indicator opens Account) selects the tab holding that id and
 focuses it. A tab with a single section of the same name (Account, About) shows no extra heading.
 
+## After 0.1.0: Notes
+
+**D56 — Notes live in the database and sync, like the board.** Chosen with the user over a folder of `.md` files:
+one store gives sync, the trash, search and Claude (MCP) the machinery the board already has, and there is no
+folder to watch or external editor to race. A note is a one-line title (≤ 500 characters, like a file name), a
+Markdown body (≤ 1 MiB) and a pin; no folders or tags yet. "Like a `.md` file" is kept at the edges: **Export .md**
+writes the body alone (UTF-8, `\n`) to a file named after the title, made safe for Windows, macOS and Linux
+(forbidden characters removed, device names such as `CON` prefixed with `_`, at most 120 characters / 200 bytes);
+**Import .md** makes one note per file, title = the file name without its extension, body = the text as it is
+(BOM dropped, CRLF → LF). An import is all or nothing in one transaction: a file that is unreadable, over 1 MiB or
+not UTF-8 stops it and is named in the error. The order is pinned first, then last edited; pinning alone does not
+change `updated_at`, so pinning a note doesn't also move it to the top of its group.
+
+**D57 — A note reads as a page; click to edit its Markdown.** Chosen with the user over a live WYSIWYG editor (a
+large dependency that hides the Markdown one wants to edit as text) and over a split view. It is the task
+description's editor with a `page` variant: prose-sized textarea, opening at the height of the rendered text without
+moving the page, the caret on the word that was clicked (the rendered blocks carry their source offsets). Unlike the
+description, which saves on blur, a note saves while you type (800 ms debounce) and its pending text is flushed on
+blur, when another note is opened, when the window is hidden or closed and when the module goes away. The title is
+edited in place like a file name (Enter or blur saves, Escape reverts). `N` creates a note, like `C` on the board.
+
+**D58 — Notes need sync protocol version 2.** A new entity is a protocol change: Workdesk 0.1.0 does not know
+`notes`. Each entity now records the version that introduced it; the server (which accepts `N` and `N − 1`) refuses
+a version-1 push that contains notes (`400`) and leaves notes out of version-1 pulls, so 0.1.0 keeps syncing its
+board against the new server. The cost is that the server moves a 0.1.0 client's cursor past notes it never sent,
+so the client stores `pull_protocol` and, when it was built with an older version, sets the cursor to 0 and the new
+version in one transaction and pulls everything again once; re-applying known records changes nothing under
+last-writer-wins, and the full pull resumes like any pull after an interruption. Order of deployment: the server
+first, then the app. A version-2 app against a version-1 server gets `426` and would tell the user to update the app,
+which is wrong way round, so no version-2 app is released before the server runs version 2.
+
+**D59 — Size budgets for big notes.** The body limit (1 MiB) is checked before a note is stored, never at push
+time: a note the server can't accept would otherwise block the push queue for good. Push batches are cut at 500
+records **or** 4 MiB of JSON (the request limit is 5 MiB, and escaping can double a body). Pull pages are cut at
+500 records **or** about 4 MiB of record data, computed by the pull query itself (a running sum of
+`octet_length(data::text)` over the page, window functions, no second query); a page keeps at least one record, so
+one record over the budget comes alone. Without it, a page of 500 large notes could be hundreds of MiB.
+
+**D60 — Claude's note tools add without rewriting.** Seven tools: `notes_list` (with search), `notes_get`,
+`notes_create`, `notes_update`, `notes_delete`, `notes_restore`, `notes_list_trash`. `notes_update` takes `append`
+besides `body`: adding a line to a long note doesn't mean sending the whole note back, and doesn't overwrite an edit
+made in the window in the meantime. A note is named by id or exact title, like a task. There is no tool to delete a
+note for good: what someone wrote can be trashed by Claude and always restored; emptying the trash is left to the
+app.
+
+**D61 — File dialogs come from `tauri-plugin-dialog`; the files are read and written in Rust.** Only the
+`dialog:allow-open` and `dialog:allow-save` permissions are granted. The webview passes the chosen paths to the
+`notes_import` / `notes_export` commands, which call core; the UI never touches file contents. The plugin's Rust
+crate and its npm package are pinned to the same minor version (`~2.9`), which the plugin requires. In the browser
+preview there are no dialogs, so Import and Export are disabled with "Available in the desktop app".
+
+**D62 — Notes join search and the sign-in copy.** Search results include notes (`kind: 'note'`). Copying the local
+profile into an account at the first sign-in copies notes as it copies tasks: they keep their ids (trash included),
+so copying twice never duplicates one, and a note the account deleted for good is not brought back.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

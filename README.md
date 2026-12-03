@@ -4,19 +4,24 @@
 
 An offline-first personal workspace for your desktop. Everything lives in a local SQLite file and works without an
 account or a network connection. If you sign in with Google, your board also syncs between your computers through
-a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). The first module is a
-**kanban board** for todos. More modules, starting with notes, will join it in the same window later.
+a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has two modules in one
+window: a **kanban board** for todos and **notes** written in Markdown.
 
-Claude can work on your board too. Workdesk ships an **MCP server**, so Claude Code or Claude Desktop can read,
-create, move and update tasks for you. Anything you can do in the window, Claude can do through MCP.
+Claude can work on your board and notes too. Workdesk ships an **MCP server**, so Claude Code or Claude Desktop can
+read, create, move and update tasks, and read and write notes, for you. Anything you can do in the window, Claude
+can do through MCP.
 
 - **Board:** columns (default *Pending, Inprocess, Waiting confirm, Done, Blocking*) that you can add, rename,
   recolour, reorder and delete. Tasks have a title, a type (editable list: Bug, Feature, Task, Question), a source
   (free text, opens in the browser if it is a link), assignees, and a description in Markdown.
 - **Working with tasks:** drag and drop between and within columns. Search by title or description, ignoring case
   and accents, and filter by type and assignee. Deleted tasks go to a trash where you can restore them.
-- **Sync (optional):** sign in with Google in Settings → Account and the board follows you to your other
-  computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
+- **Notes:** each note is a page of Markdown with a title, like a `.md` file. It shows rendered; click it (or press
+  Enter) to edit the Markdown itself, and it saves as you type. Pin notes to the top, search them by title or text,
+  restore deleted ones from the trash. **Import .md** turns Markdown files into notes and **Export** saves a note as
+  a `.md` file.
+- **Sync (optional):** sign in with Google in Settings → Account and your board and notes follow you to your
+  other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark
   page: it follows your computer, or pick one in Settings → Appearance.
 - **Updates:** installed copies update themselves. Updates are signed; see [`RELEASING.md`](RELEASING.md).
@@ -73,8 +78,8 @@ On Windows, escape backslashes in JSON: `"C:\\Users\\you\\AppData\\Local\\Workde
 
 ### Tools
 
-Columns, types and people can be given by id or by name (case-insensitive). Tasks can be given by id or by exact
-title. Every result includes both ids and names.
+Columns, types and people can be given by id or by name (case-insensitive). Tasks and notes can be given by id or
+by exact title. Every result includes both ids and names. Deleting a note for good is left to the app.
 
 | Tool | What it does |
 |---|---|
@@ -89,6 +94,11 @@ title. Every result includes both ids and names.
 | `board_create_column` / `board_rename_column` / `board_move_column` / `board_set_column_color` / `board_delete_column` | Manage columns |
 | `board_list_types` / `board_create_type` / `board_update_type` / `board_delete_type` | Manage the list of types |
 | `board_list_people` | Known assignees |
+| `notes_list` | Notes, pinned first then most recently edited, with the start of each body; search `query`, `limit` |
+| `notes_get` | One note with its full Markdown body |
+| `notes_create` | `title`, `body` (Markdown), `pinned` |
+| `notes_update` | Change the title, `pinned`, or the body: `body` replaces it, `append` adds to its end |
+| `notes_delete` / `notes_restore` / `notes_list_trash` | Move a note to the trash, bring it back, or see the trash |
 
 When a call goes wrong, Claude gets a message that says how to fix it, for example the list of valid column
 names.
@@ -116,16 +126,18 @@ Signing in is optional and never needed for anything but sync. In **Settings →
 - **Server**: the sync server's address, `https://workdesk.thuongnm.info.vn` by default. Change it to use your own
   server (below). The Google button appears only when that server has Google sign-in configured.
 - **Sign in with Google** opens your browser. The first time an account signs in on a computer that already has
-  tasks in its local profile, Workdesk asks whether to copy them into the account. Columns, types and people with
-  the same name (ignoring case) are merged, and copying twice never duplicates a task.
-- Once signed in, the account's board syncs on its own: at start, a few seconds after each change (yours or
+  tasks or notes in its local profile, Workdesk asks whether to copy them into the account. Columns, types and
+  people with the same name (ignoring case) are merged, and copying twice never duplicates a task or a note.
+- Once signed in, the account's board and notes sync on their own: at start, a few seconds after each change (yours or
   Claude's), every minute, and with **Sync now**. The small indicator in the sidebar shows syncing, synced, offline
   or an error. Without a connection everything keeps working and syncs later.
 - **Sign out** switches back to the local profile. The account's data stays on the computer, and signing in again
   continues where it left off.
 
-Conflicts are settled per item: when the same task is changed on two computers before they sync, the later change
-wins and every computer ends up with the same result. Deleting, restoring and emptying the trash sync as well.
+Conflicts are settled per item: when the same task or note is changed on two computers before they sync, the
+later change wins and every computer ends up with the same result. Deleting, restoring and emptying the trash sync as well.
+Notes sync between computers whose Workdesk has the Notes module; a copy from before it (0.1.0) keeps syncing the
+board and picks up every note once it is updated.
 
 The sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS Keychain, Secret Service
 on Linux). Where there is none, the sign-in lasts until the app quits. Workdesk never stores tokens in a file.
@@ -146,7 +158,8 @@ issues tokens and runs the Google sign-in; it keeps no other data and sends no e
    authorized redirect URI `<PUBLIC_URL>/v1/auth/google/callback`. Without it the server runs and the app simply
    shows no sign-in button.
 5. Put it behind a reverse proxy with HTTPS that forwards `/v1/` and `/healthz`, and set `TRUST_PROXY=true`.
-   `GET /healthz` answers `{"status":"ok","protocol":1}` when the server and its database are up.
+   `GET /healthz` answers `{"status":"ok","protocol":2}` when the server and its database are up (`protocol` is the
+   newest sync protocol version the server speaks; Workdesk 0.1.0 speaks 1 and still syncs with it).
 
 [`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
 server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic

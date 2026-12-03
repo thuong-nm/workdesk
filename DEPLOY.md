@@ -105,7 +105,7 @@ from the server (see the note there).
 Checks after an update:
 
 ```bash
-curl -s https://workdesk.thuongnm.info.vn/healthz           # {"protocol":1,"status":"ok"}
+curl -s https://workdesk.thuongnm.info.vn/healthz           # {"protocol":2,"status":"ok"} (the version deployed)
 ssh <host> 'systemctl status workdesk-server --no-pager; journalctl -u workdesk-server -n 50 --no-pager'
 ```
 

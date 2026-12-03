@@ -380,6 +380,21 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   (`section-title`), an optional `body` detail in `ink-muted`, and one action button. Never a blank area.
 - **Markdown editor** (shared, `src/components/editor/`) — reads as prose; click or Enter turns it into a textarea;
   blur saves; links open in the system browser; raw HTML is never rendered; task-list checkboxes are rough.js boxes.
+  Two variants: `panel` (a field among others: the task description) and `page` (a whole note: the textarea uses
+  the prose size, opens as tall as the text it replaces without moving the page, and the caret lands on the word
+  you clicked in the rendered text). Escape leaves the textarea.
+- **Notes** — two panes. Left, the note list: a `surface-sunken` column (`sketch-2`, 256px, 288px from `xl`) that
+  scrolls on its own, with the count as a `pencil-note` on top. A row is the title (`card-title`, one line), two
+  lines of plain-text snippet (`caption`, `ink-muted`) and the edited time (`pencil-note`); a pin icon when pinned;
+  the selected row is a `surface` card with a sketch border. Up / Down / Home / End move through the list. Right,
+  the open note as a page (`max-w-prose`): the title is a borderless field in `prose-h1`, edited in place like a
+  file name (Enter or leaving it saves, Escape puts it back; ruled line on hover, the focus swash while typing);
+  beside it quiet icon buttons Pin (a yellow swash when pinned), Export .md, Move to trash; under it a
+  `pencil-note` line ("Edited 5 min ago · Pinned", "Saving…", or "Could not save the note" in `danger`); then the
+  body in the `page` editor, saved as you type (debounced) and on leaving it. Header: module title, the Notes /
+  Trash switch (the board's), search, **Import .md** (secondary) and **New note** (the screen's primary; `N`).
+  The trash shows the same two panes, read-only, with Restore and Delete forever on the page and Empty trash on
+  the list.
 - **Toasts** — bottom-right, `surface`, sketch border, hard shadow; errors start with a `status-red` dot and use
   `danger` for the title.
 - **Update banner** — a toast-like card: "Workdesk x.y.z is ready" with "Restart now" (secondary with a yellow
