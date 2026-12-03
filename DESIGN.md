@@ -554,7 +554,8 @@ Don't
 - No uniform app-style rounded corners; no pill buttons.
 - No rotated text; the only rotation is the dragged card's 2° tilt.
 - No handwriting font for paragraphs or long text.
-- No emoji as icons; icons are rough.js strokes at the border's stroke width.
+- No emoji as icons; icons are rough.js strokes at the border's stroke width. (A project's icon is the user's own
+  content and may be an emoji they picked — DECISIONS D88.)
 - No rough.js on card borders and no SVG displacement filters over text (performance with hundreds of cards).
 - No raw hex/rgb/hsl in components, no arbitrary Tailwind values for colour/radius/spacing (`bg-[#…]`, `p-[13px]`),
   no Tailwind default palette (the theme only contains tokens).

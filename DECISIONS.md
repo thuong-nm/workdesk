@@ -571,6 +571,47 @@ was pushed before the Store changes (D84–D86). The Store package 1.0.0.0 is bu
 change only what a packaged copy does (and the docs and CI), so outside the package it behaves like the GitHub
 release 1.0.0. From the next version on, the MSIX workflow builds every `v*` tag, so both come from one commit.
 
+## After 1.0.0: My Board, project codes and priorities
+
+**D88 — A project has a code and an icon.** Asked by the user. The code (2–10 of A–Z and 0–9, starting with a letter,
+written upper case) is required when a project is created and unique among the boards of a database; projects from
+before codes keep none until their owner gives them one. It is a board reference like the name and the id (D2), so
+Claude can say "create a task in WEB": a code wins over another board's name, two boards with one code (a project
+joined from another account may bring one) are ambiguous. The icon is one emoji or an image the app shrinks to
+128×128 (at most 96 KB, a `data:` URL in the project's `workspaces` record, so it syncs with no file storage); without
+one the badge shows the code. Both are owner-only, like the name (D67). Emoji stay out of the UI's own icons (DESIGN.md
+→ Don't): a project's emoji is the user's content, and the picker keeps its list as code points.
+
+**D89 — New keys of existing entities, without a protocol bump.** `workspaces.code`, `workspaces.icon` and
+`board_tasks.priority` are new `data` keys: the server stores them like any key and older clients ignore them, so
+neither the server nor the protocol version changes. The risk is a copy kept by Workdesk 1.0: it lacks the key, yet
+its record stamp can be newer than the key's, and after the update its empty value would win. So migration 0006
+writes the new keys out at the lowest stamp (`000000000000000-00000/server`) on the rows it finds, and starts every
+pull cursor again so values set elsewhere arrive; comparing versions, a key holding its default at that stamp counts
+as missing, so the full pull pushes nothing back (`crates/core/tests/sync_regressions.rs`, finding 7).
+
+**D90 — My Board shows every board's tasks.** Asked by the user, and in line with the product's focus on one person's
+own work: the personal board, signed in with projects, lists the tasks of every board (`board_list_all_tasks`).
+Chosen with the user: a project's task shows in My Board's column of the same name (trimmed, case-insensitive, as in
+D72), else — its own column being a done one — in My Board's first done column, else in the first column; a drag
+moves it to its own board's column of that name, and a drop into a column its board lacks is refused with a message
+naming the project (no column is created). Its project's icon sits at the card's top right, on My Board only (on a
+project's own board every card would carry the same icon); My Board's own tasks have none. A filter by board narrows
+the view. Every command about such a task names its board (`project`), so nothing switches boards; type and person
+filters match by name across boards. A project's own board still shows only its tasks.
+
+**D91 — Priority is a built-in task property.** Asked by the user: Urgent, High, Medium, Low, or none, stored as those
+words (`board_tasks.priority`) rather than as a custom field, so every board has it, Claude can set and filter it by
+name, and moving a task to another project keeps it. Cards show it as a pennant badge on its highlighter (red,
+orange, yellow, blue); "Priority" sorts most urgent first, then as by due date. A board that already had a custom
+field named "Priority" keeps it: the two are separate.
+
+**D92 — A right-click menu on cards; the task panel loses its Column row and "Add field".** Asked by the user. Open,
+Move to column ▸ (the task's own board's columns), Move to project ▸ (signed in, another board) and Move to trash;
+also on Shift+F10 and the Menu key, with arrow keys inside and → / ← for the submenus. The panel shows each property
+as one "label | value" row; the column is changed from the menu or by dragging, fields are added in Settings → Board
+→ Fields, and Move to project / Move to trash stay at the panel's foot whatever it is scrolled to.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
