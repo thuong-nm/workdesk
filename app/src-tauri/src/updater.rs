@@ -2,8 +2,9 @@
 //! background (minisign, public key in `tauri.conf.json`, `requireSignedVersion`), install it when the user
 //! agrees, then restart.
 //!
-//! Only installed builds can replace themselves (Windows NSIS, macOS .app, Linux AppImage); development builds
-//! and a bare binary report `supported: false` and never touch the network.
+//! Only installed builds can replace themselves (Windows NSIS, macOS .app, Linux AppImage); development builds,
+//! a bare binary and the Microsoft Store package (the Store updates it) report `supported: false` and never touch
+//! the network.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -126,18 +127,46 @@ fn friendly(e: tauri_plugin_updater::Error) -> UpdateError {
     UpdateError(msg)
 }
 
-/// Whether this build can update itself. `bundled` = an installer type was baked in by the bundler.
-pub fn support_for(current_version: String, debug: bool, bundled: bool) -> UpdateSupport {
-    let reason = if debug {
-        Some("Development builds don't update themselves.".to_string())
-    } else if !bundled {
-        Some(
+/// How this copy of Workdesk was installed, as far as updates are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    /// A debug build (`pnpm tauri dev`, `cargo run`).
+    Development,
+    /// The Microsoft Store package: the Store updates it (DECISIONS D68).
+    Store,
+    /// An installer type baked in by the bundler (NSIS, .app, AppImage): it updates itself.
+    Installer,
+    /// A bare release binary.
+    Bare,
+}
+
+impl Install {
+    pub fn current() -> Install {
+        if cfg!(debug_assertions) {
+            Install::Development
+        } else if workdesk_core::msix::is_packaged() {
+            Install::Store
+        } else if tauri::utils::platform::bundle_type().is_some() {
+            Install::Installer
+        } else {
+            Install::Bare
+        }
+    }
+}
+
+/// Whether this build can update itself.
+pub fn support_for(current_version: String, install: Install) -> UpdateSupport {
+    let reason = match install {
+        Install::Installer => None,
+        Install::Development => Some("Development builds don't update themselves.".to_string()),
+        Install::Store => {
+            Some("The Microsoft Store keeps this copy of Workdesk up to date.".to_string())
+        }
+        Install::Bare => Some(
             "This copy of Workdesk wasn't installed with an installer, so it can't update itself. \
              Download the latest version from GitHub."
                 .to_string(),
-        )
-    } else {
-        None
+        ),
     };
     UpdateSupport {
         supported: reason.is_none(),
@@ -147,11 +176,7 @@ pub fn support_for(current_version: String, debug: bool, bundled: bool) -> Updat
 }
 
 pub fn support<R: Runtime>(app: &AppHandle<R>) -> UpdateSupport {
-    support_for(
-        app.package_info().version.to_string(),
-        cfg!(debug_assertions),
-        tauri::utils::platform::bundle_type().is_some(),
-    )
+    support_for(app.package_info().version.to_string(), Install::current())
 }
 
 /// Mozilla's root CAs (parsed once), trusted in addition to the OS store (Windows PCs with automatic root
@@ -307,11 +332,13 @@ mod tests {
 
     #[test]
     fn only_installed_release_builds_update() {
-        assert!(support_for("0.1.0".into(), false, true).supported);
-        let dev = support_for("0.1.0".into(), true, true);
+        assert!(support_for("0.1.0".into(), Install::Installer).supported);
+        let dev = support_for("0.1.0".into(), Install::Development);
         assert!(!dev.supported && dev.reason.unwrap().contains("Development"));
-        let bare = support_for("0.1.0".into(), false, false);
+        let bare = support_for("0.1.0".into(), Install::Bare);
         assert!(!bare.supported && bare.reason.unwrap().contains("installer"));
+        let store = support_for("0.1.0".into(), Install::Store);
+        assert!(!store.supported && store.reason.unwrap().contains("Microsoft Store"));
     }
 
     #[test]

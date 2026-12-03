@@ -7,6 +7,7 @@
 pub mod account;
 pub mod board;
 mod error;
+pub mod msix;
 pub mod notes;
 pub mod profile;
 pub mod search;

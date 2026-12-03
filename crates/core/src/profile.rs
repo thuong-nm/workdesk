@@ -1,7 +1,8 @@
 //! Profiles and files (`docs/sync-protocol.md` → Client rules → Profiles and files).
 //!
 //! Everything lives in the **data folder**: the parent folder of `$WORKDESK_DB` when that is set, else
-//! `<OS data dir>/io.github.thuongnm.workdesk/`.
+//! `<OS data dir>/io.github.thuongnm.workdesk/` (in the Microsoft Store build, the package's `LocalState` folder:
+//! [`crate::msix`]).
 //!
 //! - `workdesk.db` (or `$WORKDESK_DB`): the **local** profile, used when nobody is signed in. Never synced.
 //! - `accounts/<user id>/workdesk.db`: one database per account that signed in on this device.
@@ -132,7 +133,8 @@ pub struct DataDir {
 
 impl DataDir {
     /// `$WORKDESK_DB` set → its parent folder (local database = `$WORKDESK_DB`); otherwise
-    /// `<OS data dir>/io.github.thuongnm.workdesk` (local database = `workdesk.db` in it).
+    /// `<OS data dir>/io.github.thuongnm.workdesk`, or the package's `LocalState` folder in the Microsoft Store build
+    /// (local database = `workdesk.db` in it).
     pub fn resolve() -> Result<DataDir> {
         if let Some(p) = std::env::var_os(DB_ENV).filter(|p| !p.is_empty()) {
             return Ok(DataDir::for_local_db(p));

@@ -65,6 +65,18 @@ rather than damaged. `.gitattributes` forces LF so the hashes match on Windows c
 **D13 — Concurrency.** WAL, `busy_timeout` 5 s, writes in `BEGIN IMMEDIATE` transactions (no lock-upgrade
 deadlocks between the app and the MCP server), `foreign_keys` on.
 
+**D66 — The Microsoft Store build keeps its data in its package's `LocalState` folder.** Windows virtualises a
+packaged app's writes under `%APPDATA%`: new files go to a private per-package folder, existing files are changed in
+place. On a computer that already has the installer build's data folder, the Store build would change
+`workdesk.db` in place but create its `-wal` and `-shm` files privately, while the installer build (or an MCP server
+started from it) uses the real ones: two write-ahead logs for one database. Considered: turning virtualisation off
+(the restricted capability `unvirtualizedResources`, which Microsoft describes as meant for games, so certification
+may refuse it; both builds would then share one folder). Chosen with the user: `%LOCALAPPDATA%\Packages\<package
+family>\LocalState`, a real folder that every process sees at the same path (`workdesk_core::msix`, from
+`GetCurrentPackageFamilyName`); `$WORKDESK_DB` still overrides it. The Store build therefore starts with its own
+data: a signed-in account comes back through sync, the local profile does not move by itself, and uninstalling the
+Store app deletes the folder (as for every Store app).
+
 ## App ↔ MCP
 
 **D14 — MCP server path: the app binary itself (`workdesk --mcp`).** Considered:
@@ -91,6 +103,12 @@ development and tests.
 its commands use, so its own writes never trigger it) and emits `workdesk://data-changed`; the UI reloads. Worst
 case ≈ 0.4 s plus a reload, within the 1 s target, with no file watcher.
 
+**D67 — Claude starts the Store build through its app execution alias.** The package lives in
+`C:\Program Files\WindowsApps\<name>_<version>_…`, a folder that changes with every update, so the manifest declares
+the alias `workdesk.exe` and Settings → MCP shows `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe`. A process
+started through the alias runs with the package identity, so the MCP server opens the same `LocalState` data folder
+as the app (D66). As with the installer build (D14), an update ends a running MCP server until Claude restarts it.
+
 ## Updates
 
 **D16 — Updater like Rocketly, minus what doesn't apply.** Kept: minisign signatures, `requireSignedVersion`,
@@ -98,6 +116,18 @@ background download + verify, ask before restart, 6-hour checks, "Check for upda
 Mozilla roots trusted on top of the OS store, readable error messages. Dropped: Microsoft Store detection and the
 certificate-probe diagnostics. Added: our own `version_comparator` (`updater::is_newer`, unit-tested): strictly
 newer only, never a downgrade, pre-releases only for pre-release builds.
+
+**D68 — The Microsoft Store gets an unsigned MSIX and updates it itself.** Considered: listing the NSIS installer
+in the Store. The Store does not re-sign an EXE or MSI, so that needs a paid code-signing certificate (Azure
+Artifact Signing only takes individuals in the USA and Canada) and the offline WebView2 installer, but would keep
+our updater. Chosen with the user: MSIX, which the Store signs and updates for free. The app reports
+`Install::Store` and leaves its updater off (the install folder is read-only, and the Store delivers updates);
+Settings → About says so. Tauri has no MSIX bundler, so `scripts/pack-msix.mjs` packs a `tauri build --no-bundle`
+executable with the Windows SDK's `makepri` and `makeappx` (stable and present on GitHub's Windows runners; Microsoft's
+`winapp` CLI is still a preview) and renders the logos from `app-icon.svg` at every scale and target size.
+`.github/workflows/msstore.yml` builds it for each tag as a workflow artifact, uploaded in Partner Center by hand.
+An MSIX version cannot start with 0, so the app went from 0.1.1 to 1.0.0 (chosen with the user over a Store-only
+offset that would have had to last forever); the fourth part stays 0 (reserved by the Store).
 
 ## UI and design
 

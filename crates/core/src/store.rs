@@ -38,14 +38,19 @@ pub const MIGRATION_SOURCES: &[&str] = &[
 /// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
 /// That is `accounts/<user id>/workdesk.db` in the data folder when `profile.json` names a signed-in account, else
 /// the local database: `$WORKDESK_DB` if set, else `<OS data dir>/io.github.thuongnm.workdesk/workdesk.db`
-/// (Linux `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`). The data folder is
-/// the parent of `$WORKDESK_DB` when that is set.
+/// (Linux `~/.local/share/…`, macOS `~/Library/Application Support/…`, Windows `%APPDATA%\…`; the Microsoft Store
+/// build uses its package's `LocalState` folder, see [`crate::msix`]). The data folder is the parent of
+/// `$WORKDESK_DB` when that is set.
 pub fn default_db_path() -> Result<PathBuf> {
     crate::profile::active_db_path()
 }
 
-/// `<OS data dir>/io.github.thuongnm.workdesk`: the data folder when `$WORKDESK_DB` is not set.
+/// `<OS data dir>/io.github.thuongnm.workdesk`: the data folder when `$WORKDESK_DB` is not set. The Microsoft Store
+/// build uses `%LOCALAPPDATA%\Packages\<package family>\LocalState` instead ([`crate::msix`]).
 pub(crate) fn os_data_dir() -> Result<PathBuf> {
+    if let Some(dir) = crate::msix::data_dir() {
+        return Ok(dir);
+    }
     let base = dirs::data_dir().ok_or_else(|| {
         Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
