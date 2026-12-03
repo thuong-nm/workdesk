@@ -36,8 +36,12 @@ use workdesk_core::sync::{
 };
 use workdesk_core::Store;
 
+/// An HLC `offset_ms` after the later of the wall clock and the process's HLC clock. The clock is shared by every
+/// test in this binary, and tests running in parallel push it ahead when they apply versions from the future, so
+/// "now" alone could fall behind a local edit made a moment ago and lose a comparison it is meant to win.
 fn hlc_at(offset_ms: i64) -> String {
-    Hlc::new((workdesk_core::now_ms() + offset_ms) as u64, 0).to_string()
+    let base = workdesk_core::now_ms().max(workdesk_core::sync::hlc::clock().last().wall_ms as i64);
+    Hlc::new((base + offset_ms) as u64, 0).to_string()
 }
 
 fn dirty(d: &Device, table: &str, id: &str) -> i64 {

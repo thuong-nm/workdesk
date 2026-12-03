@@ -17,6 +17,20 @@ Entry format:
 
 ---
 
+## 2026-12-03 — A sync regression test failed on CI one run in ten (fix commit after bab2d8d)
+
+- **Symptom:** CI run 47071697311 failed `an_orphan_update_stays_parked_without_any_effect`
+  (`crates/core/tests/sync_regressions.rs`): the task was still there after a purge that should have won. It passed
+  when run alone (30 of 30) and failed about once in ten runs of the whole file.
+- **Root cause:** the HLC clock is one `static` per process, as the app needs. The tests in a binary run in
+  parallel, and some apply versions stamped up to a minute in the future, which moves the shared clock ahead. The
+  helper `hlc_at(offset)` used the wall clock, so "now + 5 s" could be older than a task this test had just
+  created with the advanced clock, and the purge lost.
+- **Fix:** `hlc_at` counts from the later of the wall clock and `sync::hlc::clock().last()`.
+- **Verified by:** the whole file 40 times in a row with no failure (before: 1 failure in 10); the core tests.
+- **Lesson:** in tests that share a process-wide clock, derive "later than X" from that clock, never from the wall
+  time alone.
+
 ## 2026-12-03 — "Sort by" ran into "New task" on a narrow window (UI work after 0.1.1)
 
 - **Symptom:** at a window about 820px wide, the board header's "Sort by" control overlapped the "New task"
