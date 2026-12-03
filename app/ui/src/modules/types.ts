@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import type { IconName } from '@/components/sketch/Icon';
 
-/** A settings section a module contributes (Settings lists them before the global sections). */
+/** A settings section a module contributes (Settings shows them in a tab named after the module). */
 export interface ModuleSettingsSection {
   id: string;
   title: string;

@@ -51,8 +51,12 @@ describe('sidebar sync indicator', () => {
     expect(indicator).toHaveAccessibleName('Sync: Error: The server is having trouble. Open account settings');
     expect(indicator).toHaveAttribute('data-sync-state', 'error');
 
+    // Settings were last left on another tab: the indicator still opens Account.
+    act(() => useApp.setState({ settingsTab: 'about' }));
     fireEvent.click(indicator);
-    expect(screen.getByRole('heading', { name: 'Account' })).toHaveFocus();
+    const accountTab = screen.getByRole('tab', { name: 'Account' });
+    expect(accountTab).toHaveFocus();
+    expect(accountTab).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('tram@example.com')).toBeInTheDocument();
     expect(screen.getByText('Error: The server is having trouble.')).toBeInTheDocument();
   });
