@@ -186,7 +186,7 @@ computers without the Store.
 |---|---|
 | `packaging/msix/AppxManifest.xml` | The package manifest. `Name`, `Publisher` and `PublisherDisplayName` are copied exactly from Partner Center → Product management → Product identity; `@VERSION@` is filled in by the script |
 | `packaging/msix/Assets/` | Package images, made from `app-icon.svg` by `node scripts/msix-assets.mjs` (run it again after changing the icon) |
-| `packaging/msix/listing/app-tile-300.png` | The 1:1 Store logo, uploaded by hand in the Store listing |
+| `packaging/msix/listing/app-tile-{300,150,71}.png` | The 1:1 Store logos (300×300, 150×150, 71×71), uploaded by hand in the Store listing |
 | `scripts/package-msix.ps1` | Lays out the package, runs `makepri` and `makeappx` (Windows SDK) |
 | `.github/workflows/msix.yml` | Builds the package on Windows for every `v*` tag, and by hand (Actions → MSIX → Run workflow) |
 

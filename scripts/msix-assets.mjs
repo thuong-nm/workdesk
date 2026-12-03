@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Renders the Microsoft Store package images (packaging/msix/Assets/) and the Store listing tile
-// (packaging/msix/listing/) from app-icon.svg, with the Tauri CLI's own SVG renderer (`tauri icon --png`).
+// Renders the Microsoft Store package images (packaging/msix/Assets/) and the Store listing logos
+// (packaging/msix/listing/: 1:1 at 300, 150 and 71 pixels) from app-icon.svg, with the Tauri CLI's own SVG renderer (`tauri icon --png`).
 // Run from the repository root after changing the icon:
 //
 //   node scripts/msix-assets.mjs
@@ -26,12 +26,12 @@ const SCALES = [100, 125, 150, 200, 400];
 const LOGOS = { StoreLogo: 50, Square44x44Logo: 44, Square71x71Logo: 71, Square150x150Logo: 150, Square310x310Logo: 310 };
 const TARGET_SIZES = [16, 24, 32, 48, 256];
 const WIDE = { name: 'Wide310x150Logo', width: 310, height: 150 };
-const LISTING_TILE = 300;
+const LISTING_TILES = [300, 150, 71];
 
 const px = (base, scale) => Math.round((base * scale) / 100);
 
 // Every square size to render.
-const sizes = new Set([...TARGET_SIZES, LISTING_TILE]);
+const sizes = new Set([...TARGET_SIZES, ...LISTING_TILES]);
 for (const base of Object.values(LOGOS)) for (const s of SCALES) sizes.add(px(base, s));
 for (const s of SCALES) sizes.add(px(WIDE.height, s));
 
@@ -48,7 +48,6 @@ try {
 
   rmSync(assets, { recursive: true, force: true });
   mkdirSync(assets, { recursive: true });
-  mkdirSync(listing, { recursive: true });
 
   for (const [name, base] of Object.entries(LOGOS)) {
     for (const s of SCALES) writeFileSync(join(assets, `${name}.scale-${s}.png`), square(px(base, s)));
@@ -63,9 +62,11 @@ try {
     const height = px(WIDE.height, s);
     writeFileSync(join(assets, `${WIDE.name}.scale-${s}.png`), centred(decodePng(square(height)), width, height));
   }
-  writeFileSync(join(listing, `app-tile-${LISTING_TILE}.png`), square(LISTING_TILE));
+  rmSync(listing, { recursive: true, force: true });
+  mkdirSync(listing, { recursive: true });
+  for (const size of LISTING_TILES) writeFileSync(join(listing, `app-tile-${size}.png`), square(size));
 
-  console.log(`${readdirSync(assets).length} images in ${assets}, the Store tile in ${listing}`);
+  console.log(`${readdirSync(assets).length} images in ${assets}, ${readdirSync(listing).length} Store logos in ${listing}`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
