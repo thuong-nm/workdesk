@@ -31,8 +31,8 @@ use workdesk_core::notes::{self, Note, NoteFilter};
 use workdesk_core::profile::{DataDir, Profile};
 use workdesk_core::projects::{self, Invitation, Invite, Member, Project};
 use workdesk_core::sync::{
-    self, BoxFuture, LocalSummary, PullResponse, PushResponse, SyncEngine, SyncRecord, SyncReport,
-    SyncTransport, TransportError,
+    self, BoxFuture, LocalSummary, PullResponse, PushResponse, Role, SyncEngine, SyncRecord,
+    SyncReport, SyncTransport, TransportError,
 };
 use workdesk_core::Store;
 use workdesk_server::test_support::{spawn_at, spawn_with, test_database, FakeGoogle, TestServer};
@@ -663,7 +663,7 @@ pub async fn share_project(owner: &mut Machine, member: &mut Machine, name: &str
     let email = member.user().email.clone();
     owner
         .client
-        .invite(&p.id, &email)
+        .invite(&p.id, &email, Role::Manager, None)
         .await
         .unwrap_or_else(|e| panic!("invite {email}: {e}"));
     member.sync().await;

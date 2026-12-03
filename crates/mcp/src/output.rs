@@ -388,7 +388,7 @@ pub(crate) struct ProjectOut {
     pub personal: bool,
     /// The board the Workdesk app shows (the board tools' default).
     pub current: bool,
-    /// The user's role: "owner" or "editor".
+    /// The user's role: "owner", "manager" or "developer" (sees and changes only the tasks assigned to them).
     pub role: &'static str,
     /// The owner first.
     #[serde(skip_serializing_if = "Vec::is_empty")]

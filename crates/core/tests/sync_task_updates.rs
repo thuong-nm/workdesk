@@ -224,6 +224,7 @@ async fn a_task_purge_from_elsewhere_removes_its_updates_without_pushing_anythin
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     let rep = a.sync().await;
     assert_eq!(rep.purged, 1, "{rep:?}");
@@ -250,6 +251,7 @@ fn update_record(server: &FakeServer, id: &str, task_id: &str, text: &str) -> Sy
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     }
 }
 
@@ -279,6 +281,7 @@ async fn an_update_waits_for_its_task_and_is_dropped_when_the_task_is_gone() {
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     };
     server.inject(task_record(Some(json!({
         "column_id": column, "title": "Late", "type_id": null, "source": "", "description": "",

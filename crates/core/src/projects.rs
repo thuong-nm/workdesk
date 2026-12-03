@@ -65,6 +65,9 @@ pub struct Project {
     pub personal: bool,
     /// This account's role (`owner` for the personal workspace).
     pub role: Role,
+    /// This account's person on the board (assigning a task to it assigns this account; a developer sees only those
+    /// tasks); `""` for the personal workspace or while the account is unknown.
+    pub person_id: String,
     /// The owner's user id (`""` while unknown: the personal workspace before the first sync, a project created
     /// offline before its registration).
     pub owner_id: String,
@@ -88,6 +91,8 @@ pub struct Member {
     pub email: String,
     pub role: Role,
     pub joined_at: i64,
+    /// The member's person on the project's board ([`member_person_id`]): assigning a task to it assigns the member.
+    pub person_id: String,
 }
 
 /// A pending invitation of a project.
@@ -96,6 +101,8 @@ pub struct Member {
 pub struct Invite {
     pub email: String,
     pub invited_at: i64,
+    /// The role joining gives.
+    pub role: Role,
 }
 
 /// An invitation addressed to this account (from the last refresh, so the app shows it offline).
@@ -107,11 +114,14 @@ pub struct Invitation {
     pub invited_by_name: String,
     pub invited_by_email: String,
     pub invited_at: i64,
+    /// The role joining gives.
+    pub role: Role,
 }
 
-impl From<ServerMember> for Member {
-    fn from(m: ServerMember) -> Self {
+impl Member {
+    fn of(project_id: &str, m: ServerMember) -> Self {
         Member {
+            person_id: member_person_id(project_id, &m.user_id).unwrap_or_default(),
             user_id: m.user_id,
             name: m.name,
             email: m.email,
@@ -126,6 +136,7 @@ impl From<ServerInvite> for Invite {
         Invite {
             email: i.email,
             invited_at: i.invited_at,
+            role: i.role,
         }
     }
 }
@@ -138,8 +149,47 @@ impl From<ServerInvitation> for Invitation {
             invited_by_name: i.invited_by.name,
             invited_by_email: i.invited_by.email,
             invited_at: i.invited_at,
+            role: i.role,
         }
     }
+}
+
+/// The id of a member's person on a project's board: UUID v5 with the project id as namespace and
+/// `people/member/<user id>` as name, the server's and every client's (`docs/sync-protocol.md` → Roles). `None` when
+/// the project id is not a UUID.
+pub fn member_person_id(project_id: &str, user_id: &str) -> Option<String> {
+    let namespace = uuid::Uuid::parse_str(project_id).ok()?;
+    Some(uuid::Uuid::new_v5(&namespace, format!("people/member/{user_id}").as_bytes()).to_string())
+}
+
+/// This account's role on the board `ws`: the owner of the personal workspace and of anything not a project here.
+pub(crate) fn role_on(conn: &Connection, ws: &str) -> Result<Role> {
+    let role: Option<String> = conn
+        .prepare_cached("SELECT role FROM projects WHERE workspace_id = ?1")?
+        .query_row([ws], |r| r.get(0))
+        .optional()?;
+    Ok(role.as_deref().map_or(Role::Owner, Role::parse))
+}
+
+/// Refuses `action` (e.g. "change its columns") on the board `ws` when this account is a developer there: a
+/// developer changes only the tasks assigned to it, and the server would refuse the change anyway (D3: the message
+/// says who can).
+pub(crate) fn require_manager(conn: &Connection, ws: &str, action: &str) -> Result<()> {
+    if role_on(conn, ws)? != Role::Developer {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "You're a developer on “{}”, so you can't {action}. Its owner or a manager can.",
+        board_name(conn, ws)?
+    )))
+}
+
+/// This account's person on the board `ws` when it is a developer there (its new tasks are assigned to it).
+pub(crate) fn developer_person(conn: &Connection, ws: &str) -> Result<Option<String>> {
+    if role_on(conn, ws)? != Role::Developer {
+        return Ok(None);
+    }
+    Ok(account_user(conn)?.and_then(|u| member_person_id(ws, &u.id)))
 }
 
 // ------------------------------------------------------------------------------------------------ reading
@@ -345,15 +395,25 @@ fn all(conn: &Connection, personal: &str) -> Result<Vec<Project>> {
         icon: String::new(),
         personal: true,
         role: Role::Owner,
+        person_id: String::new(),
         owner_id: account_user(conn)?.map(|u| u.id).unwrap_or_default(),
         members: Vec::new(),
         invites: Vec::new(),
         registered: account,
         current: current == personal,
     }];
+    let me = account_user(conn)?.map(|u| u.id);
     for r in rows(conn)? {
         out.push(Project {
             current: current == r.id,
+            person_id: me
+                .as_deref()
+                .and_then(|u| member_person_id(&r.id, u))
+                .unwrap_or_default(),
+            members: parse_list::<ServerMember>(&r.members)
+                .into_iter()
+                .map(|m| Member::of(&r.id, m))
+                .collect(),
             id: r.id,
             name: r.name,
             code: r.code,
@@ -361,10 +421,6 @@ fn all(conn: &Connection, personal: &str) -> Result<Vec<Project>> {
             personal: false,
             role: Role::parse(&r.role),
             owner_id: r.owner_id,
-            members: parse_list::<ServerMember>(&r.members)
-                .into_iter()
-                .map(Member::from)
-                .collect(),
             invites: parse_list::<ServerInvite>(&r.invites)
                 .into_iter()
                 .map(Invite::from)
@@ -1165,6 +1221,137 @@ mod tests {
         assert_eq!(e.code(), "invalid");
     }
 
+    /// A developer (protocol 4) changes tasks only: the board's structure and deleting are refused here, with who can
+    /// do it; its new tasks are assigned to its member person, or it would never see them.
+    #[test]
+    fn developers_change_only_tasks_and_their_tasks_are_assigned_to_them() {
+        use crate::board::{self, NewTask, TaskPatch};
+        const P: &str = "0190a5d0-0000-7000-8000-0000000000bb";
+        let mut store = account_store();
+        let personal = store.workspace_id().to_string();
+        let bo = crate::account::User {
+            id: "0190a5d0-0000-7000-8000-0000000000b0".into(),
+            email: "bo@example.com".into(),
+            name: "Bo".into(),
+            workspace_id: personal.clone(),
+            created_at: 1,
+        };
+        state::set(
+            store.conn(),
+            ACCOUNT_USER,
+            &serde_json::to_string(&bo).unwrap(),
+        )
+        .unwrap();
+        let member = |user_id: &str, name: &str, role: Role| ServerMember {
+            user_id: user_id.into(),
+            name: name.into(),
+            email: format!("{}@example.com", name.to_lowercase()),
+            role,
+            joined_at: 1,
+        };
+        let list = ProjectList {
+            projects: vec![ServerProject {
+                id: P.into(),
+                name: "Shared".into(),
+                role: Role::Developer,
+                owner_id: "u-ada".into(),
+                members: vec![
+                    member("u-ada", "Ada", Role::Owner),
+                    member(&bo.id, "Bo", Role::Developer),
+                ],
+                invites: vec![],
+                created_at: 1,
+            }],
+            invitations: vec![],
+        };
+        {
+            let _quiet = store.sync_suppression().suppress();
+            store
+                .write(|tx| apply_project_list(tx, &personal, &list))
+                .unwrap();
+        }
+        // The board as pulled: a column and Bo's member person.
+        let me = member_person_id(P, &bo.id).unwrap();
+        store
+            .conn()
+            .execute_batch(&format!(
+                "INSERT INTO board_columns (id, workspace_id, created_at, updated_at, name, color, sort_key)
+                 VALUES ('c1', '{P}', 1, 1, 'Todo', 'pencil', 'U');
+                 INSERT INTO people (id, workspace_id, created_at, updated_at, name) VALUES ('{me}', '{P}', 1, 1, 'Bo');"
+            ))
+            .unwrap();
+        let p = resolve_project(&store, "Shared").unwrap();
+        assert_eq!(
+            (p.role, p.person_id.as_str()),
+            (Role::Developer, me.as_str())
+        );
+        assert_eq!(p.members[1].person_id, me);
+        assert_eq!(
+            p.members[0].person_id,
+            member_person_id(P, "u-ada").unwrap()
+        );
+
+        let refused = |e: Error| {
+            assert_eq!(e.code(), "invalid", "{e}");
+            assert!(
+                e.to_string()
+                    .starts_with("You're a developer on “Shared”, so you can't"),
+                "{e}"
+            );
+            assert!(
+                e.to_string().ends_with("Its owner or a manager can."),
+                "{e}"
+            );
+        };
+        refused(board::create_column(&mut store, Some(P), "Mine", None, None).unwrap_err());
+        refused(board::create_type(&mut store, Some(P), "Spike", None).unwrap_err());
+        refused(
+            board::create_task(
+                &mut store,
+                Some(P),
+                NewTask {
+                    title: "For someone new".into(),
+                    assignees: vec!["Someone".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        );
+
+        // Bo's new task is assigned to Bo; Bo edits it but never deletes it.
+        let t = board::create_task(
+            &mut store,
+            Some(P),
+            NewTask {
+                title: "Found a bug".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            t.assignees
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            [me.as_str()]
+        );
+        board::update_task(
+            &mut store,
+            Some(P),
+            &t.id,
+            TaskPatch {
+                title: Some("Found a bug, fixing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        refused(board::delete_task(&mut store, Some(P), &t.id).unwrap_err());
+        refused(board::empty_trash(&mut store, Some(P)).unwrap_err());
+
+        // Bo's own board is Bo's.
+        board::create_column(&mut store, None, "Mine", None, None).unwrap();
+    }
+
     #[test]
     fn editors_are_told_who_the_owner_is() {
         let mut store = account_store();
@@ -1173,7 +1360,7 @@ mod tests {
             projects: vec![ServerProject {
                 id: "0190a5d0-0000-7000-8000-0000000000aa".into(),
                 name: "Shared".into(),
-                role: Role::Editor,
+                role: Role::Manager,
                 owner_id: "u-ada".into(),
                 members: vec![
                     ServerMember {
@@ -1187,7 +1374,7 @@ mod tests {
                         user_id: "u-bo".into(),
                         name: "Bo".into(),
                         email: "bo@example.com".into(),
-                        role: Role::Editor,
+                        role: Role::Manager,
                         joined_at: 2,
                     },
                 ],

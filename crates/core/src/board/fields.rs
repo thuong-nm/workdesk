@@ -434,6 +434,7 @@ pub fn create_field(
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         check_room(tx, &ws)?;
         let name = valid_name(tx, &ws, name, None)?;
         let options = valid_options(kind, &options)?;
@@ -454,6 +455,7 @@ pub fn update_field(
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         let f = resolve(tx, &ws, field)?;
         if f.deleted {
             return Err(Error::Invalid(format!(
@@ -491,6 +493,7 @@ pub fn move_field(
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         let f = resolve(tx, &ws, field)?;
         if f.deleted {
             return Err(Error::Invalid(format!(
@@ -514,6 +517,7 @@ pub fn delete_field(store: &mut Store, project: Option<&str>, field: &str) -> Re
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         let f = resolve(tx, &ws, field)?;
         if !f.deleted {
             tx.execute(
@@ -532,6 +536,7 @@ pub fn restore_field(store: &mut Store, project: Option<&str>, field: &str) -> R
     let personal = store.workspace_id().to_string();
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         let f = resolve(tx, &ws, field)?;
         if !f.deleted {
             return Ok(f.id);
@@ -559,6 +564,7 @@ pub fn purge_field(store: &mut Store, project: Option<&str>, field: &str) -> Res
     let personal = store.workspace_id().to_string();
     store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its custom fields")?;
         let f = resolve(tx, &ws, field)?;
         if !f.deleted {
             return Err(Error::Invalid(format!(

@@ -249,6 +249,7 @@ pub(crate) fn encode_keys(
                     },
                     server_seq: None,
                     updated_at: None,
+                    hidden: false,
                 });
             }
         } else if let Some(spec) = codec::spec(k.entity) {
@@ -266,7 +267,8 @@ pub(crate) fn encode_keys(
 ///   accepted purge is forgotten;
 /// - merged: the server's result is staged in the inbox, so the apply step merges it like a pulled record;
 /// - rejected: the row is replaced by the server's version as it is (values, stamps, `dirty = 0`);
-/// - refused: nothing changes (the engine refreshes the projects).
+/// - refused: the engine refreshes the projects; a row a developer may not write (`forbidden`, `not_visible`) goes
+///   ([`drop_refused`]), others stay as they are.
 pub(crate) fn apply_push_result(
     conn: &Connection,
     pushed: &[SyncRecord],
@@ -308,9 +310,62 @@ pub(crate) fn apply_push_result(
     for r in &resp.refused {
         tracing::info!(entity = %r.entity, id = %r.id, workspace = %r.workspace_id, reason = %r.reason,
             "the server refused a pushed record");
+        if matches!(r.reason.as_str(), REFUSED_FORBIDDEN | REFUSED_NOT_VISIBLE) {
+            drop_refused(conn, &r.entity, &r.id, &r.workspace_id)?;
+        }
         stats.refused += 1;
     }
     Ok(stats)
+}
+
+/// `refused` reason (protocol 4): a developer may not write the record and the server has no version of it.
+pub(crate) const REFUSED_FORBIDDEN: &str = "forbidden";
+/// `refused` reason (protocol 4): the record belongs to a task the developer can't see.
+pub(crate) const REFUSED_NOT_VISIBLE: &str = "not_visible";
+
+/// A row the server refused because this account is a developer that may not write it: the row goes (with what hangs
+/// on it, by ON DELETE CASCADE) and so does a pending purge of it, without pushing anything (the caller holds stamping
+/// suppression). A row something here still points at (a column with tasks) can't go: it is marked clean instead, so
+/// it is not pushed again and again.
+fn drop_refused(conn: &Connection, entity: &str, id: &str, ws: &str) -> Result<()> {
+    let Some(table) = static_table(entity) else {
+        return Ok(());
+    };
+    conn.execute(
+        "DELETE FROM sync_purged WHERE entity = ?1 AND id = ?2",
+        params![table, id],
+    )?;
+    if row_workspace(conn, table, id)?.as_deref() != Some(ws) {
+        return Ok(());
+    }
+    if is_referenced(conn, table, id)? {
+        conn.execute(&format!("UPDATE {table} SET dirty = 0 WHERE id = ?1"), [id])?;
+    } else {
+        conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id])?;
+    }
+    Ok(())
+}
+
+/// A pulled record this account may not see (`hidden`, a developer's pull): its copy here goes with what hangs on it
+/// (a task's assignee rows, updates and field values, by ON DELETE CASCADE), and so does a pending purge of it.
+/// Nothing is pushed (stamping is suppressed while the inbox applies) and no purge is remembered, so the row comes
+/// back when it is visible again. Only tasks and their children are ever hidden; a row something still points at is
+/// left alone.
+fn hide_local(conn: &Connection, spec: &EntitySpec, rec: &SyncRecord) -> Result<Outcome> {
+    conn.execute(
+        "DELETE FROM sync_purged WHERE entity = ?1 AND id = ?2",
+        params![spec.table, rec.id],
+    )?;
+    if row_workspace(conn, spec.table, &rec.id)?.is_none()
+        || is_referenced(conn, spec.table, &rec.id)?
+    {
+        return Ok(Outcome::Ignored);
+    }
+    conn.execute(
+        &format!("DELETE FROM {} WHERE id = ?1", spec.table),
+        [&rec.id],
+    )?;
+    Ok(Outcome::Purged)
 }
 
 /// The workspace the row `id` of `table` belongs to, when the row exists.
@@ -683,6 +738,9 @@ fn merge_one(
             "dropping a record whose id belongs to a row of another workspace");
         return Ok(Outcome::Skipped);
     }
+    if rec.hidden {
+        return hide_local(conn, spec, rec);
+    }
     clock().observe_str(&rec.hlc);
     if let Some((local, dirty)) = codec::encode(conn, spec, &rec.id)? {
         let remote = canonical_remote(conn, spec, rec)?;
@@ -964,6 +1022,119 @@ mod tests {
             )
             .unwrap()
             != 0
+    }
+
+    fn count(store: &Store, sql: &str) -> i64 {
+        store.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// A developer's pull hides a task assigned to someone else now: the copy here goes with its update, nothing is
+    /// pushed, and the task comes back whole when it is visible again (`docs/sync-protocol.md` → Roles).
+    #[test]
+    fn a_hidden_record_takes_the_row_away_without_pushing_anything() {
+        let (_dir, mut store) = account();
+        let t = task(&mut store, "Someone else's now");
+        board::add_task_update(
+            &mut store,
+            None,
+            &t,
+            board::NewTaskUpdate {
+                text: "Started".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        store
+            .conn()
+            .execute_batch(
+                "UPDATE board_tasks SET dirty = 0; UPDATE board_task_updates SET dirty = 0;",
+            )
+            .unwrap();
+        let spec = codec::spec("board_tasks").unwrap();
+        let (mut whole, _) = codec::encode(store.conn(), spec, &t).unwrap().unwrap();
+        let workspaces: HashSet<String> = [WS.to_string()].into();
+        let dirty_before = dirty_keys(store.conn(), &workspaces).unwrap().len();
+
+        let hidden = SyncRecord {
+            entity: "board_tasks".into(),
+            id: t.clone(),
+            workspace_id: WS.into(),
+            data: None,
+            fields: None,
+            version: 9,
+            hlc: clock().tick().to_string(),
+            deleted: false,
+            device_id: "server".into(),
+            server_seq: Some(50),
+            updated_at: Some(1),
+            hidden: true,
+        };
+        assert!(!hidden.is_purge());
+        stage(store.conn(), &hidden).unwrap();
+        let stats = apply_inbox(&mut store).unwrap();
+        assert_eq!(stats.purged, 1, "{stats:?}");
+        assert!(
+            stats.purged_ids.tasks.is_empty(),
+            "a hidden task is not purged"
+        );
+        assert_eq!(count(&store, "SELECT count(*) FROM board_tasks"), 0);
+        assert_eq!(count(&store, "SELECT count(*) FROM board_task_updates"), 0);
+        assert_eq!(count(&store, "SELECT count(*) FROM sync_purged"), 0);
+        let dirty_after = dirty_keys(store.conn(), &workspaces).unwrap().len();
+        assert!(dirty_after <= dirty_before, "nothing new to push");
+
+        // Assigned again: the server sends it whole, and it is here again.
+        whole.server_seq = Some(51);
+        whole.hlc = clock().tick().to_string();
+        whole.fields = None;
+        stage(store.conn(), &whole).unwrap();
+        apply_inbox(&mut store).unwrap();
+        assert_eq!(count(&store, "SELECT count(*) FROM board_tasks"), 1);
+    }
+
+    /// The server refuses a developer's rows it may not write: those go here too (a pending purge with them), any
+    /// other refusal leaves the row as it is.
+    #[test]
+    fn rows_a_developer_may_not_write_go_when_refused() {
+        let (_dir, mut store) = account();
+        let forbidden = task(&mut store, "Not assigned to me");
+        let not_visible = task(&mut store, "Someone else's");
+        let other = task(&mut store, "Elsewhere");
+        let device = state::device_id(&store).unwrap();
+        let workspaces: HashSet<String> = [WS.to_string()].into();
+        let keys = dirty_keys(store.conn(), &workspaces).unwrap();
+        let pushed = encode_keys(store.conn(), &keys, &device).unwrap();
+        let refused = |id: &str, reason: &str| PushRefused {
+            entity: "board_tasks".into(),
+            id: id.into(),
+            workspace_id: WS.into(),
+            reason: reason.into(),
+        };
+        let resp = PushResponse {
+            accepted: vec![],
+            merged: vec![],
+            rejected: vec![],
+            refused: vec![
+                refused(&forbidden, REFUSED_FORBIDDEN),
+                refused(&not_visible, REFUSED_NOT_VISIBLE),
+                refused(&other, "not_member"),
+            ],
+        };
+        let stats = {
+            let _quiet = store.sync_suppression().suppress();
+            store
+                .write(|tx| apply_push_result(tx, &pushed, &resp))
+                .unwrap()
+        };
+        assert_eq!(stats.refused, 3);
+        let ids: Vec<String> = board::list_tasks(&store, None, &Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, std::slice::from_ref(&other));
+        assert!(dirty(&store, "board_tasks", &other));
+        assert_eq!(count(&store, "SELECT count(*) FROM sync_purged"), 0);
     }
 
     #[test]

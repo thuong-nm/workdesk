@@ -25,6 +25,7 @@ mod move_to_project;
 mod notes_sync;
 mod offline;
 mod random;
+mod roles;
 mod sharing;
 mod sign_out;
 mod task_details;

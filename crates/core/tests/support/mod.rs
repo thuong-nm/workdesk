@@ -496,7 +496,7 @@ impl FakeServer {
         ServerProject {
             id: p.id.clone(),
             name: p.name.clone(),
-            role: self.role_in(st, &p.id).unwrap_or(Role::Editor),
+            role: self.role_in(st, &p.id).unwrap_or(Role::Manager),
             owner_id: p.owner_id.clone(),
             members,
             invites: p
@@ -505,6 +505,7 @@ impl FakeServer {
                 .map(|(email, at)| ServerInvite {
                     email: email.clone(),
                     invited_at: *at,
+                    role: Role::Manager,
                 })
                 .collect(),
             created_at: p.created_at,
@@ -536,6 +537,7 @@ impl FakeServer {
                         name: owner.as_ref().map(|u| u.name.clone()).unwrap_or_default(),
                         email: owner.map(|u| u.email).unwrap_or_default(),
                     },
+                    role: Role::Manager,
                     invited_at: p
                         .invites
                         .iter()
@@ -606,6 +608,7 @@ impl FakeServer {
             device_id: SERVER_DEVICE.into(),
             server_seq: Some(seq),
             updated_at: Some(seq),
+            hidden: false,
         }
         .with_complete_fields();
         st.records
@@ -633,7 +636,7 @@ impl FakeServer {
         let before = p.invites.len();
         p.invites.retain(|(e, _)| *e != email);
         assert!(p.invites.len() < before, "no invitation for {email}");
-        p.members.push((self.user.id.clone(), Role::Editor, seq));
+        p.members.push((self.user.id.clone(), Role::Manager, seq));
     }
 
     /// `DELETE /v1/projects/{id}/members/{user}` (the owner removes an editor, or an editor leaves).

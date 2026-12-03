@@ -182,6 +182,7 @@ async fn a_change_to_a_key_the_server_version_lacks_is_pushed() {
         device_id: "v2-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     };
     server.inject(rec("From a v2 client", hlc_at(0), 1));
     a.sync().await;
@@ -256,6 +257,7 @@ fn from_v(base: &SyncRecord, v: &server_merge::Version, seq: i64) -> SyncRecord 
         device_id: v.device_id.clone(),
         server_seq: Some(seq),
         updated_at: Some(seq),
+        hidden: false,
     }
 }
 
@@ -359,6 +361,7 @@ async fn an_unknown_assignee_does_not_make_a_push_loop() {
         device_id: "b".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     a.sync().await;
     board::update_task(
@@ -424,6 +427,7 @@ async fn references_to_another_workspace_count_as_missing() {
         device_id: "b".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     };
     let in_personal_column = uuid::Uuid::now_v7().to_string();
     let of_personal_type = uuid::Uuid::now_v7().to_string();
@@ -461,6 +465,7 @@ async fn references_to_another_workspace_count_as_missing() {
         device_id: "b".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     let rep = a.sync().await;
     assert_eq!(rep.parked, 3, "{rep:?}");
@@ -639,6 +644,7 @@ async fn an_orphan_update_stays_parked_without_any_effect() {
         device_id: "b".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     let rep = a.sync().await;
     assert_eq!(rep.parked, 1, "{rep:?}");
@@ -901,6 +907,7 @@ async fn the_full_pull_after_the_upgrade_marks_nothing_dirty() {
         device_id: "v1.0-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     a.sync().await;
     assert_eq!(dirty(&a, "board_tasks", &id), 0);

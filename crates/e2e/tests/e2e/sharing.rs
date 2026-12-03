@@ -102,7 +102,13 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
     );
 
     // Ada invites Bo by his email address; Ada's app lists the invitation, and Bo's shows it after a sync.
-    let invite = a.client.invite(&p.id, &bo.email).await.unwrap();
+    let sent = a
+        .client
+        .invite(&p.id, &bo.email, Role::Manager, Some("en"))
+        .await
+        .unwrap();
+    assert!(!sent.emailed, "the test server sends no email");
+    let invite = sent.invite;
     assert_eq!(invite.email, bo.email);
     a.sync().await;
     assert_eq!(
@@ -110,6 +116,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
         vec![Invite {
             email: bo.email.clone(),
             invited_at: invite.invited_at,
+            role: Role::Manager,
         }]
     );
     assert!(b.invitations().is_empty());
@@ -123,6 +130,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
             invited_by_name: ada_user.name.clone(),
             invited_by_email: ada_user.email.clone(),
             invited_at: invite.invited_at,
+            role: Role::Manager,
         }]
     );
     assert!(b.project(&p.id).is_none(), "not a member before joining");
@@ -137,7 +145,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
 
     // Bo joins in the app; his next sync brings the board.
     let joined = b.client.join_project(&p.id).await.unwrap();
-    assert_eq!(joined.role, Role::Editor);
+    assert_eq!(joined.role, Role::Manager);
     let report = b.sync().await;
     assert_eq!(report.projects_added, 1, "{report:?}");
     assert!(report.shared, "{report:?}");
@@ -150,7 +158,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
             on_b.owner_id.as_str(),
             on_b.name.as_str()
         ),
-        (Role::Editor, true, ada_user.id.as_str(), "Website")
+        (Role::Manager, true, ada_user.id.as_str(), "Website")
     );
     let members = |m: &Machine| {
         m.project(&p.id)
@@ -162,7 +170,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
     };
     let both = vec![
         (ada_user.id.clone(), Role::Owner),
-        (bo_user.id.clone(), Role::Editor),
+        (bo_user.id.clone(), Role::Manager),
     ];
     assert_eq!(members(&b), both);
     assert!(on_b.invites.is_empty());
@@ -378,6 +386,7 @@ async fn a_members_personal_board_and_notes_never_reach_the_other_member() {
             device_id: b.device_id(),
             server_seq: None,
             updated_at: None,
+            hidden: false,
         }])
         .await
         .unwrap_err();

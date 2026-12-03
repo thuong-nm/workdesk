@@ -518,9 +518,43 @@ pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> 
             ],
         )?;
         set_assignees(tx, &ws, &id, &input.assignees)?;
+        assign_developer(tx, &ws, &id)?;
         Ok((ws, id))
     })?;
     resolve(store.conn(), &ws, &id)
+}
+
+/// A developer's new task is assigned to its member person too: a developer only sees the tasks assigned to it
+/// (`docs/sync-protocol.md` → Roles), and the server refuses others.
+fn assign_developer(conn: &Connection, ws: &str, task_id: &str) -> Result<()> {
+    let Some(me) = crate::projects::developer_person(conn, ws)? else {
+        return Ok(());
+    };
+    let (assigned, count): (bool, i64) = conn.query_row(
+        "SELECT coalesce(max(person_id = ?2), 0), count(*) FROM board_task_assignees WHERE task_id = ?1",
+        params![task_id, me],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if assigned {
+        return Ok(());
+    }
+    let here: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM people WHERE id = ?1 AND workspace_id = ?2)",
+        params![me, ws],
+        |r| r.get(0),
+    )?;
+    if !here {
+        return Err(Error::Invalid(format!(
+            "“{}” hasn't finished syncing on this computer yet, so the task can't be assigned to you. Try again in a \
+             moment.",
+            crate::projects::board_name(conn, ws)?
+        )));
+    }
+    conn.execute(
+        "INSERT INTO board_task_assignees (task_id, person_id, position) VALUES (?1, ?2, ?3)",
+        params![task_id, me, count],
+    )?;
+    Ok(())
 }
 
 /// Changes the given fields of a task.
@@ -630,6 +664,7 @@ pub fn delete_task(store: &mut Store, project: Option<&str>, task: &str) -> Resu
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "delete tasks")?;
         let t = resolve(tx, &ws, task)?;
         tx.execute(
             "UPDATE board_tasks SET deleted = 1, updated_at = ?2 WHERE id = ?1",
@@ -670,6 +705,7 @@ pub fn purge_task(store: &mut Store, project: Option<&str>, task: &str) -> Resul
     let personal = store.workspace_id().to_string();
     store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "delete tasks")?;
         let t = resolve(tx, &ws, task)?;
         if !t.deleted {
             return Err(Error::Invalid(format!(
@@ -717,6 +753,7 @@ pub fn empty_trash(store: &mut Store, project: Option<&str>) -> Result<usize> {
     let personal = store.workspace_id().to_string();
     store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "delete tasks")?;
         Ok(tx.execute(
             "DELETE FROM board_tasks WHERE workspace_id = ?1 AND deleted = 1",
             [&ws],
@@ -744,6 +781,8 @@ pub fn move_task_to_project(
         let from = scope(tx, &personal, project)?;
         let t = resolve(tx, &from, task)?;
         let to = scope(tx, &personal, Some(target))?;
+        crate::projects::require_manager(tx, &from, "move tasks to another project")?;
+        crate::projects::require_manager(tx, &to, "move tasks to another project")?;
         if to == from {
             return Err(Error::Invalid(format!(
                 "\"{}\" is already in \"{}\". Name another project to move it to.",

@@ -81,6 +81,7 @@ fn record(
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     }
 }
 

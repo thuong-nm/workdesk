@@ -372,6 +372,7 @@ pub(crate) fn encode(
                     device_id,
                     server_seq: None,
                     updated_at: None,
+                    hidden: false,
                 },
                 r.get::<_, i64>(5)? != 0,
             ))

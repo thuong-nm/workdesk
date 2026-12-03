@@ -612,6 +612,7 @@ mod tests {
             device_id: "d".into(),
             server_seq: None,
             updated_at: None,
+            hidden: false,
         }
     }
 

@@ -95,6 +95,7 @@ fn task_record(id: &str, workspace_id: &str, column_id: &str, title: &str) -> Sy
         device_id: "attacker".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     }
 }
 

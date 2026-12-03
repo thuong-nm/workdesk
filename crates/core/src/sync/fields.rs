@@ -165,6 +165,7 @@ pub fn merge_records(mine: &SyncRecord, theirs: &SyncRecord) -> SyncRecord {
         device_id: newer.device_id.clone(),
         server_seq: newer.server_seq,
         updated_at: newer.updated_at,
+        hidden: false,
     }
 }
 
@@ -212,6 +213,7 @@ mod tests {
             device_id: device.into(),
             server_seq: None,
             updated_at: None,
+            hidden: false,
         }
     }
 
@@ -410,6 +412,7 @@ mod tests {
                     device_id: format!("d{device}"),
                     server_seq: None,
                     updated_at: None,
+                    hidden: false,
                 }
             })
             .collect()

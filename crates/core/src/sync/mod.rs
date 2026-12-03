@@ -45,9 +45,10 @@ pub use wire::{
 
 /// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning). Version 2
 /// added the `notes` entity; version 3 projects (`GET /pull?workspace=`) and the per-field merge (record `fields`,
-/// push outcomes `merged` and `refused`). A pull cursor built with an older version is pulled again from the start
-/// once (see [`state::PULL_PROTOCOL`]).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// push outcomes `merged` and `refused`); version 4 project roles (managers and developers: `hidden` pull records, the
+/// refusals `forbidden` and `not_visible`, member people). A pull cursor built with an older version is pulled again
+/// from the start once (see [`state::PULL_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Maximum records per push request and per pull page.
 pub const BATCH_SIZE: usize = 500;

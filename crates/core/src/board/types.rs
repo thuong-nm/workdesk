@@ -93,6 +93,7 @@ pub fn create_type(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its task types")?;
         let name = valid_name(tx, &ws, name, None)?;
         let color = validate_color(color.unwrap_or("yellow"))?;
         let id = insert(tx, &ws, &name, &color)?;
@@ -112,6 +113,7 @@ pub fn update_type(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its task types")?;
         let t = resolve(tx, &ws, task_type)?;
         let name = match name {
             Some(n) => valid_name(tx, &ws, n, Some(&t.id))?,
@@ -135,6 +137,7 @@ pub fn delete_type(store: &mut Store, project: Option<&str>, task_type: &str) ->
     let personal = store.workspace_id().to_string();
     store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its task types")?;
         let t = resolve(tx, &ws, task_type)?;
         let now = now_ms();
         let n = tx.execute(

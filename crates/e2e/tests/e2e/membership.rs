@@ -192,7 +192,10 @@ async fn a_removed_member_loses_the_project_at_the_next_sync() {
     assert_eq!(members(&a, &p), [(ada_id.clone(), Role::Owner)]);
 
     // Invited again, Bo joins again and gets the whole board back.
-    a.client.invite(&p, &bo.email).await.unwrap();
+    a.client
+        .invite(&p, &bo.email, Role::Manager, None)
+        .await
+        .unwrap();
     b.sync().await;
     b.client.join_project(&p).await.unwrap();
     let report = b.sync().await;
@@ -253,6 +256,7 @@ async fn a_removed_member_loses_the_project_at_the_next_sync() {
             device_id: b.device_id(),
             server_seq: None,
             updated_at: None,
+            hidden: false,
         }])
         .await
         .unwrap();
@@ -374,7 +378,10 @@ async fn only_the_owner_manages_the_project() {
     let ada_id = a.user().id.clone();
     let p = share_project(&mut a, &mut b, "Website").await;
     let carol = GoogleUser::new("carol");
-    a.client.invite(&p, &carol.email).await.unwrap();
+    a.client
+        .invite(&p, &carol.email, Role::Manager, None)
+        .await
+        .unwrap();
     a.sync().await;
     b.sync().await;
     assert_project_converged(&a, &b, &p);
@@ -392,7 +399,12 @@ async fn only_the_owner_manages_the_project() {
     let on_server = pull_all_in(&a.client, Some(&p)).await;
 
     // Bo, an editor, can't invite, cancel an invitation, remove a member or delete the project.
-    assert_forbidden("invite", b.client.invite(&p, "dan@example.com").await);
+    assert_forbidden(
+        "invite",
+        b.client
+            .invite(&p, "dan@example.com", Role::Manager, None)
+            .await,
+    );
     assert_forbidden(
         "cancel an invitation",
         b.client.cancel_invite(&p, &carol.email).await,
@@ -425,6 +437,7 @@ async fn only_the_owner_manages_the_project() {
             device_id: b.device_id(),
             server_seq: None,
             updated_at: None,
+            hidden: false,
         }])
         .await
         .unwrap();
@@ -448,7 +461,7 @@ async fn only_the_owner_manages_the_project() {
     assert_eq!(a.project_board(&p), before);
     assert_project_converged(&a, &b, &p);
     assert_eq!(pull_all_in(&a.client, Some(&p)).await, on_server);
-    assert_eq!(b.project(&p).unwrap().role, Role::Editor);
+    assert_eq!(b.project(&p).unwrap().role, Role::Manager);
 
     // The owner can: cancel Carol's invitation, and every member's app shows it gone.
     a.client.cancel_invite(&p, &carol.email).await.unwrap();

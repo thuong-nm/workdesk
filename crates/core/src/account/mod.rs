@@ -47,8 +47,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use types::{AuthSession, AuthState, Tokens, User};
 
 use crate::sync::{
-    BoxFuture, ProjectList, PullResponse, PushResponse, ServerInvite, ServerProject, SyncRecord,
-    SyncTransport, TransportError, PROTOCOL_VERSION,
+    BoxFuture, ProjectList, PullResponse, PushResponse, Role, ServerInvite, ServerProject,
+    SyncRecord, SyncTransport, TransportError, PROTOCOL_VERSION,
 };
 use types::{ProvidersEnvelope, UserEnvelope};
 
@@ -798,13 +798,48 @@ impl ApiClient {
             .map(drop)
     }
 
-    /// `POST /v1/projects/{id}/invites {email}` (owner): invites an email address (the server sends no email: tell
-    /// the person). Answers the pending invitation (the existing one when already invited).
-    pub async fn invite(&self, project: &str, email: &str) -> Result<ServerInvite, ApiError> {
+    /// `POST /v1/projects/{id}/invites {email, role, locale}` (owner): invites an email address as a manager or a
+    /// developer. A server set up for email sends the address a link to the project, in the language `locale` (the
+    /// inviter's: `en`, `vi`, `zh`); [`SentInvite::emailed`] says whether one is on its way. Answers the pending
+    /// invitation (the existing one, with the role given, when already invited; its email goes out again).
+    pub async fn invite(
+        &self,
+        project: &str,
+        email: &str,
+        role: Role,
+        locale: Option<&str>,
+    ) -> Result<SentInvite, ApiError> {
         let path = format!("/v1/projects/{}/invites", encode_segment(project));
-        let body = json_body(&serde_json::json!({ "email": email }))?;
-        let resp = self.project_call(Method::POST, &path, Some(body)).await?;
-        Ok(decode::<InviteEnvelope>(resp).await?.invite)
+        let mut body = serde_json::json!({ "email": email, "role": role.as_str() });
+        if let Some(locale) = locale.map(str::trim).filter(|l| !l.is_empty()) {
+            body["locale"] = serde_json::Value::String(locale.to_string());
+        }
+        let resp = self
+            .project_call(Method::POST, &path, Some(json_body(&body)?))
+            .await?;
+        let envelope = decode::<InviteEnvelope>(resp).await?;
+        Ok(SentInvite {
+            invite: envelope.invite,
+            emailed: envelope.emailed,
+        })
+    }
+
+    /// `PATCH /v1/projects/{id}/members/{user_id} {role}` (owner): makes a member a manager or a developer. Answers
+    /// the project as the owner now sees it.
+    pub async fn set_member_role(
+        &self,
+        project: &str,
+        user_id: &str,
+        role: Role,
+    ) -> Result<ServerProject, ApiError> {
+        let path = format!(
+            "/v1/projects/{}/members/{}",
+            encode_segment(project),
+            encode_segment(user_id)
+        );
+        let body = json_body(&serde_json::json!({ "role": role.as_str() }))?;
+        let resp = self.project_call(Method::PATCH, &path, Some(body)).await?;
+        Ok(decode::<ProjectEnvelope>(resp).await?.project)
     }
 
     /// `DELETE /v1/projects/{id}/invites/{email}` (owner): cancels an invitation (also when there is none).
@@ -883,6 +918,17 @@ struct ProjectEnvelope {
 #[derive(serde::Deserialize)]
 struct InviteEnvelope {
     invite: ServerInvite,
+    /// Protocol 4; an older server sends no email.
+    #[serde(default)]
+    emailed: bool,
+}
+
+/// An invitation the owner just made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentInvite {
+    pub invite: ServerInvite,
+    /// An email with a link to the project is on its way to the address.
+    pub emailed: bool,
 }
 
 fn not_a_member() -> ApiError {

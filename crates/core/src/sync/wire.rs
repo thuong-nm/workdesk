@@ -28,12 +28,16 @@ pub struct SyncRecord {
     /// Set by the server (pull, merged, rejected): when it stored this version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<i64>,
+    /// Protocol 4, a developer's pull: a record this account may not see (no `data`, no `fields`). The client
+    /// removes its copy, if any, without pushing anything (`docs/sync-protocol.md` → Roles).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl SyncRecord {
-    /// `true` for a purge record (`data: null`).
+    /// `true` for a purge record (`data: null`, not [`hidden`](Self::hidden)).
     pub fn is_purge(&self) -> bool {
-        self.data.is_none()
+        self.data.is_none() && !self.hidden
     }
 }
 
@@ -102,30 +106,39 @@ pub struct PullResponse {
     pub has_more: bool,
 }
 
-/// A member's role in a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A member's role in a project (`docs/sync-protocol.md` → Projects → Roles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    /// Registered the project: renames and deletes it, invites and removes members. Exactly one.
+    /// Registered the project: renames it, changes its code and icon, invites and removes members, gives them their
+    /// role and deletes it. Exactly one.
     Owner,
-    /// Joined by invitation: edits the whole board, may leave. An unknown role reads as this one.
+    /// Changes every task and the board itself (columns, types, people, custom fields); may leave. Protocol 3 calls
+    /// it `editor`, which still reads as this.
+    #[default]
+    #[serde(alias = "editor")]
+    Manager,
+    /// Sees and changes only the tasks assigned to it, creates tasks (assigned to it), never deletes a task or
+    /// changes the board; may leave. An unknown role reads as this one: the least a member may do.
     #[serde(other)]
-    Editor,
+    Developer,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Owner => "owner",
-            Role::Editor => "editor",
+            Role::Manager => "manager",
+            Role::Developer => "developer",
         }
     }
 
+    /// A stored role: `editor` (before protocol 4) is a manager; anything unknown a developer.
     pub fn parse(s: &str) -> Role {
-        if s == "owner" {
-            Role::Owner
-        } else {
-            Role::Editor
+        match s {
+            "owner" => Role::Owner,
+            "manager" | "editor" => Role::Manager,
+            _ => Role::Developer,
         }
     }
 }
@@ -153,6 +166,9 @@ pub struct ServerInvite {
     pub email: String,
     #[serde(default)]
     pub invited_at: i64,
+    /// The role joining gives (protocol 4; a manager before).
+    #[serde(default)]
+    pub role: Role,
 }
 
 /// A project as the caller sees it (`docs/sync-protocol.md` → Projects → Objects).
@@ -195,6 +211,9 @@ pub struct ServerInvitation {
     pub invited_by: InvitedBy,
     #[serde(default)]
     pub invited_at: i64,
+    /// The role joining gives (protocol 4; a manager before).
+    #[serde(default)]
+    pub role: Role,
 }
 
 /// `GET /v1/projects` response.
@@ -258,13 +277,24 @@ mod tests {
         )
         .unwrap();
         let p = &list.projects[0];
-        assert_eq!(p.role, Role::Editor);
+        assert_eq!(p.role, Role::Manager, "editor is the old name of manager");
         assert_eq!(p.members[0].name, "");
         assert_eq!(
             p.members[1].role,
-            Role::Editor,
-            "unknown roles read as editor"
+            Role::Developer,
+            "unknown roles read as developer"
         );
+        assert_eq!(p.invites[0].role, Role::Manager);
+        assert_eq!(list.invitations[0].role, Role::Manager);
+        for (wire, role) in [
+            ("owner", Role::Owner),
+            ("manager", Role::Manager),
+            ("developer", Role::Developer),
+        ] {
+            assert_eq!(Role::parse(wire), role);
+            assert_eq!(role.as_str(), wire);
+        }
+        assert_eq!(Role::parse("editor"), Role::Manager);
         assert_eq!(list.invitations[0].invited_by.name, "Ada");
     }
 }

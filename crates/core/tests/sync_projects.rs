@@ -177,7 +177,7 @@ async fn a_member_joins_and_edits_merge_per_field() {
     );
     assert!(projects::invitations(&b.app).unwrap().is_empty());
     let on_b = projects::resolve_project(&b.app, "website").unwrap();
-    assert_eq!(on_b.role, Role::Editor);
+    assert_eq!(on_b.role, Role::Manager);
     assert_eq!(on_b.name, "Website");
     assert_eq!(on_b.members.len(), 2);
     assert_eq!(board::list_columns(&b.app, Some(&p.id)).unwrap().len(), 5);
@@ -445,7 +445,7 @@ async fn a_cursor_from_protocol_2_is_pulled_again_without_conflicts() {
     let calls = server.state().pull_log.len();
     let rep = b.sync().await;
     assert_eq!(server.state().pull_log[calls], 0, "pulled from the start");
-    assert_eq!(b.state("pull_protocol").as_deref(), Some("3"));
+    assert_eq!(b.state("pull_protocol").as_deref(), Some("4"));
     assert_eq!((rep.pushed, rep.applied, rep.merged), (0, 0, 0), "{rep:?}");
     assert!(rep.clean > 0, "known records only: {rep:?}");
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);

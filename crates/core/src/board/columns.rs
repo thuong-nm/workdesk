@@ -117,6 +117,7 @@ pub fn create_column(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let name = valid_name(tx, &ws, name, None)?;
         let color = validate_color(color.unwrap_or("pencil"))?;
         let key = key_at(tx, &ws, None, &position.unwrap_or(Position::Bottom))?;
@@ -140,6 +141,7 @@ pub fn rename_column(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let c = resolve(tx, &ws, column)?;
         let name = valid_name(tx, &ws, new_name, Some(&c.id))?;
         tx.execute(
@@ -160,6 +162,7 @@ pub fn set_column_color(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let c = resolve(tx, &ws, column)?;
         let color = validate_color(color)?;
         tx.execute(
@@ -182,6 +185,7 @@ pub fn set_column_done(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let c = resolve(tx, &ws, column)?;
         if c.done != done {
             tx.execute(
@@ -204,6 +208,7 @@ pub fn move_column(
     let personal = store.workspace_id().to_string();
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let c = resolve(tx, &ws, column)?;
         let key = key_at(tx, &ws, Some(&c.id), &position)?;
         tx.execute(
@@ -226,6 +231,7 @@ pub fn delete_column(
     let personal = store.workspace_id().to_string();
     store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
+        crate::projects::require_manager(tx, &ws, "change its columns")?;
         let c = resolve(tx, &ws, column)?;
         let all = list(tx, &ws)?;
         if all.len() <= 1 {

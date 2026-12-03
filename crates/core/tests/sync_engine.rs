@@ -439,6 +439,7 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     for _ in 0..2 {
         let rep = a.sync().await;
@@ -459,6 +460,7 @@ async fn a_task_whose_column_never_arrived_waits_in_the_inbox() {
         device_id: "other-device".into(),
         server_seq: None,
         updated_at: None,
+        hidden: false,
     });
     let rep = a.sync().await;
     assert_eq!(rep.parked, 0);

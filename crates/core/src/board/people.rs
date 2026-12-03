@@ -65,6 +65,7 @@ pub(crate) fn resolve_or_create(
         let person = match find(conn, ws, &name)? {
             Some(p) => p,
             None => {
+                crate::projects::require_manager(conn, ws, "add people to it")?;
                 if name.chars().count() > 60 {
                     return Err(Error::Invalid(format!(
                         "\"{name}\" is too long for a name (60 characters at most)."

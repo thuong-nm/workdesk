@@ -334,8 +334,10 @@ impl WorkdeskServer {
                        projects (boards shared with other people). Each has an id, name, code (a short name such \
                        as \"WEB\" that every board tool takes as `project`), icon, whether it is the \
                        personal one, whether it is the one the app shows (`current`: what board tools use \
-                       when `project` is omitted), the user's role (owner or editor), its members and pending \
-                       invitations, and whether the sync server knows it yet. Also lists invitations to the \
+                       when `project` is omitted), the user's role (owner; manager: every task and the board; \
+                       developer: sees and changes only the tasks assigned to them, can't delete tasks or change \
+                       columns, types, people or fields), its members and pending invitations, and whether the \
+                       sync server knows it yet. Also lists invitations to the \
                        user waiting to be accepted in the app.",
         annotations(read_only_hint = true)
     )]
