@@ -38,8 +38,8 @@
 
     <div class="summary">
       <p><b>In short:</b> Workdesk works without an account, and then nothing you write leaves your computer. If you
-        sign in to sync, the sync server keeps your account details and a copy of your board so your other computers
-        can get it, and nothing else. There are no ads, no analytics, no tracking and nothing is sold or shared.</p>
+        sign in to sync, the sync server keeps your account details and a copy of your board and notes so your other
+        computers can get them, and nothing else. There are no ads, no analytics, no tracking and nothing is sold or shared.</p>
     </div>
 
     <p>This policy covers the Workdesk desktop app, the public sync server at
@@ -47,14 +47,14 @@
       (<a href="https://github.com/thuong-nm">thuong-nm on GitHub</a>); “we” below means the maintainer.</p>
 
     <h2>Using Workdesk without an account</h2>
-    <p>Your board is stored in a SQLite file on your computer and is never sent anywhere. The app does not collect
+    <p>Your board and your notes are stored in a SQLite file on your computer and are never sent anywhere. The app does not collect
       usage statistics or crash reports.</p>
     <ul>
       <li><b>Updates.</b> The app checks GitHub (<code>github.com</code>) from time to time for a newer version and
         downloads it from there. GitHub sees your IP address when that happens, as with any download; see
         <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</li>
       <li><b>Claude (MCP).</b> The MCP server is part of the app and runs on your computer. When you connect Claude,
-        the tasks Claude reads or writes become part of your conversation with Claude, which Anthropic handles under its
+        the tasks and notes Claude reads or writes become part of your conversation with Claude, which Anthropic handles under its
         own terms and privacy policy.</li>
     </ul>
 
@@ -75,10 +75,11 @@
         <tr><td>Account: Google account identifier, email address, name</td>
           <td>To know it is you when you sign in again, and to show who is signed in</td>
           <td>Until the account is deleted</td></tr>
-        <tr><td>Your board: columns, task types, people, tasks (title, type, source, description, assignees, column,
-            order, trash state) and, for each item, when and on which device it last changed</td>
+        <tr><td>Your board and notes: columns, task types, people, tasks (title, type, source, description,
+            assignees, column, order, trash state), notes (title, Markdown text, whether it is pinned, trash state)
+            and, for each item, when and on which device it last changed</td>
           <td>Sync: this is what your other computers download</td>
-          <td>Until the account is deleted. Tasks in the trash are kept like any other; when something is deleted for
+          <td>Until the account is deleted. Tasks and notes in the trash are kept like any other; when something is deleted for
             good (emptying the trash, for example) only a marker with its id remains, so your other computers learn
             about it</td></tr>
         <tr><td>Sessions: one per signed-in computer, with a random device id, the computer's name and when it was
@@ -94,9 +95,9 @@
       </tbody>
     </table>
     <p>Your data travels encrypted (HTTPS) and is stored in a PostgreSQL database on a rented server. Every request is
-      answered only with the data of the account that made it. The board is <b>not end-to-end encrypted</b>: it is
-      stored as you wrote it, so the server's operator could technically read it. Do not put secrets such as passwords
-      in your tasks.</p>
+      answered only with the data of the account that made it. Your board and notes are <b>not end-to-end
+      encrypted</b>: they are stored as you wrote them, so the server's operator could technically read them. Do not
+      put secrets such as passwords in your tasks or notes.</p>
     <p>On your computer, the sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS
       Keychain, Secret Service on Linux), never in a plain file.</p>
 
@@ -114,7 +115,7 @@
 
     <h3>What we do not do</h3>
     <p>We do not sell, rent or share your data, show ads, profile you or use your data for anything but signing you in
-      and syncing your board. Nobody else gets access to it. Workdesk's use and transfer of information received from
+      and syncing your board and notes. Nobody else gets access to it. Workdesk's use and transfer of information received from
       Google APIs adheres to the
       <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
       including the Limited Use requirements.</p>
@@ -122,12 +123,12 @@
     <h2>Your choices</h2>
     <ul>
       <li><b>Sign out</b> in Settings → Account: the session ends on the server and the app goes back to your local
-        board. The account's board stays on your computer and on the server, so signing in again continues where you
+        board and notes. The account's board and notes stay on your computer and on the server, so signing in again continues where you
         left off.</li>
       <li><b>Revoke access</b> at any time in your Google account under
         <a href="https://myaccount.google.com/connections">Third-party apps &amp; services</a>.</li>
       <li><b>Delete your account and its data</b> from the server: ask us (see Contact). We delete the account, its
-        board and its sessions; copies in backups disappear within 14 days. You can also ask what we hold about you, or
+        board, its notes and its sessions; copies in backups disappear within 14 days. You can also ask what we hold about you, or
         to correct it.</li>
       <li><b>Use your own server:</b> the sync server is open source, and the app can point at any server you run.
         Data on a server you run is yours to manage; this policy does not cover it.</li>
