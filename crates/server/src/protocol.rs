@@ -50,7 +50,14 @@ pub struct ClientProtocol(pub u32);
 pub fn negotiate(header: Option<&HeaderValue>) -> Option<u32> {
     let version = match header {
         None => VERSION_WITHOUT_HEADER,
-        Some(value) => value.to_str().ok()?.trim().parse::<u32>().ok()?,
+        Some(value) => {
+            // ASCII digits only (`u32::from_str` would also take a leading `+`).
+            let digits = value.to_str().ok()?.trim();
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse::<u32>().ok()?
+        }
     };
     (MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION)
         .contains(&version)
