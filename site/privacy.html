@@ -91,12 +91,14 @@
           <td>So that every member of the project can see and change it</td>
           <td>Until the project's owner deletes the project, or the owner's account is deleted. What a member wrote in a
             project stays in it when that member leaves or deletes their account</td></tr>
-        <tr><td>Project membership: which accounts belong to a project and whether they own it</td>
+        <tr><td>Project membership: which accounts belong to a project and their role in it (owner, manager or
+            developer)</td>
           <td>To let members in and show them who else is in the project (members see each other's name and email
             address)</td>
           <td>Until the member leaves or is removed, or the project is deleted</td></tr>
-        <tr><td>Invitations: the email address a project's owner invited, who invited it and when</td>
-          <td>So that the person with that address sees the invitation when they sign in. The server sends no email</td>
+        <tr><td>Invitations: the email address a project's owner invited, who invited it, when, and the role it gives</td>
+          <td>So that the person with that address gets an email with a link to the project (see
+            <a href="#invitation-emails">Invitation emails</a>) and sees the invitation when they sign in</td>
           <td>Until the invitation is accepted, declined or cancelled, or the project is deleted</td></tr>
         <tr><td>Sessions: one per signed-in computer, with a random device id, the computer's name and when it was
             last seen</td>
@@ -117,12 +119,22 @@
     <p>On your computer, the sign-in is kept in the operating system's keychain (Windows Credential Manager, macOS
       Keychain, Secret Service on Linux), never in a plain file.</p>
 
+    <h3 id="invitation-emails">Invitation emails</h3>
+    <p>When a project's owner invites an email address, the sync server sends that address one email: the project's
+      name, the name and email address of who invited it, the role it gives, and a link to
+      <code>/invite</code> on this site, which opens the project in Workdesk. Replies go to the person who invited. The
+      email goes out through Google's email service (Gmail), which handles it as any email it delivers; we keep no copy
+      of it. Inviting the same address again sends it again, and the server limits how many invitation emails an
+      address, an account and the server as a whole receive or send. An email that can't be sent is not retried: the
+      invitation still waits in Workdesk.</p>
+
     <h3>Logs and backups</h3>
     <ul>
       <li><b>Web server logs:</b> IP address, time, request method and path, status and size. The query string is left
         out, except in error entries (for example while the sync server restarts). Kept 14 days.</li>
       <li><b>Sync server log:</b> request method, path and status, and when you sign in or out, your account and
-        session identifiers. No IP addresses. Kept 7 days.</li>
+        session identifiers; when an invitation email is sent or fails, the project's identifier (never the address).
+        No IP addresses. Kept 7 days.</li>
       <li><b>Abuse limits:</b> the server counts requests per IP address in memory, for a minute at a time, and
         stores nothing.</li>
       <li><b>Backups:</b> a copy of the database is made every night and before every server update. Backups are
@@ -132,7 +144,8 @@
     <h3>What we do not do</h3>
     <p>We do not sell, rent or share your data, show ads, profile you or use your data for anything but signing you in
       and syncing your board and notes. Nobody else gets access to it, except the members of a project you share, who see
-      that project. Your notes and your personal board are never shared. Workdesk's use and transfer of information received from
+      that project (a developer only sees the tasks assigned to them), and Google's email service for the invitation emails.
+      Your notes and your personal board are never shared. Workdesk's use and transfer of information received from
       Google APIs adheres to the
       <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
       including the Limited Use requirements.</p>

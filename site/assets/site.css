@@ -406,3 +406,7 @@ code, pre, kbd { font-family: var(--mono); font-size: 0.86em; }
   html { scroll-behavior: auto; }
   .btn, .btn:hover, .btn:active { transition: none; transform: none; }
 }
+
+/* /invite: the page the invitation email links to. */
+.invite-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-bottom: 18px; }
+.invite-note { font-size: 14px; }
