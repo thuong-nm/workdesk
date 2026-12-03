@@ -63,6 +63,9 @@ static SPECS: [EntitySpec; 9] = [
             f("name", Kind::Text("")),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
+            // A project's code and icon ("" = none); since migration 0006, no protocol bump (new keys only).
+            f("code", Kind::Text("")),
+            f("icon", Kind::Text("")),
         ],
         assignees: false,
     },
@@ -117,6 +120,8 @@ static SPECS: [EntitySpec; 9] = [
             // Calendar dates "YYYY-MM-DD" (null = not set); since migration 0005, protocol 3.
             f("start_date", Kind::OptText),
             f("due_date", Kind::OptText),
+            // "urgent" | "high" | "medium" | "low" (null = none); since migration 0006, no protocol bump.
+            f("priority", Kind::OptText),
         ],
         assignees: true,
     },
@@ -646,6 +651,7 @@ mod tests {
                 "created_at",
                 "description",
                 "due_date",
+                "priority",
                 "sort_key",
                 "source",
                 "start_date",
@@ -666,7 +672,7 @@ mod tests {
         let data: Map<String, Value> = serde_json::from_value(serde_json::json!({
             "column_id": "c1",
             "title": "From the future",
-            "priority": "high",
+            "estimate": 3,
             "assignees": ["p1", "p2", "p1", 7]
         }))
         .unwrap();
@@ -682,6 +688,7 @@ mod tests {
                 SqlValue::Text(DEFAULT_SORT_KEY.into()),
                 SqlValue::Integer(0),
                 SqlValue::Integer(0),
+                SqlValue::Null,
                 SqlValue::Null,
                 SqlValue::Null,
             ]

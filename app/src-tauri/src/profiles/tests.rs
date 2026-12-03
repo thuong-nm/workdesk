@@ -1261,7 +1261,7 @@ async fn the_local_profile_has_only_its_board_and_no_project_actions() {
     assert!(all[0].personal && all[0].current && !all[0].registered);
     let errors = [
         p.db()
-            .with_account(|s| projects::create_project(s, "Website"))
+            .with_account(|s| projects::create_project(s, "Website", "WEBSITE", ""))
             .unwrap_err(),
         p.db()
             .with_account(|s| projects::invitations(s))
@@ -1294,7 +1294,7 @@ async fn without_a_session_projects_are_local_and_the_ui_hears_of_outside_writes
 
     // The MCP server (another connection) creates a project: the watcher's notice tells the UI, once.
     let mut other = Store::open(&env.account_db(ADA)).unwrap();
-    let draft = projects::create_project(&mut other, "Draft").unwrap();
+    let draft = projects::create_project(&mut other, "Draft", "DRAFT", "").unwrap();
     drop(other);
     let from = event_count(&env);
     let state = projects_changed(&env, &p, from, |s| s.projects.len() == 2).await;
@@ -1386,7 +1386,7 @@ async fn the_owner_shares_a_project_and_deletes_it() {
 
     let created = p
         .db()
-        .with_account(|s| projects::create_project(s, "Launch"))
+        .with_account(|s| projects::create_project(s, "Launch", "LAUNCH", ""))
         .unwrap();
     let id = created.id.clone();
     let from = event_count(&env);

@@ -1,5 +1,7 @@
 //! Board module commands — one-line wrappers over `workdesk_core::board` (contract: docs/ipc.md). They work on the
-//! current project's board (`projects_set_current`). They are `async` so Tauri runs them off the main (UI) thread.
+//! current project's board (`projects_set_current`), unless a command takes a `project` (id, code or name) and is
+//! given one: My Board shows the tasks of every board, and acts on a project's task without switching boards. They
+//! are `async` so Tauri runs them off the main (UI) thread.
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -26,8 +28,11 @@ pub struct NewField {
 }
 
 #[tauri::command]
-pub async fn board_list_columns(state: State<'_, AppState>) -> CmdResult<Vec<Column>> {
-    state.with(|s| board::list_columns(s, None))
+pub async fn board_list_columns(
+    state: State<'_, AppState>,
+    project: Option<String>,
+) -> CmdResult<Vec<Column>> {
+    state.with(|s| board::list_columns(s, project.as_deref()))
 }
 
 #[tauri::command]
@@ -38,9 +43,22 @@ pub async fn board_list_tasks(
     state.with(|s| board::list_tasks(s, None, &filter.unwrap_or_default()))
 }
 
+/// My Board: the live tasks of every board (`filter.projects` narrows it), see [`board::list_all_tasks`].
 #[tauri::command]
-pub async fn board_get_task(state: State<'_, AppState>, task: String) -> CmdResult<Task> {
-    state.with(|s| board::get_task(s, None, &task))
+pub async fn board_list_all_tasks(
+    state: State<'_, AppState>,
+    filter: Option<TaskFilter>,
+) -> CmdResult<Vec<Task>> {
+    state.with(|s| board::list_all_tasks(s, &filter.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub async fn board_get_task(
+    state: State<'_, AppState>,
+    task: String,
+    project: Option<String>,
+) -> CmdResult<Task> {
+    state.with(|s| board::get_task(s, project.as_deref(), &task))
 }
 
 #[tauri::command]
@@ -53,8 +71,9 @@ pub async fn board_update_task(
     state: State<'_, AppState>,
     task: String,
     patch: TaskPatch,
+    project: Option<String>,
 ) -> CmdResult<Task> {
-    state.with(|s| board::update_task(s, None, &task, patch))
+    state.with(|s| board::update_task(s, project.as_deref(), &task, patch))
 }
 
 #[tauri::command]
@@ -63,11 +82,12 @@ pub async fn board_move_task(
     task: String,
     column: Option<String>,
     position: Option<Position>,
+    project: Option<String>,
 ) -> CmdResult<Task> {
     state.with(|s| {
         board::move_task(
             s,
-            None,
+            project.as_deref(),
             &task,
             column.as_deref(),
             position.unwrap_or_default(),
@@ -76,8 +96,12 @@ pub async fn board_move_task(
 }
 
 #[tauri::command]
-pub async fn board_delete_task(state: State<'_, AppState>, task: String) -> CmdResult<Task> {
-    state.with(|s| board::delete_task(s, None, &task))
+pub async fn board_delete_task(
+    state: State<'_, AppState>,
+    task: String,
+    project: Option<String>,
+) -> CmdResult<Task> {
+    state.with(|s| board::delete_task(s, project.as_deref(), &task))
 }
 
 // The trash commands take an optional `project` (id or name; omitted = the current board), so the Trash view acts on
@@ -229,8 +253,11 @@ pub async fn board_delete_column(
 }
 
 #[tauri::command]
-pub async fn board_list_types(state: State<'_, AppState>) -> CmdResult<Vec<TaskType>> {
-    state.with(|s| board::list_types(s, None))
+pub async fn board_list_types(
+    state: State<'_, AppState>,
+    project: Option<String>,
+) -> CmdResult<Vec<TaskType>> {
+    state.with(|s| board::list_types(s, project.as_deref()))
 }
 
 #[tauri::command]
@@ -258,22 +285,30 @@ pub async fn board_delete_type(state: State<'_, AppState>, task_type: String) ->
 }
 
 #[tauri::command]
-pub async fn board_list_people(state: State<'_, AppState>) -> CmdResult<Vec<Person>> {
-    state.with(|s| board::list_people(s, None))
+pub async fn board_list_people(
+    state: State<'_, AppState>,
+    project: Option<String>,
+) -> CmdResult<Vec<Person>> {
+    state.with(|s| board::list_people(s, project.as_deref()))
 }
 
 #[tauri::command]
-pub async fn board_list_sources(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
-    state.with(|s| board::list_sources(s, None, 50))
+pub async fn board_list_sources(
+    state: State<'_, AppState>,
+    project: Option<String>,
+) -> CmdResult<Vec<String>> {
+    state.with(|s| board::list_sources(s, project.as_deref(), 50))
 }
 
+/// Moves `task` (of the board `from`, default the current one) to the board `project`.
 #[tauri::command]
 pub async fn board_move_task_to_project(
     state: State<'_, AppState>,
     task: String,
     project: String,
+    from: Option<String>,
 ) -> CmdResult<Task> {
-    state.with_account(|s| board::move_task_to_project(s, None, &task, &project))
+    state.with_account(|s| board::move_task_to_project(s, from.as_deref(), &task, &project))
 }
 
 // ------------------------------------------------------------------------------------------- task updates
@@ -282,8 +317,9 @@ pub async fn board_move_task_to_project(
 pub async fn board_list_task_updates(
     state: State<'_, AppState>,
     task: String,
+    project: Option<String>,
 ) -> CmdResult<Vec<TaskUpdate>> {
-    state.with(|s| board::list_task_updates(s, None, &task))
+    state.with(|s| board::list_task_updates(s, project.as_deref(), &task))
 }
 
 #[tauri::command]
@@ -292,9 +328,17 @@ pub async fn board_add_task_update(
     task: String,
     at: Option<i64>,
     text: String,
+    project: Option<String>,
 ) -> CmdResult<TaskUpdate> {
     let author = state.profiles.author_name().await;
-    state.with(|s| board::add_task_update(s, None, &task, NewTaskUpdate { at, text, author }))
+    state.with(|s| {
+        board::add_task_update(
+            s,
+            project.as_deref(),
+            &task,
+            NewTaskUpdate { at, text, author },
+        )
+    })
 }
 
 #[tauri::command]
@@ -303,21 +347,29 @@ pub async fn board_update_task_update(
     update: String,
     at: Option<i64>,
     text: Option<String>,
+    project: Option<String>,
 ) -> CmdResult<TaskUpdate> {
-    state.with(|s| board::update_task_update(s, None, &update, TaskUpdatePatch { at, text }))
+    state.with(|s| {
+        board::update_task_update(s, project.as_deref(), &update, TaskUpdatePatch { at, text })
+    })
 }
 
 #[tauri::command]
-pub async fn board_delete_task_update(state: State<'_, AppState>, update: String) -> CmdResult<()> {
-    state.with(|s| board::delete_task_update(s, None, &update).map(drop))
+pub async fn board_delete_task_update(
+    state: State<'_, AppState>,
+    update: String,
+    project: Option<String>,
+) -> CmdResult<()> {
+    state.with(|s| board::delete_task_update(s, project.as_deref(), &update).map(drop))
 }
 
 #[tauri::command]
 pub async fn board_restore_task_update(
     state: State<'_, AppState>,
     update: String,
+    project: Option<String>,
 ) -> CmdResult<TaskUpdate> {
-    state.with(|s| board::restore_task_update(s, None, &update))
+    state.with(|s| board::restore_task_update(s, project.as_deref(), &update))
 }
 
 // ------------------------------------------------------------------------------------------- custom fields
@@ -326,8 +378,9 @@ pub async fn board_restore_task_update(
 pub async fn board_list_fields(
     state: State<'_, AppState>,
     include_deleted: Option<bool>,
+    project: Option<String>,
 ) -> CmdResult<Vec<Field>> {
-    state.with(|s| board::list_fields(s, None, include_deleted.unwrap_or(false)))
+    state.with(|s| board::list_fields(s, project.as_deref(), include_deleted.unwrap_or(false)))
 }
 
 #[tauri::command]
@@ -372,20 +425,30 @@ pub async fn board_set_field_value(
     task: String,
     field: String,
     value: Option<FieldValue>,
+    project: Option<String>,
 ) -> CmdResult<FieldValue> {
-    state.with(|s| set_field_value(s, &task, &field, value.unwrap_or_default()))
+    state.with(|s| {
+        set_field_value(
+            s,
+            project.as_deref(),
+            &task,
+            &field,
+            value.unwrap_or_default(),
+        )
+    })
 }
 
-/// Sets a task's value of a field of the current board and returns the value as stored (`null` = empty): option names
-/// become ids, a checkbox a bool, a number written as text a number.
+/// Sets a task's value of a field of `project`'s board (`None` = the current one) and returns the value as stored
+/// (`null` = empty): option names become ids, a checkbox a bool, a number written as text a number.
 fn set_field_value(
     s: &mut Store,
+    project: Option<&str>,
     task: &str,
     field: &str,
     value: FieldValue,
 ) -> workdesk_core::Result<FieldValue> {
-    let field = board::resolve_field(s, None, field)?;
-    let task = board::set_field_value(s, None, task, &field.id, value)?;
+    let field = board::resolve_field(s, project, field)?;
+    let task = board::set_field_value(s, project, task, &field.id, value)?;
     Ok(task.values.get(&field.id).cloned().unwrap_or_default())
 }
 
@@ -417,19 +480,19 @@ mod tests {
             board::create_field(&mut s, None, "Priority", FieldKind::Select, options).unwrap();
         let high = priority.options[1].id.clone();
         assert_eq!(
-            set_field_value(&mut s, &task.id, &priority.id, json!("high")).unwrap(),
+            set_field_value(&mut s, None, &task.id, &priority.id, json!("high")).unwrap(),
             json!(high)
         );
         let done = board::create_field(&mut s, None, "Done", FieldKind::Checkbox, vec![]).unwrap();
         assert_eq!(
-            set_field_value(&mut s, &task.id, "done", json!(1)).unwrap(),
+            set_field_value(&mut s, None, &task.id, "done", json!(1)).unwrap(),
             json!(true)
         );
         assert_eq!(
-            set_field_value(&mut s, &task.id, &done.id, FieldValue::Null).unwrap(),
+            set_field_value(&mut s, None, &task.id, &done.id, FieldValue::Null).unwrap(),
             FieldValue::Null
         );
-        let e = set_field_value(&mut s, &task.id, "Priority", json!("Urgent")).unwrap_err();
+        let e = set_field_value(&mut s, None, &task.id, "Priority", json!("Urgent")).unwrap_err();
         assert!(e.to_string().contains("Options: Low, High"), "{e}");
     }
 
@@ -464,7 +527,7 @@ mod tests {
     fn the_trash_of_every_board_comes_together_newest_first() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open_account(&dir.path().join("workdesk.db"), "ws-personal").unwrap();
-        let site = projects::create_project(&mut s, "Website").unwrap();
+        let site = projects::create_project(&mut s, "Website", "WEBSITE", "").unwrap();
         // An account's personal board gets its columns from the first sync.
         board::create_column(&mut s, None, "Pending", None, None).unwrap();
         let old = task(&mut s, None, "Old idea");
@@ -514,7 +577,7 @@ mod tests {
     fn trash_actions_reach_another_board_without_switching() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open_account(&dir.path().join("workdesk.db"), "ws-personal").unwrap();
-        let site = projects::create_project(&mut s, "Website").unwrap();
+        let site = projects::create_project(&mut s, "Website", "WEBSITE", "").unwrap();
         let [a, b, c] = ["A", "B", "C"].map(|title| task(&mut s, Some(&site.id), title).id);
         for t in [&a, &b, &c] {
             board::delete_task(&mut s, Some(&site.id), t).unwrap();

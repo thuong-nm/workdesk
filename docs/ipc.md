@@ -19,12 +19,15 @@ interface Column {
 }
 interface TaskType { id: string; name: string; color: Color; sortKey: string }
 interface Person { id: string; name: string }
+type Priority = 'urgent' | 'high' | 'medium' | 'low';
 interface Task {
-  id: string; title: string; columnId: string; columnName: string;
+  id: string; projectId: string /* its board: the personal board's id or a project's */;
+  title: string; columnId: string; columnName: string;
   typeId: string | null; typeName: string | null; typeColor: Color | null;
   source: string; description: string /* markdown */; assignees: Person[];
   sortKey: string;
   startDate: string | null; dueDate: string | null; // calendar dates "YYYY-MM-DD" (no time, no zone); null = not set
+  priority: Priority | null; // null = none
   values: Record<string, FieldValue>; // custom field values by field id: active fields only, never null
   createdAt: number; updatedAt: number; deleted: boolean;
 }
@@ -49,10 +52,12 @@ type Position =
 interface NewTask {
   title: string; column?: string; taskType?: string; source?: string; description?: string; assignees?: string[]; position?: Position;
   startDate?: string; dueDate?: string; // "YYYY-MM-DD"; missing or "" = not set
+  priority?: string; // a Priority, case-insensitive; missing or "" = none
 }
 interface TaskPatch {
   title?: string; taskType?: string /* "" clears */; source?: string; description?: string; assignees?: string[] /* replaces */;
   startDate?: string; dueDate?: string; // "YYYY-MM-DD"; "" clears
+  priority?: string; // a Priority; "" clears
 }
 interface TaskUpdate { // one entry of a task's Updates timeline
   id: string; taskId: string;
@@ -60,7 +65,10 @@ interface TaskUpdate { // one entry of a task's Updates timeline
   author: string /* the signed-in account's name, filled in by Rust; may be "" */;
   createdAt: number; updatedAt: number;
 }
-interface TaskFilter { column?: string; assignee?: string; taskType?: string; text?: string; limit?: number }
+interface TaskFilter {
+  column?: string; assignee?: string; taskType?: string; priority?: Priority; text?: string; limit?: number;
+  projects?: string[]; // board_list_all_tasks only: the boards to list (ids, codes or names); missing or [] = all
+}
 interface SearchHit { kind: 'task' | 'note'; id: string; title: string; container: string | null; snippet: string | null }
 interface Note { id: string; title: string; body: string /* markdown */; pinned: boolean; createdAt: number; updatedAt: number; deleted: boolean }
 interface NewNote { title?: string /* empty or missing → "Untitled" */; body?: string; pinned?: boolean }
@@ -79,21 +87,23 @@ or a name (case-insensitive) / exact task title.
 
 The `board_*` commands work on the **current project**'s board (the personal board unless `projects_set_current`
 chose a project, see [Projects](#projects)). The id of a task, field or update of another project rejects with
-`invalid` naming that project; names are only looked up on the current board. Exceptions, for the Trash view:
-`board_restore_task`, `board_purge_task` and `board_empty_trash` take an optional `project`, and
-`board_list_trash_all` covers every board (see [Trash](#trash)).
+`invalid` naming that project; names are only looked up on the current board. A command whose arguments list
+`project?` works on that board instead (an id, code or name, see [Projects](#projects)): My Board shows the tasks of
+every board (`board_list_all_tasks`) and acts on a project's task, its columns, types, people, fields and updates
+without switching boards; the Trash view does the same (see [Trash](#trash)).
 
 ## Commands
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `board_list_columns` | — | `Column[]` |
+| `board_list_columns` | `{ project? }` | `Column[]` |
 | `board_list_tasks` | `{ filter: TaskFilter }` | `Task[]` (board order, live tasks) |
-| `board_get_task` | `{ task }` | `Task` |
+| `board_list_all_tasks` | `{ filter: TaskFilter }` | `Task[]`: My Board — the live tasks of **every** board (`filter.projects` narrows it), the personal board first, then the projects (oldest first), each in board order. `column`, `taskType` and `assignee` are matched by name on each board (an id stands for its own name), so a board without one of that name contributes nothing |
+| `board_get_task` | `{ task, project? }` | `Task` |
 | `board_create_task` | `{ input: NewTask }` | `Task` (default: column "Pending", top) |
-| `board_update_task` | `{ task, patch: TaskPatch }` | `Task` |
-| `board_move_task` | `{ task, column: string \| null, position: Position }` | `Task` |
-| `board_delete_task` | `{ task }` | `Task` (now in the trash) |
+| `board_update_task` | `{ task, patch: TaskPatch, project? }` | `Task` |
+| `board_move_task` | `{ task, column: string \| null, position: Position, project? }` | `Task` |
+| `board_delete_task` | `{ task, project? }` | `Task` (now in the trash) |
 | `board_restore_task` | `{ task, project? }` | `Task` |
 | `board_purge_task` | `{ task, project? }` | `null` (only from the trash) |
 | `board_list_trash` | — | `Task[]` |
@@ -105,25 +115,25 @@ chose a project, see [Projects](#projects)). The id of a task, field or update o
 | `board_set_column_done` | `{ column, done: boolean }` | `Column` |
 | `board_move_column` | `{ column, position }` | `Column` |
 | `board_delete_column` | `{ column, moveTasksTo?: string }` | `null`; `column_not_empty` if it has tasks and no target |
-| `board_list_types` | — | `TaskType[]` |
+| `board_list_types` | `{ project? }` | `TaskType[]` |
 | `board_create_type` | `{ name, color?: Color }` | `TaskType` |
 | `board_update_type` | `{ taskType, name?, color? }` | `TaskType` |
 | `board_delete_type` | `{ taskType }` | `number` of tasks left without a type |
-| `board_list_people` | — | `Person[]` |
-| `board_list_sources` | — | `string[]` (used Source values, most recent first) |
-| `board_list_fields` | `{ includeDeleted: boolean }` | `Field[]` (in order; deleted ones only with `includeDeleted`) |
+| `board_list_people` | `{ project? }` | `Person[]` |
+| `board_list_sources` | `{ project? }` | `string[]` (used Source values, most recent first) |
+| `board_list_fields` | `{ includeDeleted: boolean, project? }` | `Field[]` (in order; deleted ones only with `includeDeleted`) |
 | `board_create_field` | `{ input: NewField }` | `Field` (at the end); `invalid` past 50 fields or for a name already used |
 | `board_update_field` | `{ field, changes: FieldChanges }` | `Field`; `invalid` for a name already used |
 | `board_move_field` | `{ field, position: Position }` | `Field` |
 | `board_delete_field` | `{ field }` | `Field` (`deleted: true`). Soft delete: the field disappears from tasks' `values`, its values are kept |
 | `board_restore_field` | `{ field }` | `Field`: the field (at the end) and its values are back; `invalid` when another field took its name or the board is full |
-| `board_set_field_value` | `{ task, field, value: FieldValue }` | `FieldValue` (stored value; `null` clears) |
-| `board_list_task_updates` | `{ task }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out) |
-| `board_add_task_update` | `{ task, at?: number /* default now */, text }` | `TaskUpdate` |
-| `board_update_task_update` | `{ update, at?: number, text?: string }` | `TaskUpdate` |
-| `board_delete_task_update` | `{ update }` | `null` (soft delete) |
-| `board_restore_task_update` | `{ update }` | `TaskUpdate` |
-| `board_move_task_to_project` | `{ task, project }` | `Task`: the **new** task in `project` (another project's id or name, the personal board included). See [Projects](#projects) |
+| `board_set_field_value` | `{ task, field, value: FieldValue, project? }` | `FieldValue` (stored value; `null` clears) |
+| `board_list_task_updates` | `{ task, project? }` | `TaskUpdate[]` (newest `at` first, then newest `createdAt`; deleted ones left out) |
+| `board_add_task_update` | `{ task, at?: number /* default now */, text, project? }` | `TaskUpdate` |
+| `board_update_task_update` | `{ update, at?: number, text?: string, project? }` | `TaskUpdate` |
+| `board_delete_task_update` | `{ update, project? }` | `null` (soft delete) |
+| `board_restore_task_update` | `{ update, project? }` | `TaskUpdate` |
+| `board_move_task_to_project` | `{ task, project, from? }` | `Task`: the **new** task in `project` (another board's id, code or name, the personal board included), moved from the board `from` (default: the current one). See [Projects](#projects) |
 | `notes_list` | `{ filter: NoteFilter }` | `Note[]` (live notes: pinned first, then most recently updated) |
 | `notes_get` | `{ note }` | `Note` |
 | `notes_create` | `{ input: NewNote }` | `Note` |
@@ -256,6 +266,9 @@ interface ProjectInvite { email: string; invitedAt: number }  // pending: invite
 interface Project {
   id: string;                 // its workspace id
   name: string;
+  code: string;               // short code, upper case (e.g. "WEB"): 2–10 of A–Z / 0–9, starting with a letter, unique
+                              // among the boards here. "" = none: the personal board, a project from before codes
+  icon: string;               // "emoji:<emoji>", "data:image/(png|jpeg|webp);base64,…" (at most 96 KB), or "" = none
   personal: boolean;          // the personal board: can't be shared, renamed, deleted or left
   role: Role;                 // this account's role ('owner' for the personal board)
   ownerId: string;            // "" while unknown (before the first sync, or a project created offline)
@@ -271,16 +284,22 @@ interface Invitation {        // an invitation to this account, as of the last s
 interface ProjectsState { projects: Project[]; invitations: Invitation[] }
 ```
 
-Wherever a command takes `project`, it accepts an id (the UI always sends ids) or a name (case-insensitive), the
-personal board included.
+Wherever a command takes `project`, it accepts an id (the UI always sends ids), a code or a name (both
+case-insensitive), the personal board included. A code wins over another board's name; two boards with one code (a
+project joined from another account may bring one) are `ambiguous`, like two names.
+
+```ts
+interface ProjectPatch { name?: string; code?: string /* can change, not be removed */; icon?: string /* "" removes */ }
+```
 
 | Command | Arguments | Returns |
 |---|---|---|
 | `projects_list` | — | `Project[]`: the personal board first, then the projects, oldest first. Local profile: the personal board only |
 | `projects_current` | — | `Project` (the personal board when none was chosen, or when the chosen one is gone) |
 | `projects_set_current` | `{ project }` | `Project`. The `board_*` commands work on it from now on (the UI reloads the board). Kept on this device only. Local profile: only the personal board exists |
-| `projects_create` | `{ name }` | `Project` (`role: 'owner'`, `registered: false`, the default columns and types). Works offline; a sync is asked for at once and registers it on the server (then `workdesk://projects-changed` shows `registered: true`). `invalid` for an empty or taken name, or one over 100 characters |
+| `projects_create` | `{ name, code, icon? }` | `Project` (`role: 'owner'`, `registered: false`, the default columns and types). Works offline; a sync is asked for at once and registers it on the server (then `workdesk://projects-changed` shows `registered: true`). `invalid` for an empty or taken name, or one over 100 characters; for a missing, malformed or taken code; for an icon that is not one emoji or a small PNG/JPEG/WebP image |
 | `projects_rename` | `{ project, name }` | `Project`. Owner only; `invalid` for the personal board or a taken name. Synced like any edit |
+| `projects_update` | `{ project, changes: ProjectPatch }` | `Project`. Owner only (`not_owner` names the owner); `invalid` for the personal board (it has no name, code or icon to change) and as for `projects_create`. Synced like any edit |
 | `projects_delete` | `{ project }` | `null`. Owner only; `invalid` for the personal board. Not registered yet: deleted on this device at once, no network needed. Registered: deleted on the server, for every member; the sync that follows removes it here |
 | `projects_invite` | `{ project, email }` | `ProjectInvite`. Owner only. The server sends no email: the UI tells the user to let the person know; they see the invitation in Workdesk once signed in with that address. Inviting the same address again answers the pending invite. `invalid` for a bad address, for someone who is already a member, and while `registered` is false (a sync is asked for: try again in a few seconds) |
 | `projects_cancel_invite` | `{ project, email }` | `null` (also when that address had no invitation). Owner only |
@@ -289,14 +308,14 @@ personal board included.
 | `projects_invitations` | — | `Invitation[]` (as of the last sync; works offline). Local profile: `[]` |
 | `projects_join` | `{ project }` | `null`. Accepts an invitation (`project`: the invitation's `projectId`, or its project name). `not_found` when it is no longer pending. The project arrives with the sync that follows (`workdesk://projects-changed`); the UI can then make it current |
 | `projects_decline` | `{ project }` | `null` (also when there was no such invitation) |
-| `board_move_task_to_project` | `{ task, project }` | `Task`: the new task, see below |
+| `board_move_task_to_project` | `{ task, project, from? }` | `Task`: the new task, see below |
 
 Rules and errors:
 
 - **Local profile**: every command above fails with `needs_account` ("Projects need a Workdesk account…") except
   `projects_list`, `projects_current`, `projects_set_current` and `projects_invitations`.
-- **Owner-only** actions (rename, delete, invite, cancel an invitation, remove a member) asked by an editor fail with
-  `not_owner`; the message names the owner.
+- **Owner-only** actions (rename, change the code or icon, delete, invite, cancel an invitation, remove a member)
+  asked by an editor fail with `not_owner`; the message names the owner.
 - **Membership** commands (`projects_delete` of a registered project, `projects_invite`, `projects_cancel_invite`,
   `projects_remove_member`, `projects_leave`, `projects_join`, `projects_decline`) are calls to the sync server, made
   with the account's session. Offline they fail with `offline` and change nothing. Other errors: `auth` (the sign-in
@@ -304,13 +323,13 @@ Rules and errors:
   project is gone or this account is no longer a member of it; no pending invitation), `not_owner`, `invalid`. Each
   returns once the server answered and asks for a sync at once; the local state follows with that sync, announced by
   `workdesk://projects-changed` (usually within a second or two).
-- **Moving a task** (`board_move_task_to_project`, from the current board to `project`): a new task with a new id —
-  same title, source, description, creation time and dates; the column of the same name (else the default column),
-  at the top; the type of the same name (created when missing); the assignees by name; the live updates copied (same
-  time, text, author); each custom field value to the target's field of the same name and kind (the field is created
-  when missing, the value left out when that name has another kind there; select options matched by name) — and the
-  original goes to the trash of its board, in one step. `invalid` for the same project or a task in the trash;
-  `needs_account` in the local profile.
+- **Moving a task** (`board_move_task_to_project`, from the board `from` — default the current one — to `project`): a
+  new task with a new id — same title, source, description, creation time, dates and priority; the column of the same
+  name (else the default column), at the top; the type of the same name (created when missing); the assignees by name;
+  the live updates copied (same time, text, author); each custom field value to the target's field of the same name
+  and kind (the field is created when missing, the value left out when that name has another kind there; select
+  options matched by name) — and the original goes to the trash of its board, in one step. `invalid` for the same
+  project or a task in the trash; `needs_account` in the local profile.
 
 Event:
 

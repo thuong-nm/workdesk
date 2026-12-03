@@ -31,7 +31,7 @@ fn the_default_done_column_is_seeded_done() {
     only_done_is_done(&done_flags(&local, None));
     // A project's seed.
     let mut account = Store::open_account(&dir.path().join("account.db"), "ws-account").unwrap();
-    let p = projects::create_project(&mut account, "Website").unwrap();
+    let p = projects::create_project(&mut account, "Website", "WEBSITE", "").unwrap();
     only_done_is_done(&done_flags(&account, Some(&p.id)));
 }
 
@@ -105,8 +105,8 @@ fn due_tasks_of_every_board_in_due_date_then_board_order() {
     board::create_column(&mut s, None, "Todo", None, None).unwrap();
     board::create_column(&mut s, None, "Shipped", None, None).unwrap();
     board::set_column_done(&mut s, None, "Shipped", true).unwrap();
-    let alpha = projects::create_project(&mut s, "Alpha").unwrap();
-    let beta = projects::create_project(&mut s, "Beta").unwrap();
+    let alpha = projects::create_project(&mut s, "Alpha", "ALPHA", "").unwrap();
+    let beta = projects::create_project(&mut s, "Beta", "BETA", "").unwrap();
     let (a, b) = (Some(alpha.id.as_str()), Some(beta.id.as_str()));
 
     board::create_task(&mut s, b, task("B overdue", "Pending", Some("2026-12-01"))).unwrap();

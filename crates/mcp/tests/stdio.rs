@@ -754,7 +754,10 @@ fn projects_over_stdio() {
     assert_eq!(listed["projects"][0]["personal"], true);
     assert_eq!(listed["projects"][0]["current"], true);
     assert!(listed["note"].as_str().unwrap().contains("sign in"));
-    let (is_error, text) = server.call("board_create_project", json!({ "name": "Website" }));
+    let (is_error, text) = server.call(
+        "board_create_project",
+        json!({ "name": "Website", "code": "WEB" }),
+    );
     assert!(is_error);
     assert!(
         text.contains("Workdesk account") && text.contains("Workdesk app"),
@@ -779,7 +782,7 @@ fn projects_over_stdio() {
     std::fs::create_dir_all(account_db.parent().unwrap()).unwrap();
     let mut account = workdesk_core::Store::open_account(&account_db, WS).unwrap();
     workdesk_core::board::create_column(&mut account, None, "Pending", None, None).unwrap();
-    workdesk_core::projects::create_project(&mut account, "Website").unwrap();
+    workdesk_core::projects::create_project(&mut account, "Website", "WEB", "").unwrap();
     drop(account);
     write_profile(&dir, &format!(r#"{{"active_user_id": "{UID}"}}"#));
 
@@ -791,16 +794,23 @@ fn projects_over_stdio() {
         .map(|p| p["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["Personal", "Website"]);
+    assert_eq!(listed["projects"][1]["code"], "WEB");
+    assert!(
+        listed["projects"][0].get("code").is_none(),
+        "the personal board has no code"
+    );
     assert_eq!(listed["projects"][1]["role"], "owner");
     assert_eq!(listed["projects"][1]["on_server"], false);
     assert!(listed.get("note").is_none());
 
-    // `project` picks the board; without it, the board the app shows (the personal one).
+    // `project` picks the board (by code, here; case-insensitive); without it, the board the app shows (the personal
+    // one).
     let created = server.call_ok(
         "board_create_task",
-        json!({ "title": "Hero image", "project": "website", "column": "Inprocess" }),
+        json!({ "title": "Hero image", "project": "web", "column": "Inprocess", "priority": "High" }),
     );
     assert_eq!(created["column"]["name"], "Inprocess");
+    assert_eq!(created["priority"], "high");
     server.call_ok("board_create_task", json!({ "title": "Mine" }));
     assert_eq!(titles(&mut server), ["Mine"]);
     let site = server.call_ok("board_list_tasks", json!({ "project": "Website" }));
@@ -815,9 +825,39 @@ fn projects_over_stdio() {
     let (is_error, text) = server.call("board_list_columns", json!({ "project": "Nope" }));
     assert!(is_error);
     assert!(
-        text.contains("Valid projects: Personal, Website") && text.contains("board_list_projects"),
+        text.contains("Valid projects: Personal, Website (WEB)")
+            && text.contains("board_list_projects"),
         "{text}"
     );
+
+    // Claude creates a project with a code (and an emoji), then works on it by that code.
+    let (is_error, text) = server.call(
+        "board_create_project",
+        json!({ "name": "Campaign", "code": "camp-2" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("can't be a project code"), "{text}");
+    let launch = server.call_ok(
+        "board_create_project",
+        json!({ "name": "Campaign", "code": "camp", "icon": "\u{1F680}" }),
+    );
+    assert_eq!(launch["project"]["code"], "CAMP");
+    assert_eq!(launch["project"]["icon"], "\u{1F680}");
+    let task = server.call_ok(
+        "board_create_task",
+        json!({ "title": "Press kit", "project": "CAMP" }),
+    );
+    assert!(task["priority"].is_null());
+    let updated = server.call_ok(
+        "board_update_task",
+        json!({ "task": "Press kit", "project": "camp", "priority": "urgent" }),
+    );
+    assert_eq!(updated["priority"], "urgent");
+    let urgent = server.call_ok(
+        "board_list_tasks",
+        json!({ "project": "Campaign", "priority": "urgent" }),
+    );
+    assert_eq!(urgent["tasks"][0]["title"], "Press kit");
 
     // The trash of every board at once, newest trashed first; a task is restored by naming its project.
     server.call_ok("board_delete_task", json!({ "task": "Mine" }));
@@ -860,13 +900,19 @@ fn projects_over_stdio() {
     assert_eq!(restored["restored"]["title"], "Hero image");
 
     // A new project: created here, registered by the app's next sync.
-    let launch = server.call_ok("board_create_project", json!({ "name": "Launch" }));
+    let launch = server.call_ok(
+        "board_create_project",
+        json!({ "name": "Launch", "code": "LAUNCH" }),
+    );
     assert_eq!(launch["project"]["name"], "Launch");
     assert_eq!(launch["project"]["on_server"], false);
     assert!(launch["note"].as_str().unwrap().contains("next sync"));
     let columns = server.call_ok("board_list_columns", json!({ "project": "Launch" }));
     assert_eq!(columns["columns"].as_array().unwrap().len(), 5);
-    let (is_error, text) = server.call("board_create_project", json!({ "name": "launch" }));
+    let (is_error, text) = server.call(
+        "board_create_project",
+        json!({ "name": "launch", "code": "OTHER" }),
+    );
     assert!(is_error);
     assert!(text.contains("already a project"), "{text}");
     server.finish();

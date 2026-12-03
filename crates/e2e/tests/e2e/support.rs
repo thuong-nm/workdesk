@@ -650,7 +650,14 @@ pub async fn two_people(cloud: &Cloud) -> (Machine, Machine, GoogleUser, GoogleU
 /// syncs (sees the invitation), joins and syncs (gets the board); `owner` syncs (sees the member). Returns the
 /// project's id.
 pub async fn share_project(owner: &mut Machine, member: &mut Machine, name: &str) -> String {
-    let p = projects::create_project(owner.store(), name).expect("create a project");
+    // The code: the name's letters and digits, upper case (e.g. "Website" → WEBSITE).
+    let code: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(10)
+        .collect::<String>()
+        .to_uppercase();
+    let p = projects::create_project(owner.store(), name, &code, "").expect("create a project");
     let report = owner.sync().await;
     assert_eq!(report.projects_registered, 1, "{report:?}");
     let email = member.user().email.clone();

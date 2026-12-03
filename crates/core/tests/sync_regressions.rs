@@ -8,6 +8,8 @@
 //! 4. A project deleted here before its registration was confirmed never comes back, and is deleted on the server.
 //! 5. An update whose task is purged stays parked, with no visible effect.
 //! 6. An engine given another account's session refuses to run, before anything is pushed, pulled or written.
+//! 7. A key added after a release (migration 0006: a task's priority) is never erased by a copy that predates it,
+//!    and the full pull after the upgrade makes nothing dirty.
 
 mod support;
 
@@ -392,7 +394,7 @@ async fn references_to_another_workspace_count_as_missing() {
     let server = FakeServer::new();
     let mut a = device(&server);
     a.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     a.sync().await;
     let personal_col = board::list_columns(&a.app, None).unwrap()[0].id.clone();
     let personal_type = board::list_types(&a.app, None).unwrap()[0].id.clone();
@@ -491,7 +493,7 @@ async fn a_project_deleted_after_a_lost_registration_answer_stays_deleted() {
     let ada = FakeServer::new();
     let mut a = device(&ada);
     a.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     board::create_task(&mut a.app, Some(&p.id), task("Landing page")).unwrap();
     ada.state().lose_register_responses = 1;
     a.sync().await;
@@ -528,7 +530,7 @@ async fn a_project_deleted_while_it_is_being_registered_stays_deleted() {
     let ada = FakeServer::new();
     let mut a = device(&ada);
     a.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     ada.state().delay = Duration::from_millis(300);
     let Device { app, engine, .. } = &mut a;
     let srv = ada.clone();
@@ -588,7 +590,7 @@ async fn a_deletion_the_server_cannot_take_yet_is_kept() {
     let ada = FakeServer::new();
     let mut a = device_via(&ada, Arc::new(NoDelete(ada.clone())));
     a.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     ada.state().lose_register_responses = 1;
     a.sync().await;
     projects::delete_unregistered_project(&mut a.app, &p.id).unwrap();
@@ -775,5 +777,142 @@ async fn a_session_that_learns_it_is_another_account_is_refused_before_anything_
         x1.state("account_user"),
         account_user,
         "Y was not remembered"
+    );
+}
+
+// ------------------------------------------------------------------------------------------------ finding 7
+
+/// The state migration 0006 leaves a row of a task in on a device that ran a version without priorities: that
+/// version kept neither the value nor its stamp (its row stamp reads for it), so the migration writes the value out
+/// empty at the lowest stamp, and the pull cursor starts again from 0. Written on a connection of its own that stamps
+/// nothing, as the migration does.
+fn as_upgraded_from_1_0(d: &Device, task: &str) {
+    let conn = d.peek();
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    workdesk_core::sync::stamp::register_fields_function(&conn).unwrap();
+    conn.execute(
+        "UPDATE board_tasks SET priority = NULL,
+             field_hlcs = json_set(json_remove(CASE WHEN field_hlcs = '' THEN '{}' ELSE field_hlcs END,
+                                               '$.priority'),
+                                   '$.priority', '000000000000000-00000/server')
+         WHERE id = ?1",
+        [task],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE sync_state SET value = '0' WHERE key = 'last_pulled_seq'",
+        [],
+    )
+    .unwrap();
+}
+
+/// Device B ran Workdesk 1.0 while device A set a priority: B dropped the key it did not know, then edited the task
+/// (a newer stamp than the priority's). After B's upgrade its empty priority must not win over A's, and the full pull
+/// brings A's value without anything to push.
+#[tokio::test]
+async fn a_priority_set_elsewhere_survives_a_device_that_did_not_know_it() {
+    let server = FakeServer::new();
+    let mut a = device(&server);
+    let mut b = device(&server);
+    a.sync().await;
+    let t = board::create_task(&mut a.app, None, task("Ship it")).unwrap();
+    a.sync().await;
+    b.sync().await;
+    board::update_task(
+        &mut a.app,
+        None,
+        &t.id,
+        TaskPatch {
+            priority: Some("high".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    a.sync().await;
+    b.sync().await;
+    // B's later edit (its record stamp is now newer than the priority's).
+    board::update_task(
+        &mut b.app,
+        None,
+        &t.id,
+        TaskPatch {
+            title: Some("Ship it today".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.sync().await;
+    as_upgraded_from_1_0(&b, &t.id);
+    assert_eq!(board::get_task(&b.app, None, &t.id).unwrap().priority, None);
+
+    let report = b.sync().await;
+    let here = board::get_task(&b.app, None, &t.id).unwrap();
+    assert_eq!(here.priority.as_deref(), Some("high"), "{report:?}");
+    assert_eq!(here.title, "Ship it today");
+    assert_eq!(dirty(&b, "board_tasks", &t.id), 0, "nothing to push");
+    assert_eq!(pending_changes(&b.app).unwrap(), 0);
+    // An edit of another field on B keeps A's priority everywhere.
+    board::update_task(
+        &mut b.app,
+        None,
+        &t.id,
+        TaskPatch {
+            description: Some("Before noon".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.sync().await;
+    a.sync().await;
+    let s = server.record("board_tasks", &t.id).unwrap();
+    assert_eq!(s.data.as_ref().unwrap()["priority"], "high");
+    let there = board::get_task(&a.app, None, &t.id).unwrap();
+    assert_eq!(there.priority.as_deref(), Some("high"));
+    assert_eq!(there.description, "Before noon");
+}
+
+/// A record made by a version without priorities has no `priority` key. Pulling it again after the upgrade (the full
+/// pull of migration 0006) changes nothing and marks nothing dirty: an empty priority at the lowest stamp is the same
+/// as no priority.
+#[tokio::test]
+async fn the_full_pull_after_the_upgrade_marks_nothing_dirty() {
+    let server = FakeServer::new();
+    let a = device(&server);
+    a.sync().await;
+    let col = board::list_columns(&a.app, None).unwrap()[0].id.clone();
+    let id = uuid::Uuid::now_v7().to_string();
+    server.inject(SyncRecord {
+        entity: "board_tasks".into(),
+        id: id.clone(),
+        workspace_id: server.workspace_id.clone(),
+        data: Some(json!({
+            "column_id": col, "title": "From 1.0", "type_id": null, "source": "", "description": "",
+            "sort_key": "V", "assignees": [], "created_at": 1, "updated_at": 1,
+            "start_date": null, "due_date": null
+        })),
+        fields: None,
+        version: 1,
+        hlc: hlc_at(0),
+        deleted: false,
+        device_id: "v1.0-device".into(),
+        server_seq: None,
+        updated_at: None,
+    });
+    a.sync().await;
+    assert_eq!(dirty(&a, "board_tasks", &id), 0);
+    as_upgraded_from_1_0(&a, &id);
+    let calls = server.state().pull_calls;
+    a.sync().await;
+    assert!(server.state().pull_calls > calls);
+    assert_eq!(dirty(&a, "board_tasks", &id), 0);
+    assert_eq!(pending_changes(&a.app).unwrap(), 0);
+    let s = server.record("board_tasks", &id).unwrap();
+    assert!(
+        s.data.as_ref().unwrap().get("priority").is_none(),
+        "nothing was pushed for it"
     );
 }

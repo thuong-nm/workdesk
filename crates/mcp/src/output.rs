@@ -182,6 +182,8 @@ pub(crate) struct TaskSummary {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD` or null.
     pub due_date: Option<String>,
+    /// "urgent", "high", "medium", "low" or null.
+    pub priority: Option<String>,
     /// Custom field values by field name; fields without a value are left out.
     pub fields: BTreeMap<String, Value>,
     /// The start of the markdown description, whitespace collapsed.
@@ -210,6 +212,7 @@ impl TaskSummary {
             assignees: people_out(&t.assignees),
             start_date: t.start_date.clone(),
             due_date: t.due_date.clone(),
+            priority: t.priority.clone(),
             fields: field_values(t, fields),
             description_preview,
             description_truncated,
@@ -233,6 +236,8 @@ pub(crate) struct TaskFull {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD` or null.
     pub due_date: Option<String>,
+    /// "urgent", "high", "medium", "low" or null.
+    pub priority: Option<String>,
     /// Custom field values by field name; fields without a value are left out.
     pub fields: BTreeMap<String, Value>,
     /// Markdown.
@@ -260,6 +265,7 @@ impl TaskFull {
             assignees: people_out(&t.assignees),
             start_date: t.start_date.clone(),
             due_date: t.due_date.clone(),
+            priority: t.priority.clone(),
             fields: field_values(t, fields),
             description: t.description.clone(),
             position: None,
@@ -356,6 +362,13 @@ impl From<&Member> for MemberOut {
 pub(crate) struct ProjectOut {
     pub id: String,
     pub name: String,
+    /// Its short code (e.g. "WEB"): the board tools take it as `project`. Absent for the personal board and for a
+    /// project whose owner has not given it one yet.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// Its icon: the emoji, or "image" for a picture. Absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// The user's own private board (it holds the notes; it can't be shared).
     pub personal: bool,
     /// The board the Workdesk app shows (the board tools' default).
@@ -377,6 +390,12 @@ impl From<&Project> for ProjectOut {
         ProjectOut {
             id: p.id.clone(),
             name: p.name.clone(),
+            code: p.code.clone(),
+            icon: match p.icon.strip_prefix("emoji:") {
+                Some(emoji) => Some(emoji.to_string()),
+                None if p.icon.is_empty() => None,
+                None => Some("image".into()),
+            },
             personal: p.personal,
             current: p.current,
             role: p.role.as_str(),
@@ -659,6 +678,7 @@ mod tests {
         ];
         let task = Task {
             id: "t".into(),
+            project_id: "w".into(),
             title: "T".into(),
             column_id: "c".into(),
             column_name: "Pending".into(),
@@ -671,6 +691,7 @@ mod tests {
             sort_key: "a".into(),
             start_date: Some("2026-03-14".into()),
             due_date: None,
+            priority: Some("high".into()),
             created_at: 0,
             updated_at: 0,
             deleted: false,
@@ -689,6 +710,7 @@ mod tests {
         );
         assert_eq!(out["start_date"], "2026-03-14");
         assert!(out["due_date"].is_null());
+        assert_eq!(out["priority"], "high");
     }
 
     #[test]

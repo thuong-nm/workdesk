@@ -21,6 +21,11 @@ use super::wire::SyncRecord;
 /// The `fields` key of the envelope's soft-delete flag (no entity has a `data` key of that name).
 pub const DELETED: &str = "deleted";
 
+/// The lowest field stamp: the stamp of a key whose value this device never set (migration 0006 gives it to the keys
+/// it added, on the rows it found) and the server's registration stamp. Any real change beats it. Holding its
+/// column default at this stamp is the same as not holding the key at all (see `merge::differs`).
+pub const UNSET_STAMP: &str = "000000000000000-00000/server";
+
 /// The field stamp `"<hlc>/<device_id>"`.
 pub fn stamp(hlc: &str, device_id: &str) -> String {
     format!("{hlc}/{device_id}")

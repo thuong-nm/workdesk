@@ -73,6 +73,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::board::board_list_columns,
             commands::board::board_list_tasks,
+            commands::board::board_list_all_tasks,
             commands::board::board_get_task,
             commands::board::board_create_task,
             commands::board::board_update_task,
@@ -113,6 +114,7 @@ pub fn run() {
             commands::projects::projects_set_current,
             commands::projects::projects_create,
             commands::projects::projects_rename,
+            commands::projects::projects_update,
             commands::projects::projects_delete,
             commands::projects::projects_invite,
             commands::projects::projects_cancel_invite,

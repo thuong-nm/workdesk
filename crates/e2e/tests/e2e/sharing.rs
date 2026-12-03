@@ -26,7 +26,7 @@ async fn a_project_created_offline_is_registered_shared_by_email_and_edited_by_b
 
     // Offline, Ada creates a project and puts a task on it.
     cloud.stop().await;
-    let p = projects::create_project(a.store(), "Website").unwrap();
+    let p = projects::create_project(a.store(), "Website", "WEBSITE", "").unwrap();
     assert_eq!(
         (p.role, p.registered, p.personal, p.owner_id.as_str()),
         (Role::Owner, false, false, ada_user.id.as_str()),

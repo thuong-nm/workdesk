@@ -218,11 +218,11 @@ records of entities listed before it), with the protocol version that introduced
 
 | # | entity | since | `data` fields (besides the envelope) |
 |---|---|---|---|
-| 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at` |
+| 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.1 also `code` (a project's short code, `""` = none) and `icon` (`""`, `"emoji:<emoji>"` or a `data:image/…;base64,…` URL) |
 | 2 | `people` | 1 | `name`, `created_at`, `updated_at` |
 | 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at`; since version 3 also `done` (integer 0/1: tasks in this column are finished, so they get no due-date reminders) |
 | 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`) |
+| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`) |
 | 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
 | 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at` |
 | 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
@@ -250,6 +250,17 @@ records of entities listed before it), with the protocol version that introduced
 - A column's **`done`** flag is 0 unless set. The default "Done" column is seeded with `done = 1`. Upgrading a
   database to protocol 3 sets `done = 1` on its columns named "Done" (trimmed, case-insensitive) without stamping,
   so the key sits at the record stamp and every device derives the same value.
+- **Keys added without a protocol bump** (Workdesk 1.1, migration `0006_project_code_icon_priority.sql`): a project's
+  `code` and `icon` and a task's `priority`. They are new keys of existing entities, so per
+  [Versioning](#versioning) no version changes and the server stores them like any key: a client that does not know
+  them ignores them, and its pushes (which lack them) keep their stored values. A copy of a record kept by such a
+  client lacks them, yet its stamp may be newer than theirs. So the client that adds them gives their field stamps on
+  the rows it already holds the **lowest** stamp, `"000000000000000-00000/server"` (its empty value there never wins
+  over a value set anywhere), and pulls every workspace again from seq 0 once, which brings the values set
+  meanwhile. Comparing versions, a key that holds its column default at that lowest stamp counts as missing, so the
+  full pull makes nothing dirty. A project's code is unique among the boards of one database (checked by the client
+  that sets it); a project joined from another account may bring a code the database already has. The code and the
+  icon are owner-only like the name (they are the project's `workspaces` record).
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
@@ -484,7 +495,8 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 ## Local schema
 
 Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
-`0005_projects.sql` adds field stamps and projects (version 3).
+`0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
+adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority` (see [Entities](#entities)).
 
 - Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,

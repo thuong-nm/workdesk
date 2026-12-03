@@ -184,6 +184,7 @@ struct LocalTask {
     sort_key: String,
     start_date: Option<String>,
     due_date: Option<String>,
+    priority: Option<String>,
     created_at: i64,
     updated_at: i64,
     deleted: bool,
@@ -269,7 +270,7 @@ fn read_local(local: &Store) -> Result<LocalData> {
     let tasks = {
         let mut stmt = conn.prepare(
             "SELECT id, column_id, title, type_id, source, description, sort_key, created_at, updated_at, deleted,
-                    start_date, due_date
+                    start_date, due_date, priority
              FROM board_tasks WHERE workspace_id = ?1 ORDER BY deleted, column_id, sort_key, id",
         )?;
         let rows = stmt.query_map([ws], |r| {
@@ -286,6 +287,7 @@ fn read_local(local: &Store) -> Result<LocalData> {
                 deleted: r.get::<_, i64>(9)? != 0,
                 start_date: r.get(10)?,
                 due_date: r.get(11)?,
+                priority: r.get(12)?,
                 assignees: Vec::new(),
             })
         })?;
@@ -549,8 +551,8 @@ fn copy_into(
         };
         conn.execute(
             "INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, deleted, column_id, title, type_id,
-                                      source, description, sort_key, start_date, due_date)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                      source, description, sort_key, start_date, due_date, priority)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 t.id,
                 ws,
@@ -564,7 +566,8 @@ fn copy_into(
                 t.description,
                 key,
                 t.start_date,
-                t.due_date
+                t.due_date,
+                t.priority
             ],
         )?;
         let mut position = 0i64;

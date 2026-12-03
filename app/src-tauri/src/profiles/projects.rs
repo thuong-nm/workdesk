@@ -390,6 +390,8 @@ mod tests {
         Project {
             id: "p1".into(),
             name: "Website".into(),
+            code: "WEB".into(),
+            icon: String::new(),
             personal: false,
             role: Role::Owner,
             owner_id: "u-ada".into(),

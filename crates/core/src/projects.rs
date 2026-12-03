@@ -39,6 +39,16 @@ pub(crate) const DELETED_PROJECTS: &str = "deleted_projects";
 /// The longest project name (characters, after trimming).
 pub const MAX_PROJECT_NAME: usize = 100;
 
+/// The shortest and the longest project code (characters).
+pub const MIN_PROJECT_CODE: usize = 2;
+pub const MAX_PROJECT_CODE: usize = 10;
+
+/// The longest emoji icon (characters): one emoji, with its modifiers and joiners.
+pub const MAX_EMOJI_ICON: usize = 16;
+
+/// The longest image icon (bytes of its `data:` URL). The app shrinks an image to 128×128 before saving it.
+pub const MAX_IMAGE_ICON: usize = 96 * 1024;
+
 /// A board this database holds: the personal workspace or a project.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +56,11 @@ pub struct Project {
     /// The workspace id.
     pub id: String,
     pub name: String,
+    /// The project's short code, upper case (e.g. `WEB`); `""` = none (the personal workspace, a project from before
+    /// codes). Unique among the boards of this database; a board reference may name it.
+    pub code: String,
+    /// The project's icon: `emoji:<text>`, a `data:image/…;base64,…` URL, or `""` = none.
+    pub icon: String,
     /// The personal workspace (private; holds the notes; can't be shared, renamed or deleted).
     pub personal: bool,
     /// This account's role (`owner` for the personal workspace).
@@ -129,10 +144,12 @@ impl From<ServerInvitation> for Invitation {
 
 // ------------------------------------------------------------------------------------------------ reading
 
-/// One row of `projects` with its workspace's name.
+/// One row of `projects` with its workspace's name, code and icon.
 struct Row {
     id: String,
     name: String,
+    code: String,
+    icon: String,
     role: String,
     owner_id: String,
     members: String,
@@ -142,7 +159,8 @@ struct Row {
 
 fn rows(conn: &Connection) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT p.workspace_id, coalesce(w.name, ''), p.role, p.owner_id, p.members, p.invites, p.registered
+        "SELECT p.workspace_id, coalesce(w.name, ''), coalesce(w.code, ''), coalesce(w.icon, ''), p.role,
+                p.owner_id, p.members, p.invites, p.registered
          FROM projects p LEFT JOIN workspaces w ON w.id = p.workspace_id
          ORDER BY coalesce(w.created_at, 0), p.workspace_id",
     )?;
@@ -150,11 +168,13 @@ fn rows(conn: &Connection) -> Result<Vec<Row>> {
         Ok(Row {
             id: r.get(0)?,
             name: r.get(1)?,
-            role: r.get(2)?,
-            owner_id: r.get(3)?,
-            members: r.get(4)?,
-            invites: r.get(5)?,
-            registered: r.get::<_, i64>(6)? != 0,
+            code: r.get(2)?,
+            icon: r.get(3)?,
+            role: r.get(4)?,
+            owner_id: r.get(5)?,
+            members: r.get(6)?,
+            invites: r.get(7)?,
+            registered: r.get::<_, i64>(8)? != 0,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -176,14 +196,80 @@ fn workspace_name(conn: &Connection, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// `(id, name)` of every board of the database: the personal workspace first, then the projects (oldest first).
-fn boards(conn: &Connection, personal: &str) -> Result<Vec<(String, String)>> {
-    let mut out = vec![(
-        personal.to_string(),
-        workspace_name(conn, personal)?.unwrap_or_else(|| "Personal".into()),
-    )];
-    out.extend(rows(conn)?.into_iter().map(|r| (r.id, r.name)));
+/// A board as a reference names it: its id, name and code.
+struct BoardRef {
+    id: String,
+    name: String,
+    code: String,
+}
+
+impl BoardRef {
+    /// How an error message lists it: `Website (WEB)`, or the name alone.
+    fn label(&self) -> String {
+        if self.code.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} ({})", self.name, self.code)
+        }
+    }
+}
+
+/// Every board of the database: the personal workspace first, then the projects (oldest first).
+fn boards(conn: &Connection, personal: &str) -> Result<Vec<BoardRef>> {
+    let mut out = vec![BoardRef {
+        id: personal.to_string(),
+        name: workspace_name(conn, personal)?.unwrap_or_else(|| "Personal".into()),
+        code: String::new(),
+    }];
+    out.extend(rows(conn)?.into_iter().map(|r| BoardRef {
+        id: r.id,
+        name: r.name,
+        code: r.code,
+    }));
     Ok(out)
+}
+
+/// The id of the board `key` names (`docs/ipc.md` → Projects): its id; else its code (case-insensitive; a code wins
+/// over another board's name); else its name (case-insensitive). Errors list the boards with their codes.
+fn lookup(conn: &Connection, personal: &str, key: &str) -> Result<String> {
+    let key = key.trim();
+    let all = boards(conn, personal)?;
+    if let Some(b) = all.iter().find(|b| b.id == key) {
+        return Ok(b.id.clone());
+    }
+    let k = name_key(key);
+    // Codes are unique among the boards created or renamed here, but a project joined from another account may
+    // bring a code this database already has: two of them are ambiguous, like two names.
+    let by_code: Vec<&BoardRef> = all
+        .iter()
+        .filter(|b| !b.code.is_empty() && name_key(&b.code) == k)
+        .collect();
+    let matches: Vec<&BoardRef> = if by_code.is_empty() {
+        all.iter().filter(|b| name_key(&b.name) == k).collect()
+    } else {
+        by_code
+    };
+    match matches.as_slice() {
+        [one] => Ok(one.id.clone()),
+        [] => Err(Error::not_found(
+            "project",
+            key,
+            all.iter().map(BoardRef::label).collect(),
+        )),
+        many => Err(Error::Ambiguous {
+            kind: "project",
+            query: key.to_string(),
+            candidates: many
+                .iter()
+                .map(|b| format!("\"{}\" ({})", b.label(), b.id))
+                .collect(),
+        }),
+    }
+}
+
+/// The ids of every board of the database: the personal workspace first, then the projects (oldest first).
+pub(crate) fn board_ids(conn: &Connection, personal: &str) -> Result<Vec<String>> {
+    Ok(boards(conn, personal)?.into_iter().map(|b| b.id).collect())
 }
 
 /// The ids of the projects this database holds (the personal workspace not included).
@@ -255,6 +341,8 @@ fn all(conn: &Connection, personal: &str) -> Result<Vec<Project>> {
     let mut out = vec![Project {
         id: personal.to_string(),
         name: workspace_name(conn, personal)?.unwrap_or_else(|| "Personal".into()),
+        code: String::new(),
+        icon: String::new(),
         personal: true,
         role: Role::Owner,
         owner_id: account_user(conn)?.map(|u| u.id).unwrap_or_default(),
@@ -268,6 +356,8 @@ fn all(conn: &Connection, personal: &str) -> Result<Vec<Project>> {
             current: current == r.id,
             id: r.id,
             name: r.name,
+            code: r.code,
+            icon: r.icon,
             personal: false,
             role: Role::parse(&r.role),
             owner_id: r.owner_id,
@@ -285,63 +375,26 @@ fn all(conn: &Connection, personal: &str) -> Result<Vec<Project>> {
     Ok(out)
 }
 
-/// Finds a board by id or case-insensitive name.
+/// Finds a board by id, code or name (see [`lookup`]).
 fn find(conn: &Connection, personal: &str, key: &str) -> Result<Project> {
-    let all = all(conn, personal)?;
-    let key = key.trim();
-    if let Some(p) = all.iter().find(|p| p.id == key) {
-        return Ok(p.clone());
-    }
-    let k = name_key(key);
-    let matches: Vec<&Project> = all.iter().filter(|p| name_key(&p.name) == k).collect();
-    match matches.as_slice() {
-        [one] => Ok((*one).clone()),
-        [] => Err(Error::not_found(
-            "project",
-            key,
-            all.iter().map(|p| p.name.clone()).collect(),
-        )),
-        many => Err(Error::Ambiguous {
-            kind: "project",
-            query: key.to_string(),
-            candidates: many
-                .iter()
-                .map(|p| format!("\"{}\" ({})", p.name, p.id))
-                .collect(),
-        }),
-    }
+    let id = lookup(conn, personal, key)?;
+    all(conn, personal)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| Error::not_found("project", key, Vec::new()))
 }
 
-/// The workspace a board call works on: `project` (id or case-insensitive name; `None` or blank = the current
-/// project).
+/// The workspace a board call works on: `project` (id, code or case-insensitive name, see [`lookup`]; `None` or
+/// blank = the current project).
 pub(crate) fn scope(conn: &Connection, personal: &str, project: Option<&str>) -> Result<String> {
     match project.map(str::trim).filter(|p| !p.is_empty()) {
         None => current_id(conn, personal),
         Some(key) => {
-            // The common cases without loading every member list.
+            // The common cases without loading every board.
             if key == personal || held_projects(conn)?.iter().any(|id| id == key) {
                 return Ok(key.to_string());
             }
-            let all = boards(conn, personal)?;
-            let k = name_key(key);
-            let matches: Vec<&(String, String)> =
-                all.iter().filter(|(_, name)| name_key(name) == k).collect();
-            match matches.as_slice() {
-                [(id, _)] => Ok(id.clone()),
-                [] => Err(Error::not_found(
-                    "project",
-                    key,
-                    all.iter().map(|(_, name)| name.clone()).collect(),
-                )),
-                many => Err(Error::Ambiguous {
-                    kind: "project",
-                    query: key.to_string(),
-                    candidates: many
-                        .iter()
-                        .map(|(id, name)| format!("\"{name}\" ({id})"))
-                        .collect(),
-                }),
-            }
+            lookup(conn, personal, key)
         }
     }
 }
@@ -357,7 +410,7 @@ pub fn list_projects(store: &Store) -> Result<Vec<Project>> {
     all(store.conn(), store.workspace_id())
 }
 
-/// A board by id or case-insensitive name (the personal workspace included).
+/// A board by id, code or case-insensitive name (the personal workspace included).
 pub fn resolve_project(store: &Store, project: &str) -> Result<Project> {
     find(store.conn(), store.workspace_id(), project)
 }
@@ -411,7 +464,7 @@ fn unique_name(conn: &Connection, personal: &str, name: &str, except: Option<&st
     let k = name_key(name);
     if boards(conn, personal)?
         .iter()
-        .any(|(id, n)| Some(id.as_str()) != except && name_key(n) == k)
+        .any(|b| Some(b.id.as_str()) != except && name_key(&b.name) == k)
     {
         return Err(Error::Invalid(format!(
             "There is already a project called \"{name}\". Pick another name."
@@ -420,22 +473,112 @@ fn unique_name(conn: &Connection, personal: &str, name: &str, except: Option<&st
     Ok(())
 }
 
-/// Creates a project owned by this account (works offline): its `workspaces` row, the default columns and types
-/// (random ids) and its `projects` row (`owner`, not registered). The next sync registers it on the server and
-/// pushes its board. Only in an account database: the local profile has no projects ([`Error::NeedsAccount`]).
-pub fn create_project(store: &mut Store, name: &str) -> Result<Project> {
+/// A project code as stored: trimmed and upper case; 2–10 characters A–Z / 0–9, starting with a letter.
+pub fn valid_code(code: &str) -> Result<String> {
+    let code = code.trim().to_uppercase();
+    if code.is_empty() {
+        return Err(Error::Invalid(
+            "A project needs a code: 2 to 10 letters or digits, e.g. WEB or APP2.".into(),
+        ));
+    }
+    let n = code.chars().count();
+    let ascii = code
+        .chars()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    if !(MIN_PROJECT_CODE..=MAX_PROJECT_CODE).contains(&n)
+        || !ascii
+        || !code.starts_with(|c: char| c.is_ascii_uppercase())
+    {
+        return Err(Error::Invalid(format!(
+            "\"{code}\" can't be a project code: use {MIN_PROJECT_CODE} to {MAX_PROJECT_CODE} letters A–Z or digits, \
+             starting with a letter, e.g. WEB or APP2."
+        )));
+    }
+    Ok(code)
+}
+
+fn unique_code(conn: &Connection, personal: &str, code: &str, except: Option<&str>) -> Result<()> {
+    if let Some(b) = boards(conn, personal)?
+        .iter()
+        .find(|b| Some(b.id.as_str()) != except && b.code == code)
+    {
+        return Err(Error::Invalid(format!(
+            "\"{}\" already has the code {code}. Pick another code.",
+            b.name
+        )));
+    }
+    Ok(())
+}
+
+/// A project icon as stored: `""` (none), `emoji:<text>` (one emoji: at most [`MAX_EMOJI_ICON`] characters, no
+/// letters, digits or spaces), or a `data:image/png|jpeg|webp;base64,…` URL of at most [`MAX_IMAGE_ICON`] bytes.
+pub fn valid_icon(icon: &str) -> Result<String> {
+    let icon = icon.trim();
+    if icon.is_empty() {
+        return Ok(String::new());
+    }
+    if let Some(emoji) = icon.strip_prefix("emoji:") {
+        let emoji = emoji.trim();
+        let n = emoji.chars().count();
+        if n == 0
+            || n > MAX_EMOJI_ICON
+            || emoji
+                .chars()
+                .any(|c| c.is_alphanumeric() || c.is_whitespace() || c.is_control())
+        {
+            return Err(Error::Invalid(
+                "An emoji icon is one emoji (no letters, digits or spaces). Pick one from the list.".into(),
+            ));
+        }
+        return Ok(format!("emoji:{emoji}"));
+    }
+    if let Some(rest) = icon.strip_prefix("data:image/") {
+        let base64_ok = ["png;base64,", "jpeg;base64,", "webp;base64,"]
+            .iter()
+            .find_map(|p| rest.strip_prefix(p))
+            .is_some_and(|b| {
+                !b.is_empty()
+                    && b.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+            });
+        if !base64_ok {
+            return Err(Error::Invalid(
+                "An image icon must be a PNG, JPEG or WebP image. Pick another file.".into(),
+            ));
+        }
+        if icon.len() > MAX_IMAGE_ICON {
+            return Err(Error::Invalid(format!(
+                "That image is too big for an icon (at most {} KB once shrunk). Pick a simpler image.",
+                MAX_IMAGE_ICON / 1024
+            )));
+        }
+        return Ok(icon.to_string());
+    }
+    Err(Error::Invalid(
+        "An icon is an emoji or a PNG, JPEG or WebP image.".into(),
+    ))
+}
+
+/// Creates a project owned by this account (works offline): its `workspaces` row (name, code, icon), the default
+/// columns and types (random ids) and its `projects` row (`owner`, not registered). The next sync registers it on the
+/// server and pushes its board. Only in an account database: the local profile has no projects
+/// ([`Error::NeedsAccount`]). `code` is required ([`valid_code`], unique here); `icon` may be `""` ([`valid_icon`]).
+pub fn create_project(store: &mut Store, name: &str, code: &str, icon: &str) -> Result<Project> {
     if store.account_workspace_id()?.is_none() {
         return Err(Error::NeedsAccount);
     }
     let personal = store.workspace_id().to_string();
     let name = valid_name(name)?;
+    let code = valid_code(code)?;
+    let icon = valid_icon(icon)?;
     let id = crate::new_id();
     store.write(|tx| {
         unique_name(tx, &personal, &name, None)?;
+        unique_code(tx, &personal, &code, None)?;
         let now = now_ms();
         tx.execute(
-            "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![id, name, now],
+            "INSERT INTO workspaces (id, name, code, icon, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            params![id, name, code, icon, now],
         )?;
         crate::board::seed(tx, &id)?;
         let user = account_user(tx)?;
@@ -499,19 +642,58 @@ pub fn require_owner(store: &Store, project: &str, action: &str) -> Result<Proje
 /// Renames a project (owner only; the personal workspace keeps its name). Synced like any change of its
 /// `workspaces` row.
 pub fn rename_project(store: &mut Store, project: &str, name: &str) -> Result<Project> {
-    let p = require_owner(store, project, "rename it")?;
+    update_project(
+        store,
+        project,
+        ProjectPatch {
+            name: Some(name.to_string()),
+            ..Default::default()
+        },
+    )
+}
+
+/// A partial change of a project's settings: `None` leaves a setting as it is.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPatch {
+    pub name: Option<String>,
+    /// [`valid_code`]; a code can be changed but not removed.
+    pub code: Option<String>,
+    /// [`valid_icon`]; `""` removes the icon.
+    pub icon: Option<String>,
+}
+
+/// Changes a project's name, code or icon (owner only; the personal board has none of them to change). Synced like
+/// any change of its `workspaces` row.
+pub fn update_project(store: &mut Store, project: &str, patch: ProjectPatch) -> Result<Project> {
+    let action = match (&patch.name, &patch.code, &patch.icon) {
+        (Some(_), None, None) => "rename it",
+        (None, Some(_), None) => "change its code",
+        (None, None, Some(_)) => "change its icon",
+        _ => "change its settings",
+    };
+    let p = require_owner(store, project, action)?;
     if p.personal {
         return Err(Error::Invalid(
-            "The personal board can't be renamed. Rename one of your projects instead.".into(),
+            "The personal board has no name, code or icon to change. Change one of your projects instead.".into(),
         ));
     }
     let personal = store.workspace_id().to_string();
-    let name = valid_name(name)?;
+    let name = patch.name.as_deref().map(valid_name).transpose()?;
+    let code = patch.code.as_deref().map(valid_code).transpose()?;
+    let icon = patch.icon.as_deref().map(valid_icon).transpose()?;
     store.write(|tx| {
-        unique_name(tx, &personal, &name, Some(&p.id))?;
+        if let Some(name) = &name {
+            unique_name(tx, &personal, name, Some(&p.id))?;
+        }
+        if let Some(code) = &code {
+            unique_code(tx, &personal, code, Some(&p.id))?;
+        }
         tx.execute(
-            "UPDATE workspaces SET name = ?2, updated_at = ?3 WHERE id = ?1",
-            params![p.id, name, now_ms()],
+            "UPDATE workspaces SET name = coalesce(?2, name), code = coalesce(?3, code), icon = coalesce(?4, icon),
+                 updated_at = ?5
+             WHERE id = ?1",
+            params![p.id, name, code, icon, now_ms()],
         )?;
         Ok(())
     })?;
@@ -791,7 +973,7 @@ mod tests {
     #[test]
     fn the_local_profile_has_no_projects() {
         let mut store = Store::open_in_memory().unwrap();
-        let e = create_project(&mut store, "Website").unwrap_err();
+        let e = create_project(&mut store, "Website", "WEBSITE", "").unwrap_err();
         assert_eq!(e.code(), "needs_account");
         assert!(e.to_string().contains("Sign in"), "{e}");
         let all = list_projects(&store).unwrap();
@@ -806,7 +988,7 @@ mod tests {
     #[test]
     fn create_rename_and_choose_the_current_project() {
         let mut store = account_store();
-        let p = create_project(&mut store, "  Website ").unwrap();
+        let p = create_project(&mut store, "  Website ", "WEBSITE", "").unwrap();
         assert_eq!(p.name, "Website");
         assert_eq!(p.role, Role::Owner);
         assert!(!p.registered && !p.current && !p.personal);
@@ -814,7 +996,7 @@ mod tests {
         let cols = crate::board::list_columns(&store, Some("website")).unwrap();
         assert_eq!(cols.len(), crate::board::DEFAULT_COLUMNS.len());
         assert!(
-            create_project(&mut store, "WEBSITE").is_err(),
+            create_project(&mut store, "WEBSITE", "WEBSITE", "").is_err(),
             "names are unique"
         );
         let p = rename_project(&mut store, "Website", "Site").unwrap();
@@ -844,6 +1026,143 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0, "everything removed, nothing to push");
+    }
+
+    #[test]
+    fn codes_are_checked_unique_and_name_their_project() {
+        let mut store = account_store();
+        for bad in ["", " ", "W", "1WEB", "WEB-SITE", "ÉCOLE", "ABCDEFGHIJK"] {
+            let e = create_project(&mut store, "Website", bad, "").unwrap_err();
+            assert_eq!(e.code(), "invalid", "{bad:?}");
+        }
+        let web = create_project(&mut store, "Website", " web ", "").unwrap();
+        assert_eq!(web.code, "WEB");
+        let e = create_project(&mut store, "Web shop", "Web", "").unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("\"Website\" already has the code WEB"),
+            "{e}"
+        );
+        let beta = create_project(&mut store, "Beta", "B2", "").unwrap();
+        // A code wins over another board's name.
+        let alpha = create_project(&mut store, "Alpha", "BETA", "").unwrap();
+        assert_eq!(resolve_project(&store, "web").unwrap().id, web.id);
+        assert_eq!(resolve_project(&store, "beta").unwrap().id, alpha.id);
+        assert_eq!(resolve_project(&store, "b2").unwrap().id, beta.id);
+        assert_eq!(
+            scope(store.conn(), store.workspace_id(), Some("WEB")).unwrap(),
+            web.id
+        );
+        let e = resolve_project(&store, "Nope").unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("Valid projects: Personal, Website (WEB), Beta (B2), Alpha (BETA)"),
+            "{e}"
+        );
+
+        // The owner changes the code; the old one names nothing any more.
+        let web = update_project(
+            &mut store,
+            "WEB",
+            ProjectPatch {
+                code: Some("site".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(web.code, "SITE");
+        assert!(resolve_project(&store, "WEB").is_err());
+        assert!(update_project(
+            &mut store,
+            "SITE",
+            ProjectPatch {
+                code: Some("B2".into()),
+                ..Default::default()
+            },
+        )
+        .is_err());
+        assert!(update_project(
+            &mut store,
+            "SITE",
+            ProjectPatch {
+                code: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .is_err());
+        // Two boards with one code (a project joined from another account may bring one) are ambiguous.
+        store
+            .conn()
+            .execute(
+                "UPDATE workspaces SET code = 'SITE' WHERE id = ?1",
+                [&beta.id],
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_project(&store, "site").unwrap_err().code(),
+            "ambiguous"
+        );
+    }
+
+    #[test]
+    fn icons_are_an_emoji_or_a_small_image() {
+        let mut store = account_store();
+        let p = create_project(&mut store, "Website", "WEB", "emoji:\u{1F680}").unwrap();
+        assert_eq!(p.icon, "emoji:\u{1F680}");
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        let p = update_project(
+            &mut store,
+            "WEB",
+            ProjectPatch {
+                icon: Some(png.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.icon, png);
+        for bad in [
+            "emoji:",
+            "emoji:abc",
+            "emoji:\u{1F680} x",
+            "rocket",
+            "data:image/gif;base64,R0lGOD==",
+            "data:image/png;base64,<script>",
+            "data:text/html;base64,PGh0bWw+",
+        ] {
+            let e = update_project(
+                &mut store,
+                "WEB",
+                ProjectPatch {
+                    icon: Some(bad.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "invalid", "{bad:?}");
+        }
+        let huge = format!("data:image/png;base64,{}", "A".repeat(MAX_IMAGE_ICON));
+        assert!(valid_icon(&huge).is_err());
+        let p = update_project(
+            &mut store,
+            "WEB",
+            ProjectPatch {
+                icon: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.icon, "");
+        // The personal board has no code or icon.
+        let e = update_project(
+            &mut store,
+            "Personal",
+            ProjectPatch {
+                icon: Some("emoji:\u{1F680}".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "invalid");
     }
 
     #[test]
@@ -888,6 +1207,19 @@ mod tests {
         let e = rename_project(&mut store, "Shared", "Mine").unwrap_err();
         assert_eq!(e.code(), "not_owner");
         assert!(e.to_string().contains("Ada (ada@example.com)"), "{e}");
+        for patch in [
+            ProjectPatch {
+                code: Some("MINE".into()),
+                ..Default::default()
+            },
+            ProjectPatch {
+                icon: Some("emoji:\u{1F680}".into()),
+                ..Default::default()
+            },
+        ] {
+            let e = update_project(&mut store, "Shared", patch).unwrap_err();
+            assert_eq!(e.code(), "not_owner", "{e}");
+        }
         // An idle refresh writes nothing.
         let again = {
             let _quiet = store.sync_suppression().suppress();

@@ -14,6 +14,9 @@ fn fnv(s: &str) -> u64 {
     })
 }
 
+/// The `field_hlcs` migration 0006 gives a task that had no field stamps.
+const UNSET_PRIORITY: &str = r#"{"priority":"000000000000000-00000/server"}"#;
+
 /// Hashes of migrations that shipped (or are about to ship) in a release. When you add a migration, add
 /// its hash here; never change an existing entry — write a new migration instead.
 const RELEASED: &[(&str, u64)] = &[
@@ -22,6 +25,7 @@ const RELEASED: &[(&str, u64)] = &[
     ("0003_sync.sql", 4896998269562635297),
     ("0004_notes.sql", 16911470740242985625),
     ("0005_projects.sql", 2376362002659895855),
+    ("0006_project_code_icon_priority.sql", 15033260291826629060),
 ];
 
 #[test]
@@ -278,10 +282,11 @@ fn a_database_from_before_notes_upgrades_and_keeps_its_data() {
             .len(),
         1
     );
-    // The sync bookkeeping is kept, and the cursor is known to come from protocol 1.
+    // The sync bookkeeping is kept, and the cursor is known to come from protocol 1. Migration 0006 starts every
+    // pull cursor again (its new keys' values arrive with a full pull).
     assert_eq!(
         workdesk_core::sync::state::last_pulled_seq(&store).unwrap(),
-        42
+        0
     );
     assert_eq!(
         workdesk_core::sync::state::pull_protocol(&store).unwrap(),
@@ -372,7 +377,8 @@ fn a_database_from_before_projects_upgrades_and_keeps_its_data() {
         "the cursor is known to come from protocol 2 (pulled again once)"
     );
     let conn = Connection::open(&path).unwrap();
-    // Upgrading changes no stamp, no dirty flag, and every field is at its row's stamp.
+    // Upgrading changes no stamp, no dirty flag, and every field is at its row's stamp, but for the key migration
+    // 0006 added (at the lowest stamp: never set here).
     let rows: Vec<(String, String, i64, String)> = {
         let mut stmt = conn
             .prepare(
@@ -398,13 +404,13 @@ fn a_database_from_before_projects_upgrades_and_keeps_its_data() {
                 "task".into(),
                 "001731340800000-00000".into(),
                 0,
-                String::new()
+                UNSET_PRIORITY.into()
             ),
             (
                 "task".into(),
                 "001731340800000-00002".into(),
                 1,
-                String::new()
+                UNSET_PRIORITY.into()
             ),
         ]
     );
@@ -443,6 +449,143 @@ fn a_database_from_before_projects_upgrades_and_keeps_its_data() {
     assert!(map.values().all(|s| s != &format!("{hlc}/{device}")));
     assert!(!map.contains_key("due_date") && !map.contains_key("updated_at"));
     assert_eq!(map["title"], "001731340800000-00002/dev");
+    assert_eq!(map["priority"], "000000000000000-00000/server");
+}
+
+/// Builds a database as a v5-schema build (Workdesk 1.0) leaves it: an account database with a stamped project, a
+/// task whose fields have stamps of their own, and pull cursors.
+fn v5_database(path: &std::path::Path) {
+    v4_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    workdesk_core::sync::stamp::register_fields_function(&conn).unwrap();
+    Migrations::new(
+        MIGRATION_SOURCES[..5]
+            .iter()
+            .map(|sql| M::up(sql))
+            .collect(),
+    )
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        r#"INSERT OR REPLACE INTO sync_state (key, value) VALUES ('account_workspace_id', 'ws');
+         INSERT INTO workspaces (id, name, created_at, updated_at, hlc, dirty, version, device_id)
+         VALUES ('p1', 'Website', 2, 2, '001731340800000-00005', 0, 3, 'dev');
+         INSERT INTO projects (workspace_id, role, owner_id, registered, last_pulled_seq)
+         VALUES ('p1', 'owner', 'u1', 1, 17);
+         UPDATE board_tasks SET field_hlcs = '{"title":"001731340800000-00001/dev"}'
+         WHERE hlc = '001731340800000-00002';"#,
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 5);
+}
+
+/// Migration 0006 adds a project's code and icon and a task's priority. Their stamps on the rows it finds are the
+/// lowest one (this device never set them), it stamps nothing else and starts every pull cursor again.
+#[test]
+fn a_database_from_before_codes_and_priorities_upgrades_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v5_database(&path);
+    let rows = |conn: &Connection| -> Vec<(String, String, i64, i64)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, hlc, dirty, version FROM workspaces
+                 UNION ALL SELECT id, hlc, dirty, version FROM board_tasks ORDER BY 1",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = rows(&Connection::open(&path).unwrap());
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        rows(&conn),
+        before,
+        "no stamp, version or dirty flag changed"
+    );
+    let fields = |table: &str, id: &str| -> serde_json::Value {
+        let text: String = conn
+            .query_row(
+                &format!("SELECT field_hlcs FROM {table} WHERE id = ?1"),
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    const UNSET: &str = "000000000000000-00000/server";
+    assert_eq!(
+        fields("workspaces", "p1"),
+        serde_json::json!({"code": UNSET, "icon": UNSET})
+    );
+    let task: String = conn
+        .query_row(
+            "SELECT id FROM board_tasks WHERE hlc = '001731340800000-00002'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        fields("board_tasks", &task),
+        serde_json::json!({"title": "001731340800000-00001/dev", "priority": UNSET}),
+        "the stamps it had are kept"
+    );
+    assert_eq!(
+        workdesk_core::sync::state::last_pulled_seq(&store).unwrap(),
+        0
+    );
+    let cursor: i64 = conn
+        .query_row("SELECT last_pulled_seq FROM projects", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cursor, 0);
+    let p = workdesk_core::projects::resolve_project(&store, "Website").unwrap();
+    assert_eq!((p.code.as_str(), p.icon.as_str()), ("", ""));
+    let t = board::get_task(&store, None, &task).unwrap();
+    assert_eq!(t.priority, None);
+
+    // Setting a priority stamps it like any other field; an edit of another field leaves it at the lowest stamp.
+    board::update_task(
+        &mut store,
+        None,
+        &task,
+        board::TaskPatch {
+            title: Some("Renamed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(fields("board_tasks", &task)["priority"], UNSET);
+    board::update_task(
+        &mut store,
+        None,
+        &task,
+        board::TaskPatch {
+            priority: Some("High".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(fields("board_tasks", &task).get("priority").is_none());
+    assert_eq!(
+        board::get_task(&store, None, &task)
+            .unwrap()
+            .priority
+            .as_deref(),
+        Some("high")
+    );
 }
 
 /// Upgrading marks the columns named "Done" (trimmed, case-insensitive) done, and stamps nothing: every device derives

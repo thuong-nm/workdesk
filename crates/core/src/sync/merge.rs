@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 use super::codec::{self, EntitySpec, ASSIGNEES};
-use super::fields::{merge_records, DELETED};
+use super::fields::{merge_records, DELETED, UNSET_STAMP};
 use super::hlc::{clock, Hlc};
 use super::state;
 use super::wire::{PullResponse, PushResponse, SyncRecord};
@@ -624,7 +624,8 @@ fn canonical_remote(conn: &Connection, spec: &EntitySpec, rec: &SyncRecord) -> R
 /// Whether `a` and `b` differ for this client: in their record stamp, or in the value or stamp of `deleted` or of a
 /// key the row stores. A version lacking a key reads as holding its column default at its record stamp, so a key only
 /// newer clients write (absent from a version an older client made) is no difference while this row still holds
-/// its default from that version.
+/// its default from that version. Likewise a key holding its default at [`UNSET_STAMP`] (a key this device never
+/// set, see migration 0006) reads as lacking it, so re-applying a version that lacks the key is no change to push.
 fn differs(spec: &EntitySpec, a: &SyncRecord, b: &SyncRecord) -> bool {
     let (Some(da), Some(db)) = (a.data_object(), b.data_object()) else {
         return !(a.is_purge() && b.is_purge() && a.stamp() == b.stamp());
@@ -635,12 +636,16 @@ fn differs(spec: &EntitySpec, a: &SyncRecord, b: &SyncRecord) -> bool {
     {
         return true;
     }
-    let read = |rec: &SyncRecord, data: &Map<String, Value>, key: &str| match data.get(key) {
-        Some(v) => (
-            v.clone(),
-            rec.field_stamp(key).unwrap_or_else(|| rec.stamp()),
-        ),
-        None => (codec::default_value(spec, key), rec.stamp()),
+    let read = |rec: &SyncRecord, data: &Map<String, Value>, key: &str| {
+        let default = codec::default_value(spec, key);
+        match data.get(key) {
+            Some(v) => match rec.field_stamp(key) {
+                Some(s) if s == UNSET_STAMP && *v == default => (default, rec.stamp()),
+                Some(s) => (v.clone(), s),
+                None => (v.clone(), rec.stamp()),
+            },
+            None => (default, rec.stamp()),
+        }
     };
     spec.wire_keys()
         .into_iter()

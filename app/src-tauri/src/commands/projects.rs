@@ -5,7 +5,7 @@
 //! (always empty there) fails with `needs_account`.
 
 use tauri::State;
-use workdesk_core::projects::{self, Invitation, Invite, Project};
+use workdesk_core::projects::{self, Invitation, Invite, Project, ProjectPatch};
 
 use crate::error::CmdResult;
 use crate::state::AppState;
@@ -29,8 +29,15 @@ pub async fn projects_set_current(
 }
 
 #[tauri::command]
-pub async fn projects_create(state: State<'_, AppState>, name: String) -> CmdResult<Project> {
-    let project = state.with_account(|s| projects::create_project(s, &name))?;
+pub async fn projects_create(
+    state: State<'_, AppState>,
+    name: String,
+    code: String,
+    icon: Option<String>,
+) -> CmdResult<Project> {
+    let project = state.with_account(|s| {
+        projects::create_project(s, &name, &code, icon.as_deref().unwrap_or(""))
+    })?;
     // Registered on the server (and so shareable) by the next sync: now rather than a few seconds later.
     state.profiles.sync_now().await;
     Ok(project)
@@ -43,6 +50,16 @@ pub async fn projects_rename(
     name: String,
 ) -> CmdResult<Project> {
     state.with_account(|s| projects::rename_project(s, &project, &name))
+}
+
+/// Changes a project's name, code and/or icon (owner only).
+#[tauri::command]
+pub async fn projects_update(
+    state: State<'_, AppState>,
+    project: String,
+    changes: ProjectPatch,
+) -> CmdResult<Project> {
+    state.with_account(|s| projects::update_project(s, &project, changes))
 }
 
 #[tauri::command]

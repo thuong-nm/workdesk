@@ -895,10 +895,208 @@ fn task_updates_are_listed_newest_first_and_can_be_undone() {
 }
 
 #[test]
+fn priorities_are_checked_set_cleared_and_filtered() {
+    let mut s = store();
+    let t = create_task(
+        &mut s,
+        None,
+        NewTask {
+            priority: Some(" High ".into()),
+            ..new("Fix login")
+        },
+    )
+    .unwrap();
+    assert_eq!(t.priority.as_deref(), Some("high"));
+    let other = create_task(&mut s, None, new("Write notes")).unwrap();
+    assert_eq!(other.priority, None);
+    let e = create_task(
+        &mut s,
+        None,
+        NewTask {
+            priority: Some("asap".into()),
+            ..new("Nope")
+        },
+    )
+    .unwrap_err();
+    assert!(
+        e.to_string().contains("urgent, high, medium, low"),
+        "the error lists the priorities: {e}"
+    );
+    let by = |p: &str| -> Vec<String> {
+        list_tasks(
+            &s,
+            None,
+            &TaskFilter {
+                priority: Some(p.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect()
+    };
+    assert_eq!(by("HIGH"), ["Fix login"]);
+    assert!(by("low").is_empty());
+    let t = update_task(
+        &mut s,
+        None,
+        &t.id,
+        TaskPatch {
+            priority: Some("urgent".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(t.priority.as_deref(), Some("urgent"));
+    let t = update_task(
+        &mut s,
+        None,
+        &t.id,
+        TaskPatch {
+            title: Some("Fix the login".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(t.priority.as_deref(), Some("urgent"), "kept by other edits");
+    let t = update_task(
+        &mut s,
+        None,
+        &t.id,
+        TaskPatch {
+            priority: Some(String::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(t.priority, None);
+}
+
+#[test]
+fn my_board_lists_the_tasks_of_every_board_matched_by_name() {
+    let mut s = account();
+    let personal = s.workspace_id().to_string();
+    let web = crate::projects::create_project(&mut s, "Website", "WEB", "").unwrap();
+    let app = crate::projects::create_project(&mut s, "App", "APP", "").unwrap();
+    // An account's personal board gets its columns with the first sync; here they are made by hand.
+    for name in ["Pending", "Done"] {
+        create_column(&mut s, None, name, None, Some(Position::Bottom)).unwrap();
+    }
+    create_task(&mut s, None, new("Mine")).unwrap();
+    create_task(
+        &mut s,
+        Some("WEB"),
+        NewTask {
+            column: Some("Done".into()),
+            task_type: Some("Bug".into()),
+            assignees: vec!["An".into()],
+            ..new("Web bug")
+        },
+    )
+    .unwrap();
+    create_task(
+        &mut s,
+        Some("app"),
+        NewTask {
+            priority: Some("low".into()),
+            ..new("App task")
+        },
+    )
+    .unwrap();
+    let all = |f: TaskFilter| -> Vec<(String, String)> {
+        list_all_tasks(&s, &f)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.title, t.project_id))
+            .collect()
+    };
+    assert_eq!(
+        all(TaskFilter::default()),
+        [
+            ("Mine".to_string(), personal.clone()),
+            ("Web bug".to_string(), web.id.clone()),
+            ("App task".to_string(), app.id.clone()),
+        ],
+        "the personal board first, then the projects, oldest first"
+    );
+    // A personal column, type or person stands for its name on every board.
+    let done = list_columns(&s, None)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "Done")
+        .unwrap();
+    let names = |f: TaskFilter| -> Vec<String> { all(f).into_iter().map(|(t, _)| t).collect() };
+    assert_eq!(
+        names(TaskFilter {
+            column: Some(done.id),
+            ..Default::default()
+        }),
+        ["Web bug"]
+    );
+    assert_eq!(
+        names(TaskFilter {
+            task_type: Some("bug".into()),
+            ..Default::default()
+        }),
+        ["Web bug"]
+    );
+    assert_eq!(
+        names(TaskFilter {
+            assignee: Some("an".into()),
+            ..Default::default()
+        }),
+        ["Web bug"],
+        "a board without that person has no task in the result"
+    );
+    assert_eq!(
+        names(TaskFilter {
+            priority: Some("low".into()),
+            ..Default::default()
+        }),
+        ["App task"]
+    );
+    assert_eq!(
+        names(TaskFilter {
+            projects: vec!["app".into(), personal.clone()],
+            ..Default::default()
+        }),
+        ["App task", "Mine"]
+    );
+    assert_eq!(
+        names(TaskFilter {
+            text: Some("bug".into()),
+            ..Default::default()
+        }),
+        ["Web bug"]
+    );
+    assert_eq!(
+        names(TaskFilter {
+            limit: Some(2),
+            ..Default::default()
+        })
+        .len(),
+        2
+    );
+    assert_eq!(
+        list_all_tasks(
+            &s,
+            &TaskFilter {
+                projects: vec!["Nope".into()],
+                ..Default::default()
+            }
+        )
+        .unwrap_err()
+        .code(),
+        "not_found"
+    );
+}
+
+#[test]
 fn moving_a_task_to_another_project_copies_its_dates_and_updates() {
     let mut s = account();
-    crate::projects::create_project(&mut s, "Ops").unwrap();
-    let launch = crate::projects::create_project(&mut s, "Launch").unwrap();
+    crate::projects::create_project(&mut s, "Ops", "OPS", "").unwrap();
+    let launch = crate::projects::create_project(&mut s, "Launch", "LAUNCH", "").unwrap();
     let ops = Some("Ops");
     let t = create_task(
         &mut s,
@@ -906,6 +1104,7 @@ fn moving_a_task_to_another_project_copies_its_dates_and_updates() {
         NewTask {
             start_date: Some("2026-03-01".into()),
             due_date: Some("2026-03-14".into()),
+            priority: Some("medium".into()),
             ..new("Ship it")
         },
     )
@@ -917,6 +1116,8 @@ fn moving_a_task_to_another_project_copies_its_dates_and_updates() {
 
     let moved = move_task_to_project(&mut s, ops, &t.id, "launch").unwrap();
     assert_ne!(moved.id, t.id);
+    assert_eq!(moved.project_id, launch.id);
+    assert_eq!(moved.priority.as_deref(), Some("medium"));
     assert_eq!(
         (moved.start_date.as_deref(), moved.due_date.as_deref()),
         (Some("2026-03-01"), Some("2026-03-14"))
@@ -1271,8 +1472,8 @@ fn search_finds_text_and_url_values() {
 fn moving_a_task_to_another_project_carries_its_field_values() {
     use serde_json::json;
     let mut s = account();
-    crate::projects::create_project(&mut s, "Ops").unwrap();
-    crate::projects::create_project(&mut s, "Launch").unwrap();
+    crate::projects::create_project(&mut s, "Ops", "OPS", "").unwrap();
+    crate::projects::create_project(&mut s, "Launch", "LAUNCH", "").unwrap();
     let ops = Some("Ops");
     let launch = Some("Launch");
     // Ops: Priority (select), Tags (multi), Points (number), Owner (text).

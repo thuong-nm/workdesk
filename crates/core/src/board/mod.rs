@@ -29,9 +29,9 @@ pub use fields::{
 };
 pub use people::{list_people, resolve_or_create_people};
 pub use tasks::{
-    create_task, delete_task, empty_trash, get_task, list_sources, list_tasks, list_trash,
-    move_task, move_task_to_project, purge_task, resolve_task, restore_task, trashed_at,
-    update_task,
+    create_task, delete_task, empty_trash, get_task, list_all_tasks, list_sources, list_tasks,
+    list_trash, move_task, move_task_to_project, purge_task, resolve_task, restore_task,
+    trashed_at, update_task,
 };
 pub use types::{create_type, delete_type, list_types, resolve_type, update_type};
 pub use updates::{
@@ -55,6 +55,25 @@ pub const DEFAULT_TYPES: &[(&str, &str)] = &[
     ("Task", "blue"),
     ("Question", "yellow"),
 ];
+
+/// A task's priorities, most urgent first (stored as these words; `None` = no priority).
+pub const PRIORITIES: [&str; 4] = ["urgent", "high", "medium", "low"];
+
+/// A priority as stored: one of [`PRIORITIES`] (case-insensitive); `""` = none.
+pub fn valid_priority(priority: &str) -> crate::Result<Option<String>> {
+    let p = priority.trim().to_lowercase();
+    if p.is_empty() {
+        return Ok(None);
+    }
+    if PRIORITIES.contains(&p.as_str()) {
+        return Ok(Some(p));
+    }
+    Err(crate::Error::Invalid(format!(
+        "\"{}\" is not a priority. Use one of: {}, or leave it empty for none.",
+        priority.trim(),
+        PRIORITIES.join(", ")
+    )))
+}
 
 /// The column new tasks go to when none is given (falls back to the first column).
 pub const DEFAULT_COLUMN_NAME: &str = "Pending";
@@ -99,6 +118,8 @@ pub struct Person {
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
+    /// The board it is on: the personal workspace's id or a project's.
+    pub project_id: String,
     pub title: String,
     pub column_id: String,
     pub column_name: String,
@@ -114,6 +135,8 @@ pub struct Task {
     pub start_date: Option<String>,
     /// Calendar date `YYYY-MM-DD`; `None` = not set. Never before `start_date` when both are set.
     pub due_date: Option<String>,
+    /// One of [`PRIORITIES`]; `None` = no priority.
+    pub priority: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     /// In the trash.
@@ -160,6 +183,9 @@ pub struct NewTask {
     /// `YYYY-MM-DD`; `None` or "" = not set. Not before the start date.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// One of [`PRIORITIES`]; `None` or "" = none.
+    #[serde(default)]
+    pub priority: Option<String>,
 }
 
 /// A partial update: `None` leaves a field as it is.
@@ -177,6 +203,8 @@ pub struct TaskPatch {
     pub start_date: Option<String>,
     /// `YYYY-MM-DD`; "" clears it.
     pub due_date: Option<String>,
+    /// One of [`PRIORITIES`]; "" clears it.
+    pub priority: Option<String>,
 }
 
 /// An entry of a task's timeline: when something happened (chosen by the person) and what.
@@ -216,7 +244,8 @@ pub struct TaskUpdatePatch {
     pub text: Option<String>,
 }
 
-/// Filters for [`list_tasks`]; empty = everything.
+/// Filters for [`list_tasks`] and [`list_all_tasks`]; empty = everything. On every board at once
+/// ([`list_all_tasks`]), a column, person or type is matched by name on each board (an id stands for its name).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskFilter {
@@ -226,6 +255,12 @@ pub struct TaskFilter {
     pub assignee: Option<String>,
     /// Type id or name.
     pub task_type: Option<String>,
+    /// One of [`PRIORITIES`].
+    #[serde(default)]
+    pub priority: Option<String>,
+    /// [`list_all_tasks`] only: the boards to list (ids, codes or names); empty = every board.
+    #[serde(default)]
+    pub projects: Vec<String>,
     /// Words that must all appear in the title or description (accent- and case-insensitive).
     pub text: Option<String>,
     pub limit: Option<usize>,

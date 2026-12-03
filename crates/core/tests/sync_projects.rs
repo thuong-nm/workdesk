@@ -81,7 +81,7 @@ async fn team() -> Team {
     let b = device(&bo);
     a.sync().await;
     b.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     a.sync().await;
     ada.invite(&p.id, "bo@example.com");
     b.sync().await;
@@ -102,7 +102,7 @@ async fn a_project_created_offline_is_registered_then_pushed() {
     let mut a = device(&ada);
     a.sync().await;
     ada.state().projects_offline = true;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     assert_eq!(p.role, Role::Owner);
     assert_eq!(p.owner_id, ada.user.id, "the account seen by the last sync");
     assert_eq!(p.members.len(), 1);
@@ -151,7 +151,7 @@ async fn a_member_joins_and_edits_merge_per_field() {
     let mut b = device(&bo);
     a.sync().await;
     b.sync().await;
-    let p = projects::create_project(&mut a.app, "Website").unwrap();
+    let p = projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     a.sync().await;
     ada.invite(&p.id, "bo@example.com");
 
@@ -354,7 +354,7 @@ async fn moving_a_task_to_another_project_makes_a_new_one_there() {
     let ada = FakeServer::new();
     let mut a = device(&ada);
     a.sync().await;
-    projects::create_project(&mut a.app, "Website").unwrap();
+    projects::create_project(&mut a.app, "Website", "WEBSITE", "").unwrap();
     board::create_type(&mut a.app, Some("Personal"), "Spike", Some("orange")).unwrap();
     let t = board::create_task(
         &mut a.app,

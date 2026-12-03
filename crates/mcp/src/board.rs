@@ -44,12 +44,14 @@ pub(crate) struct ListTasksParams {
     /// Only tasks of this type: id or name (case-insensitive, e.g. "bug"). Omit for every type.
     #[serde(rename = "type")]
     pub task_type: Option<String>,
+    /// Only tasks of this priority: "urgent", "high", "medium" or "low". Omit for any priority.
+    pub priority: Option<String>,
     /// Search text: every word must appear in the title or the description. Case- and accent-insensitive
     /// ("dang" finds "Đặng"). Omit to list without searching.
     pub query: Option<String>,
     /// Most tasks to return (default 50, max 200). The result says how many more matched.
     pub limit: Option<u32>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -58,7 +60,7 @@ pub(crate) struct ListTasksParams {
 pub(crate) struct TaskParams {
     /// The task's id (preferred; from board_list_tasks) or its exact title (case-insensitive).
     pub task: String,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -87,7 +89,9 @@ pub(crate) struct CreateTaskParams {
     pub start_date: Option<String>,
     /// When it is due: a calendar date "YYYY-MM-DD" (no time), not before `start_date`. Default: none.
     pub due_date: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// How urgent it is: "urgent", "high", "medium" or "low". Default: none.
+    pub priority: Option<String>,
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -112,7 +116,9 @@ pub(crate) struct UpdateTaskParams {
     pub start_date: Option<String>,
     /// New due date "YYYY-MM-DD" (a calendar day, no time), not before the start date. "" clears it. Omit to keep it.
     pub due_date: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// New priority: "urgent", "high", "medium" or "low". "" clears it. Omit to keep it.
+    pub priority: Option<String>,
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -125,7 +131,7 @@ pub(crate) struct MoveTaskParams {
     pub column: Option<String>,
     /// Where in the target column: "top" (default), "bottom", or a 1-based number (1 = top).
     pub position: Option<PositionArg>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -139,7 +145,7 @@ pub(crate) struct CreateColumnParams {
     /// Where on the board: "top" = leftmost, "bottom" = rightmost (default), or a 1-based number
     /// (1 = leftmost).
     pub position: Option<PositionArg>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -150,7 +156,7 @@ pub(crate) struct RenameColumnParams {
     pub column: String,
     /// The new name.
     pub new_name: String,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -161,7 +167,7 @@ pub(crate) struct MoveColumnParams {
     pub column: String,
     /// Where on the board: "top" = leftmost, "bottom" = rightmost, or a 1-based number (1 = leftmost).
     pub position: PositionArg,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -172,7 +178,7 @@ pub(crate) struct SetColumnColorParams {
     pub column: String,
     /// One of pencil, blue, yellow, green, pink, orange, red.
     pub color: String,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -183,7 +189,7 @@ pub(crate) struct SetColumnDoneParams {
     pub column: String,
     /// true: the column holds finished tasks (they get no due-date reminders); false: it does not.
     pub done: bool,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -194,7 +200,7 @@ pub(crate) struct ListDueParams {
     pub today: String,
     /// The last due date to include, "YYYY-MM-DD" (default: today). E.g. tomorrow's date for "due by tomorrow".
     pub until: Option<String>,
-    /// Only this project (board): its id or name (case-insensitive; "Personal" is the user's own board; see
+    /// Only this project (board): its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board; see
     /// board_list_projects). Omit for every board.
     pub project: Option<String>,
 }
@@ -206,7 +212,7 @@ pub(crate) struct DeleteColumnParams {
     /// Where its tasks go (id or name): required when the column still has tasks; they are added at the
     /// bottom of that column. Omit for an empty column.
     pub move_tasks_to: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -218,7 +224,7 @@ pub(crate) struct CreateTypeParams {
     /// Highlighter colour of its badge: one of pencil, blue, yellow, green, pink, orange, red. Default
     /// "yellow".
     pub color: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -232,7 +238,7 @@ pub(crate) struct UpdateTypeParams {
     pub new_name: Option<String>,
     /// New colour: one of pencil, blue, yellow, green, pink, orange, red. Omit to keep it.
     pub color: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -242,7 +248,7 @@ pub(crate) struct TypeParams {
     /// The type: id or name (case-insensitive).
     #[serde(rename = "type")]
     pub task_type: String,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -252,14 +258,14 @@ pub(crate) struct ListTrashParams {
     /// true: the trash of every board at once (the personal board and every project), each task with its project.
     /// Omit for one board's trash.
     pub all_projects: Option<bool>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct ProjectParams {
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -268,6 +274,11 @@ pub(crate) struct ProjectParams {
 pub(crate) struct CreateProjectParams {
     /// The new project's name (1–100 characters; must not match another board's name, ignoring case).
     pub name: String,
+    /// Its short code (required): 2–10 letters A–Z or digits, starting with a letter, e.g. "WEB" (written upper
+    /// case; must not be another board's code). The board tools then take it as `project`.
+    pub code: String,
+    /// One emoji as its icon (optional; a picture can be chosen in the app).
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -279,7 +290,7 @@ pub(crate) struct AddTaskUpdateParams {
     /// When it happened, ISO 8601: a date "2026-03-14" (counted as midday UTC) or a date and time
     /// "2026-03-14T09:30" (UTC) / "2026-03-14T09:30+07:00". Default: now.
     pub at: Option<String>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -294,7 +305,7 @@ pub(crate) struct CreateFieldParams {
     /// The choices of a select or multi_select field, by name, in order (colours are picked in turn). Omit for the
     /// other kinds.
     pub options: Option<Vec<String>>,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -303,13 +314,13 @@ pub(crate) struct CreateFieldParams {
 pub(crate) struct SetFieldValueParams {
     /// The task's id (preferred) or its exact title (case-insensitive).
     pub task: String,
-    /// The custom field: its id or name (case-insensitive; see board_list_fields).
+    /// The custom field: its code (e.g. "WEB"), id or name (case-insensitive; see board_list_fields).
     pub field: String,
     /// The value, by the field's kind: text or url a string; number a number; date "YYYY-MM-DD"; checkbox true or
     /// false; select one option's name (or id); multi_select a list of option names (or ids), which replaces the
     /// current list. null clears the field.
     pub value: Value,
-    /// The project (board) to work on: its id or name (case-insensitive; "Personal" is the user's own board). Omit
+    /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
     pub project: Option<String>,
 }
@@ -320,7 +331,8 @@ pub(crate) struct SetFieldValueParams {
 impl WorkdeskServer {
     #[tool(
         description = "List the boards: the user's personal board and, for a signed-in Workdesk account, its \
-                       projects (boards shared with other people). Each has an id, name, whether it is the \
+                       projects (boards shared with other people). Each has an id, name, code (a short name such \
+                       as \"WEB\" that every board tool takes as `project`), icon, whether it is the \
                        personal one, whether it is the one the app shows (`current`: what board tools use \
                        when `project` is omitted), the user's role (owner or editor), its members and pending \
                        invitations, and whether the sync server knows it yet. Also lists invitations to the \
@@ -357,16 +369,24 @@ impl WorkdeskServer {
     #[tool(
         description = "Create a project: a new board (with the default columns and types) owned by the \
                        signed-in user, that they can share with other people from the Workdesk app. Needs a \
-                       signed-in Workdesk account. It is created here at once and registered on the sync server \
-                       at the app's next sync. Work on it by passing its name or id as `project` to the board \
-                       tools. Returns the project."
+                       signed-in Workdesk account. `code` is required: a short name of 2–10 letters or digits \
+                       (e.g. \"WEB\"); `icon` is an optional emoji. It is created here at once and registered on \
+                       the sync server at the app's next sync. Work on it by passing its code, name or id as \
+                       `project` to the board tools. Returns the project."
     )]
     async fn board_create_project(
         &self,
         Parameters(p): Parameters<CreateProjectParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let created = projects::create_project(s, &p.name)?;
+            let icon = p
+                .icon
+                .as_deref()
+                .map(str::trim)
+                .filter(|i| !i.is_empty())
+                .map(|i| format!("emoji:{}", i.strip_prefix("emoji:").unwrap_or(i)))
+                .unwrap_or_default();
+            let created = projects::create_project(s, &p.name, &p.code, &icon)?;
             Ok(json!({
                 "project": ProjectOut::from(&created),
                 "note": "The Workdesk app registers it on the sync server at its next sync (while it runs signed \
@@ -397,10 +417,10 @@ impl WorkdeskServer {
     #[tool(
         description = "List or search tasks on the board, in board order (columns left to right, then top to \
                        bottom). All filters are optional and combine: column, assignee, type (ids or \
-                       case-insensitive names) and query (words that must all appear in the title or \
+                       case-insensitive names), priority and query (words that must all appear in the title or \
                        description, ignoring case and accents). Returns each task's id, title, column \
                        {id, name}, type {id, name, color} or null, source, assignees [{id, name}], start and \
-                       due dates, custom field values by field name, 1-based position in its column and the \
+                       due dates, priority, custom field values by field name, 1-based position in its column and the \
                        first 200 characters of its description (use board_get_task for the full markdown). \
                        Returns at most `limit` tasks (default 50, max 200) and says how many matched and were \
                        omitted. Tasks in the trash are not included (see board_list_trash).",
@@ -416,8 +436,10 @@ impl WorkdeskServer {
                 column: p.column,
                 assignee: p.assignee,
                 task_type: p.task_type,
+                priority: p.priority,
                 text: p.query,
                 limit: None,
+                projects: Vec::new(),
             };
             let matched = board::list_tasks(s, project, &filter)?;
             let positions = positions(s, project)?;
@@ -462,12 +484,14 @@ impl WorkdeskServer {
     }
 
     #[tool(
-        description = "Create a task. Only `title` is required. It goes to the \"Pending\" column unless \
-                       `column` is given, at the top unless `position` says otherwise. `description` is \
-                       markdown. `type` and `column` take ids or case-insensitive names; `assignees` takes \
-                       names or ids, and a name nobody has yet creates that person. `start_date` and \
-                       `due_date` are calendar dates \"YYYY-MM-DD\". Custom field values are set afterwards with \
-                       board_set_field_value. Returns the new task with its id."
+        description = "Create a task. Only `title` is required. It goes to the board the app shows unless \
+                       `project` names another: a project's code (e.g. \"WEB\"), id or name (see \
+                       board_list_projects). It goes to the \"Pending\" column unless `column` is given, at the \
+                       top unless `position` says otherwise. `description` is markdown. `type` and `column` take \
+                       ids or case-insensitive names; `assignees` takes names or ids, and a name nobody has yet \
+                       creates that person. `start_date` and `due_date` are calendar dates \"YYYY-MM-DD\"; \
+                       `priority` is \"urgent\", \"high\", \"medium\" or \"low\". Custom field values are set \
+                       afterwards with board_set_field_value. Returns the new task with its id."
     )]
     async fn board_create_task(
         &self,
@@ -485,6 +509,7 @@ impl WorkdeskServer {
                 position: position_or(p.position.as_ref(), Position::Top)?,
                 start_date: p.start_date,
                 due_date: p.due_date,
+                priority: p.priority,
             };
             let task = board::create_task(s, project, input)?;
             full_with_position(s, project, &task)
@@ -496,8 +521,8 @@ impl WorkdeskServer {
         description = "Change a task's fields. Only the fields you pass change; omit the others. `type`: id \
                        or name, \"\" removes the type. `description`: markdown, replaces the whole \
                        description. `assignees`: the complete new list (names or ids; unknown names create \
-                       people), [] removes everyone. `start_date` / `due_date`: \"YYYY-MM-DD\", \"\" clears \
-                       the date. To change the column or order use board_move_task; for custom fields use \
+                       people), [] removes everyone. `priority`: \"urgent\", \"high\", \"medium\", \"low\", \
+                       \"\" clears it. `start_date` / `due_date`: \"YYYY-MM-DD\", \"\" clears the date. To change the column or order use board_move_task; for custom fields use \
                        board_set_field_value. Returns the updated task."
     )]
     async fn board_update_task(
@@ -512,11 +537,12 @@ impl WorkdeskServer {
                 && p.assignees.is_none()
                 && p.start_date.is_none()
                 && p.due_date.is_none()
+                && p.priority.is_none()
             {
                 return Err(ToolError::new(
                     "Nothing to change: pass at least one of title, type, source, description, assignees, \
-                     start_date or due_date. To move the task use board_move_task; for custom fields use \
-                     board_set_field_value.",
+                     start_date, due_date or priority. To move the task use board_move_task; for custom fields \
+                     use board_set_field_value.",
                 ));
             }
             let project = p.project.as_deref();
@@ -528,6 +554,7 @@ impl WorkdeskServer {
                 assignees: p.assignees,
                 start_date: p.start_date,
                 due_date: p.due_date,
+                priority: p.priority,
             };
             let task = board::update_task(s, project, &p.task, patch)?;
             full_with_position(s, project, &task)
