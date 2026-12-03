@@ -5,9 +5,9 @@ everywhere else), and how to update and restore it. The host is a Linux VPS (Ubu
 sites with nginx, certbot and PostgreSQL 16; the Workdesk pieces are all named `workdesk` and nothing else on the host
 is changed. Secrets live only on the host.
 
-> **Status:** live since 3 December 2026: the sync server with Google sign-in on (protocol 2, for Notes, since
-> 04:05 UTC) and the website. What was done, step by step, is in the
-> [deployment records](#deployment-record-2026-12-03) at the end.
+> **Status:** live since 3 December 2026: the sync server with Google sign-in on (protocol 3, for shared projects,
+> per-field merge, task updates and custom fields, since 09:19 UTC; it still serves protocol 2) and the website. What
+> was done, step by step, is in the [deployment records](#deployment-record-2026-12-03) at the end.
 
 ## Layout on the host
 
@@ -66,8 +66,10 @@ GOOGLE_CLIENT_ID=….apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=…
 ```
 
-then `systemctl restart workdesk-server`. `curl https://workdesk.thuongnm.info.vn/v1/auth/providers` answers
+then `systemctl restart workdesk-server`.
+`curl -H 'Workdesk-Protocol: 3' https://workdesk.thuongnm.info.vn/v1/auth/providers` answers
 `{"providers":["google"]}` when it is on, `{"providers":[]}` when it is off (the app then shows no sign-in button).
+Without the header the request counts as protocol 1, which is no longer served (`426`).
 
 ## Updating
 
@@ -106,7 +108,7 @@ from the server (see the note there).
 Checks after an update:
 
 ```bash
-curl -s https://workdesk.thuongnm.info.vn/healthz           # {"protocol":2,"status":"ok"} (the version deployed)
+curl -s https://workdesk.thuongnm.info.vn/healthz           # {"protocol":3,"status":"ok"} (the version deployed)
 ssh <host> 'systemctl status workdesk-server --no-pager; journalctl -u workdesk-server -n 50 --no-pager'
 ```
 
@@ -259,3 +261,47 @@ under `/var/www/workdesk-site/` changed; no nginx change, no reload. Checked ove
 assets and the 404 page answer as before, every image and the CSS are byte-for-byte the repository's, no `__V__` is
 left, the security headers are unchanged, and the page renders under the real CSP. Rocketly's `/healthz` still
 `{"status":"ok"}`, and the host's other sites answer as before.
+
+## Deployment record: sync protocol 3 (2026-12-03, 09:19 UTC)
+
+The server for shared projects, per-field merge, task updates and custom fields (commit `386927a`, CI green with the
+server API and end-to-end tests on PostgreSQL 16), before any app that speaks protocol 3 was released. One migration,
+`20261203000001_projects`: two nullable columns on `records` (`field_hlcs`, `field_hlcs_stamp`) and the tables
+`projects`, `project_members`, `project_invites` and `project_records`. No nginx, PostgreSQL, systemd or `.env` change.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active and `/healthz`
+   → `{"protocol":2,"status":"ok"}`; no warnings in its log for 24 hours; the host's glibc is 2.39, like the build
+   machine's; 76 GB free; `nginx -t` passed; the host's other sites answered, and their status codes were noted to
+   compare afterwards.
+2. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261203-091953.dump`, binary swapped (the
+   protocol-2 one kept as `workdesk-server.previous`), only `workdesk-server` restarted, healthy within the check (log:
+   `protocol=3`, `database migrated`, no warnings or errors).
+
+Checks afterwards, all passed:
+
+- `https://workdesk.thuongnm.info.vn/healthz` → `{"protocol":3,"status":"ok"}`; `/v1/auth/providers` with
+  `Workdesk-Protocol: 2` or `3` → `{"providers":["google"]}`.
+- `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol: 2` or `3`, `426 unsupported_protocol` with `1`,
+  `4` or no header. Workdesk 0.1.0 is told to update (D73); 0.1.1 sends `2` on every request. Unlike before, any
+  `/v1/` request without the header is now answered `426` (the curl checks above send it).
+- `GET /v1/projects` without a token → `401`: the new route is reached through nginx.
+- The browser routes of the sign-in stay unversioned: `/v1/auth/google/start` with valid parameters and no header
+  redirects to `accounts.google.com` with the same redirect URI and the scopes `openid email profile`.
+- The database lists the migration as applied; the two columns and the four tables exist, owned by `workdesk`.
+- A signed-in client's `GET /v1/sync/pull` was answered `200` within a minute of the restart.
+- Rocketly's `/healthz` still `{"status":"ok"}`; the host's other sites answer with the same status codes as before;
+  nginx active and untouched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart. The protocol-2 binary runs on the migrated
+database (the migration is additive; it skips the migration it does not know and logs a warning; D78). Once an app
+that speaks protocol 3 is released, a rollback stops those apps from syncing (`426`) and hides projects until
+protocol 3 is back.
+
+## Website update: privacy policy (2026-12-03, 09:21 UTC)
+
+`scripts/deploy-site.sh` with commit `386927a` (release `20261203-092110`; the oldest release, `20261203-014713`, was
+removed, three are kept). The site changed only in `privacy.html` since the last update (commit `bd73f12`): the policy
+now covers shared projects, task dates, task updates, custom fields and per-field timestamps. Only files under
+`/var/www/workdesk-site/` changed; no nginx change, no reload. Checked over HTTPS afterwards: `/`, `/privacy`, an
+asset, `/healthz` and the 404 page answer as before, the live `/privacy` is byte-for-byte the repository's with the
+version filled in (no `__V__` left), and the security headers are unchanged.
