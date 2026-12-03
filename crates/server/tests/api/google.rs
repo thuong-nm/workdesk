@@ -345,7 +345,7 @@ async fn invalid_start_requests_get_a_400_page() {
         let resp = api.browse(&api.start_url_with(&pairs)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{pairs:?}");
         assert!(is_html(&resp), "{pairs:?}");
-        assert_eq!(resp.headers()["workdesk-protocol"], "1");
+        assert_eq!(resp.headers()["workdesk-protocol"], "2");
     }
     // A malformed query string still gets the page, not a JSON error.
     for path in [

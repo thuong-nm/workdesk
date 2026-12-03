@@ -4,8 +4,8 @@ Contract between the sync server (`crates/server`) and the desktop client (`crat
 `crates/core::sync`). Both sides follow this document exactly; change it first when the protocol changes. The second
 half (*Client rules*) is binding for `crates/core` and the app even though it is not on the wire.
 
-- **Protocol version: 1.** The client sends `Workdesk-Protocol: 1` on every `/v1/*` request; the server answers with
-  its own version in the same header. See [Versioning](#versioning).
+- **Protocol version: 2.** The client sends `Workdesk-Protocol: 2` on every `/v1/*` request; the server answers with
+  its own version in the same header and still serves version 1. See [Versioning](#versioning).
 - Base URL: `<server>/v1` (default server `https://workdesk.thuongnm.info.vn`; local development
   `http://127.0.0.1:8790`). JSON bodies, UTF-8.
 - **Wire field names are `snake_case`** (the Tauri ↔ UI models are camelCase; see `docs/ipc.md`).
@@ -29,10 +29,21 @@ version behind it.
   sending it as `null`, never by leaving it out: the server merges a pushed `data` into the stored one key by key
   (see [`POST /push`](#post-push)), so the push of a client that does not know a newer field keeps that field's
   stored value instead of erasing it on every device.
+- Every entity carries the version that introduced it (see [Entities](#entities)). For a request in an older version
+  the server behaves as if newer entities did not exist:
+  - **push**: a record of a newer entity is `400 validation` naming `records[i].entity`, exactly like an unknown
+    entity (nothing of the request is stored);
+  - **pull**: only records of entities the request's version knows are selected; `limit`, `has_more` and `next_seq`
+    count only those (see [`GET /pull`](#get-pullsinceseqlimitn)). Records of newer entities are never sent to that
+    client, and its cursor can move past them; it gets them by pulling again from 0 once updated (`pull_protocol`,
+    see [Local schema](#local-schema)).
+  - A rejected push returns the stored version of the pushed record, so its entity is one the request's version
+    knows; it needs no filter.
 
 | Version | Change |
 |---|---|
-| 1 | First version (Workdesk 0.2). |
+| 1 | First version (Workdesk 0.1.0). |
+| 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
 
 ## Errors
 
@@ -47,7 +58,7 @@ an internal error or SQL.
 
 | HTTP | code | when |
 |---|---|---|
-| 400 | `validation` | bad input: malformed JSON, unknown entity, wrong `workspace_id`, bad HLC, more than 500 records, bad query parameters |
+| 400 | `validation` | bad input: malformed JSON, unknown entity (or one newer than the request's version), wrong `workspace_id`, bad HLC, more than 500 records, bad query parameters |
 | 401 | `unauthorized` | missing / malformed / expired access token, or its session was revoked |
 | 401 | `invalid_token` | unknown, expired or revoked refresh token; unknown / used / expired Google exchange code; PKCE verifier mismatch |
 | 401 | `token_reused` | an already-rotated refresh token was presented; the whole session is revoked |
@@ -131,21 +142,23 @@ exists only on the server; the app has no Google client id or secret.
 ### Entities
 
 The entity name is the client's table name. Allow-list, in **dependency order** (a record may only reference
-records of entities listed before it):
+records of entities listed before it), with the protocol version that introduced each entity:
 
-| # | entity | `data` fields (besides the envelope) |
-|---|---|---|
-| 1 | `workspaces` | `name`, `created_at`, `updated_at` |
-| 2 | `people` | `name`, `created_at`, `updated_at` |
-| 3 | `board_columns` | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 4 | `board_task_types` | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 5 | `board_tasks` | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at` |
+| # | entity | since | `data` fields (besides the envelope) |
+|---|---|---|---|
+| 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at` |
+| 2 | `people` | 1 | `name`, `created_at`, `updated_at` |
+| 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
+| 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
+| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at` |
+| 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
 
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
-- A client skips records of entities it does not know. The server rejects unknown entities (`400 validation`), so the
-  server is updated before clients that send a new entity.
+- A client skips records of entities it does not know. The server rejects unknown entities and entities newer than
+  the request's version (`400 validation`), and never sends a client records of an entity newer than its version
+  (see [Versioning](#versioning)). So the server is updated before clients that send a new entity.
 
 ### Record
 
@@ -180,15 +193,17 @@ any other and wins or loses the same way.
 
 ### `POST /push`
 
-Body `{"records": [Record]}`, at most 500 records (`400 validation` otherwise). All records are validated before
-anything is stored; one invalid record rejects the whole request with `400 validation` naming it in `fields`.
+Body `{"records": [Record]}`, at most 500 records (`400 validation` otherwise) and at most 5 MiB (`413`). All records
+are validated before anything is stored; one invalid record rejects the whole request with `400 validation` naming
+it in `fields`. A record of an entity newer than the request's version is invalid like an unknown entity
+(`records[i].entity`).
 For each record, atomically per (user, entity, id):
 
 - no stored record → store it, **accepted**;
 - `(incoming.hlc, incoming.device_id) > (stored.hlc, stored.device_id)` → replace, **accepted** (`data` is merged,
   see below);
 - equal pair → idempotent retry, **accepted** with the stored `server_seq` (no new seq);
-- otherwise → **rejected**; the stored record is returned.
+- otherwise → **rejected**; the stored record is returned (same entity and id as the pushed one).
 
 When a version replaces the stored one, every envelope field is replaced, but `data` is **merged key by key**
 (top level only): a key the pushed object contains replaces the stored one (a `null` value included, which is how a
@@ -208,15 +223,24 @@ never skip a sequence number that becomes visible later.
 
 ### `GET /pull?since=<seq>&limit=<n>`
 
-`since` defaults to 0, `limit` defaults to 500 (1–500). Returns the caller's records with `server_seq > since`,
-ordered by `server_seq` ascending (including the caller's own pushes and tombstones):
+`since` defaults to 0, `limit` defaults to 500 (1–500). Returns the caller's records with `server_seq > since` of
+the entities the request's version knows (see [Entities](#entities)), ordered by `server_seq` ascending (including
+the caller's own pushes and tombstones):
 
 ```json
 { "records": [Record], "next_seq": 42, "has_more": false }
 ```
 
-`next_seq` = `server_seq` of the last returned record, or `since` when none. Clients pull until `has_more` is false.
-Records reference each other across pages (a task can come before the column it is in); see *Applying a pull*.
+`next_seq` = `server_seq` of the last returned record, or `since` when none. `has_more` = more records **of those
+entities** follow. Records of newer entities are left out by the query itself: they neither take a place in `limit`
+nor make `has_more` true, and `next_seq` can be greater than some of their `server_seq`s. Version 2 sees every
+entity; version 1 sees all but `notes`. Clients pull until `has_more` is false. Records reference each other across
+pages (a task can come before the column it is in); see *Applying a pull*.
+
+A page also stops at about **4 MiB** of record `data` (counted as the JSON text the server stores), so that a page
+of big notes (each up to 1 MiB) stays about the size of a push batch instead of 500 MiB: it can hold fewer than
+`limit` records while `has_more` is true. A page always holds at least one record, so a single record larger than the budget comes alone.
+Clients must not take a short page for the end; only `has_more` says that.
 
 ### Isolation
 
@@ -230,6 +254,7 @@ user id. No endpoint takes a user id or workspace id that selects whose data is 
 |---|---|
 | Request body | 5 MiB (`413`) |
 | Records per push / per pull page | 500 |
+| Record `data` per pull page | about 4 MiB, at least one record (see [`GET /pull`](#get-pullsinceseqlimitn)) |
 | `GET /v1/auth/google/start`, `GET /v1/auth/google/callback` | 20 per minute per client IP |
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
@@ -240,8 +265,9 @@ Each row is its own bucket (`start` and `callback` are counted separately). `429
 
 ## Other routes
 
-- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":1}` when the database answers, else
-  `503 {"status":"unavailable","protocol":1}`. Used by deploy checks and by clients to probe connectivity.
+- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":2}` when the database answers, else
+  `503 {"status":"unavailable","protocol":2}` (`protocol` = the server's current version). Not versioned (no `426`).
+  Used by deploy checks and by clients to probe connectivity.
 
 ---
 
@@ -277,13 +303,22 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
   answers for another account than the session's (another instance signed in with another account) ends this
   instance's session and leaves the keychain entry to that sign-in.
 
-## Local schema (migration `0003_sync.sql`)
+## Local schema
 
-- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`) have four more columns:
-  `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`, `device_id TEXT`.
+Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it.
+
+- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have four more
+  columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,
+  `device_id TEXT`.
 - `sync_state(key, value)`: per-database bookkeeping — `device_id` (created by the migration),
-  `account_workspace_id` (marks an account database and the workspace it is bound to), `last_pulled_seq`,
-  `last_sync_at`, `first_pull_done`, `pending_import`.
+  `account_workspace_id` (marks an account database and the workspace it is bound to), `last_pulled_seq` (the pull
+  cursor), `pull_protocol`, `last_sync_at`, `first_pull_done`, `pending_import`.
+- `pull_protocol` = the protocol version the pull cursor was built with (missing = 1). Before pulling, a client whose
+  `pull_protocol` is lower than its `PROTOCOL_VERSION` sets `last_pulled_seq` to 0 and `pull_protocol` to its
+  version in one transaction, then pulls as usual: the full pull is staged page by page like any other, so an
+  interrupted one resumes from its staged cursor instead of starting over. A server filters newer entities for an
+  older client, so that client's cursor may have moved past records it never received; re-applying known records
+  changes nothing under last-writer-wins. This full pull is not a *first pull*: `first_pull_done` is left as it is.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
 - `sync_inbox(server_seq, entity, id, record)`: pulled records waiting to be applied (see below).
@@ -356,10 +391,12 @@ One cycle (serialized per database; the engine uses **its own connection** to th
 
 1. **Push**: re-stamp rows whose `hlc` is not a valid HLC; collect dirty rows and `sync_purged` rows in HLC order;
    encode (`data` = the columns in the table above; a task's `assignees` read from `board_task_assignees` ordered by
-   `position`); send in batches (≤ 500 records, ≤ 4 MiB). Accepted → mark clean only if the row's `hlc` still equals
-   the pushed one (edits made meanwhile stay dirty); accepted purge → delete its `sync_purged` row. Rejected → the
-   returned server record goes through *Applying a pull*.
-2. **Pull**: from `last_pulled_seq`, page by page; each page is stored in `sync_inbox` together with the new cursor in
+   `position`); send in batches of ≤ 500 records **and** under 4 MiB of JSON (the request limit is 5 MiB; a note
+   body alone may be up to 1 MiB). Accepted → mark clean only if the row's `hlc` still equals the pushed one (edits
+   made meanwhile stay dirty); accepted purge → delete its `sync_purged` row. Rejected → the returned server record
+   goes through *Applying a pull*.
+2. **Pull**: from `last_pulled_seq` (from 0 when `pull_protocol` is older than the client's version, see
+   [Local schema](#local-schema)), page by page; each page is stored in `sync_inbox` together with the new cursor in
    one transaction (crash-safe resume).
 3. **Apply** the whole inbox in **one transaction**, with stamping suppressed, sorted by entity dependency order then
    `server_seq`, using `PRAGMA defer_foreign_keys = ON`. For each record (LWW by `(hlc, device_id)`):

@@ -2,9 +2,14 @@
 //!
 //! The server speaks [`PROTOCOL_VERSION`] (`N`) and still serves [`MIN_PROTOCOL_VERSION`] (`N − 1`, never below 1).
 //! A `/v1/*` request without the header is version 1; any other value outside `[N − 1, N]` is answered with
-//! `426 unsupported_protocol`. The accepted version is stored in the request extensions as [`ClientProtocol`], so a
-//! handler of a future `N = 2` server can keep the version-1 behaviour for version-1 clients. Every response
-//! carries `Workdesk-Protocol: N`.
+//! `426 unsupported_protocol`. The accepted version is stored in the request extensions as [`ClientProtocol`], so the
+//! handlers keep the `N − 1` behaviour for `N − 1` clients (the sync handlers hide and refuse entities newer than the
+//! client's version, see [`crate::sync`]). Every response carries `Workdesk-Protocol: N`.
+//!
+//! | Version | Change |
+//! |---|---|
+//! | 1 | First version. |
+//! | 2 | Entity `notes`. A version-1 client is served without it. |
 
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -15,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use crate::error::ApiError;
 
 /// The server's current protocol version `N`.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// The oldest version still served: `max(1, N − 1)`.
 pub const MIN_PROTOCOL_VERSION: u32 = if PROTOCOL_VERSION > 1 {
     PROTOCOL_VERSION - 1
@@ -92,10 +97,13 @@ mod tests {
             MIN_PROTOCOL_VERSION,
             PROTOCOL_VERSION.saturating_sub(1).max(1)
         );
+        assert_eq!((MIN_PROTOCOL_VERSION, PROTOCOL_VERSION), (1, 2));
         assert_eq!(negotiate(None), Some(1));
         assert_eq!(v("1"), Some(1));
         assert_eq!(v(" 1 "), Some(1));
-        for bad in ["0", "2", "-1", "abc", "", "1.0", "99999999999"] {
+        assert_eq!(v("2"), Some(2));
+        assert_eq!(v(" 2"), Some(2));
+        for bad in ["0", "3", "-1", "abc", "", "1.0", "2.0", "+3", "99999999999"] {
             assert_eq!(v(bad), None, "{bad:?}");
         }
     }

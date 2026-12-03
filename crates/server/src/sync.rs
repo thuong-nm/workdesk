@@ -3,6 +3,11 @@
 //!
 //! Records are stored under the user id of the access token (primary key `(user_id, entity, id)`); no query of this
 //! module takes a user or workspace id from the request.
+//!
+//! Each entity carries the protocol version that introduced it ([`ENTITIES`]). A request in an older version
+//! ([`ClientProtocol`]) may not push such an entity (`400 validation`, like an unknown one) and never pulls its
+//! records: the pull query only selects the entities that version knows, so `limit`, `has_more` and `next_seq` count
+//! only those.
 
 use std::collections::HashMap;
 
@@ -15,16 +20,63 @@ use sqlx::Row;
 
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
+use crate::protocol::ClientProtocol;
 use crate::state::AppState;
 
+/// A synced entity: the client's table name and the protocol version that introduced it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entity {
+    pub name: &'static str,
+    /// The first protocol version that knows this entity. A request in an older version may not push its records
+    /// and never pulls them.
+    pub since: u32,
+}
+
 /// Entity allow-list, in dependency order (a record may only reference records of entities listed before it).
-pub const ENTITIES: [&str; 5] = [
-    "workspaces",
-    "people",
-    "board_columns",
-    "board_task_types",
-    "board_tasks",
+pub const ENTITIES: [Entity; 6] = [
+    Entity {
+        name: "workspaces",
+        since: 1,
+    },
+    Entity {
+        name: "people",
+        since: 1,
+    },
+    Entity {
+        name: "board_columns",
+        since: 1,
+    },
+    Entity {
+        name: "board_task_types",
+        since: 1,
+    },
+    Entity {
+        name: "board_tasks",
+        since: 1,
+    },
+    Entity {
+        name: "notes",
+        since: 2,
+    },
 ];
+
+/// Whether a request in protocol `version` may push and pull `entity`: it is allow-listed and not newer than
+/// `version`.
+pub fn entity_known(entity: &str, version: u32) -> bool {
+    ENTITIES
+        .iter()
+        .any(|e| e.name == entity && e.since <= version)
+}
+
+/// The entities a request in protocol `version` knows, in dependency order (the pull filter).
+pub fn known_entities(version: u32) -> Vec<&'static str> {
+    ENTITIES
+        .iter()
+        .filter(|e| e.since <= version)
+        .map(|e| e.name)
+        .collect()
+}
+
 /// The entity whose single record's `id` is the account's `workspace_id`.
 pub const WORKSPACES: &str = "workspaces";
 /// Maximum records per push.
@@ -151,9 +203,14 @@ pub fn replace_nul(v: &mut Value) {
     }
 }
 
-/// Validates a whole push for the account whose workspace id is `workspace_id`. The first invalid record rejects
-/// the request: `400 validation` naming that record's first invalid field (e.g. `records[3].hlc`).
-pub fn validate(records: Vec<Value>, workspace_id: &str) -> Result<Vec<PushRecord>, ApiError> {
+/// Validates a whole push in protocol `version` for the account whose workspace id is `workspace_id`. The first
+/// invalid record rejects the request: `400 validation` naming that record's first invalid field (e.g.
+/// `records[3].hlc`). An entity newer than `version` is invalid exactly like an unknown one.
+pub fn validate(
+    records: Vec<Value>,
+    workspace_id: &str,
+    version: u32,
+) -> Result<Vec<PushRecord>, ApiError> {
     if records.len() > MAX_PUSH_RECORDS {
         return Err(ApiError::field(
             "records",
@@ -164,7 +221,7 @@ pub fn validate(records: Vec<Value>, workspace_id: &str) -> Result<Vec<PushRecor
         .into_iter()
         .enumerate()
         .map(|(i, record)| {
-            parse_record(record, workspace_id)
+            parse_record(record, workspace_id, version)
                 .map_err(|(field, problem)| invalid_field(i, field, problem))
         })
         .collect()
@@ -207,12 +264,12 @@ fn id_field<'a>(map: &'a Map<String, Value>, field: &'static str) -> Result<&'a 
     Ok(s)
 }
 
-fn parse_record(record: Value, workspace_id: &str) -> Result<PushRecord, FieldError> {
+fn parse_record(record: Value, workspace_id: &str, version: u32) -> Result<PushRecord, FieldError> {
     let Value::Object(mut map) = record else {
         return Err(("", "must be a JSON object."));
     };
     let entity = string_field(&map, "entity")?;
-    if !ENTITIES.contains(&entity) {
+    if !entity_known(entity, version) {
         return Err(("entity", "is not a known entity."));
     }
     let id = id_field(&map, "id")?;
@@ -300,17 +357,40 @@ const SELECT_ONE_SQL: &str = "\
 SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at
 FROM records WHERE user_id = $1 AND entity = $2 AND id = $3";
 
+/// Only the entities the request's protocol version knows (`$4`), so the `LIMIT` (and with it `has_more` and
+/// `next_seq`) counts only records that version may see.
+/// Most `data` bytes (as JSON text) a pull page carries before it stops early. A note body can be about 1 MiB, so a
+/// page of `limit` records could otherwise reach hundreds of MiB. A page always holds at least one record.
+pub const PULL_PAGE_BYTES: i64 = 4 * 1024 * 1024;
+
+/// The next page: up to `$3` records (`limit + 1`, to know whether more follow) of the entities `$4`, cut where the
+/// running total of `data` sizes passes `$5` (the first record always stays). `page_rows` is how many records the
+/// uncut page had, so `has_more` also covers a page cut by size.
 const PULL_SQL: &str = "\
-SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at
-FROM records WHERE user_id = $1 AND server_seq > $2 ORDER BY server_seq ASC LIMIT $3";
+SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at, page_rows
+FROM (
+    SELECT page.*,
+           sum(size) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING) AS upto,
+           row_number() OVER (ORDER BY server_seq) AS rn,
+           count(*) OVER () AS page_rows
+    FROM (
+        SELECT entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, updated_at,
+               coalesce(octet_length(data::text), 0)::bigint AS size
+        FROM records WHERE user_id = $1 AND server_seq > $2 AND entity = ANY($4)
+        ORDER BY server_seq ASC LIMIT $3
+    ) page
+) sized
+WHERE rn = 1 OR upto <= $5
+ORDER BY server_seq ASC";
 
 /// `POST /v1/sync/push {"records": [Record]}` → `{"accepted": [...], "rejected": [...]}`.
 pub async fn push(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
     ApiJson(body): ApiJson<PushBody>,
 ) -> Result<Json<PushResponse>, ApiError> {
-    let records = validate(body.records, &auth.workspace_id.to_string())?;
+    let records = validate(body.records, &auth.workspace_id.to_string(), version)?;
     let mut response = PushResponse {
         accepted: Vec::with_capacity(records.len()),
         rejected: Vec::new(),
@@ -351,7 +431,8 @@ pub async fn push(
             });
             continue;
         }
-        // Not applied: an idempotent retry (same pair) or an older version.
+        // Not applied: an idempotent retry (same pair) or an older version. The stored record has the pushed entity,
+        // which `validate` checked against this request's version, so it needs no version filter.
         let row = sqlx::query(SELECT_ONE_SQL)
             .bind(auth.user_id)
             .bind(&rec.entity)
@@ -411,10 +492,12 @@ fn pull_params(params: &HashMap<String, String>) -> Result<(i64, i64), ApiError>
     Ok((since, limit))
 }
 
-/// `GET /v1/sync/pull?since=<seq>&limit=<n>` → the caller's records with `server_seq > since`, ascending.
+/// `GET /v1/sync/pull?since=<seq>&limit=<n>` → the caller's records with `server_seq > since`, ascending, of the
+/// entities the request's protocol version knows.
 pub async fn pull(
     State(state): State<AppState>,
     auth: AuthUser,
+    ClientProtocol(version): ClientProtocol,
     ApiQuery(params): ApiQuery<HashMap<String, String>>,
 ) -> Result<Json<PullResponse>, ApiError> {
     let (since, limit) = pull_params(&params)?;
@@ -422,14 +505,21 @@ pub async fn pull(
         .bind(auth.user_id)
         .bind(since)
         .bind(limit + 1)
+        .bind(known_entities(version))
+        .bind(PULL_PAGE_BYTES)
         .fetch_all(&state.pool)
         .await?;
-    let has_more = rows.len() as i64 > limit;
+    let page_rows: i64 = match rows.first() {
+        Some(row) => row.try_get("page_rows")?,
+        None => 0,
+    };
     let records = rows
         .iter()
         .take(limit as usize)
         .map(ServerRecord::from_row)
         .collect::<Result<Vec<_>, _>>()?;
+    // More follow when the page had `limit + 1` records, or when it was cut by size before its end.
+    let has_more = page_rows > records.len() as i64;
     let next_seq = records.last().map_or(since, |r| r.server_seq);
     Ok(Json(PullResponse {
         records,
@@ -441,9 +531,12 @@ pub async fn pull(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
     use serde_json::json;
 
     const WS: &str = "0190a5d0-0000-4000-8000-000000000001";
+    /// The current protocol version.
+    const N: u32 = PROTOCOL_VERSION;
 
     fn rec() -> Value {
         json!({
@@ -465,7 +558,11 @@ mod tests {
     }
 
     fn error_field(records: Vec<Value>) -> String {
-        match validate(records, WS) {
+        error_field_in(records, N)
+    }
+
+    fn error_field_in(records: Vec<Value>, version: u32) -> String {
+        match validate(records, WS, version) {
             Err(ApiError::Validation(fields)) => {
                 assert_eq!(fields.len(), 1, "{fields:?}");
                 fields.keys().next().unwrap().clone()
@@ -496,6 +593,7 @@ mod tests {
         let records = validate(
             vec![rec(), with(json!({"data": null, "deleted": true}))],
             WS,
+            N,
         )
         .unwrap();
         assert_eq!(records[0].data, Some(json!({ "title": "x" })));
@@ -504,12 +602,12 @@ mod tests {
         let ws = with(
             json!({"entity": "workspaces", "id": WS, "data": {"name": "a\u{0}b", "k\u{0}": 1}}),
         );
-        let parsed = validate(vec![ws], WS).unwrap();
+        let parsed = validate(vec![ws], WS, N).unwrap();
         assert_eq!(
             parsed[0].data,
             Some(json!({ "name": "a\u{FFFD}b", "k\u{FFFD}": 1 }))
         );
-        assert!(validate(Vec::new(), WS).unwrap().is_empty());
+        assert!(validate(Vec::new(), WS, N).unwrap().is_empty());
     }
 
     #[test]
@@ -558,14 +656,80 @@ mod tests {
             "records[0].hlc"
         );
         assert_eq!(error_field(vec![rec(); MAX_PUSH_RECORDS + 1]), "records");
-        assert!(validate(vec![rec(); MAX_PUSH_RECORDS], WS).is_ok());
+        assert!(validate(vec![rec(); MAX_PUSH_RECORDS], WS, N).is_ok());
         // 64 characters (not bytes) is fine.
-        assert!(validate(vec![with(json!({"id": "é".repeat(64)}))], WS).is_ok());
+        assert!(validate(vec![with(json!({"id": "é".repeat(64)}))], WS, N).is_ok());
+    }
+
+    #[test]
+    fn entities_carry_the_version_that_introduced_them() {
+        let names: Vec<&str> = ENTITIES.iter().map(|e| e.name).collect();
+        assert_eq!(
+            names,
+            [
+                "workspaces",
+                "people",
+                "board_columns",
+                "board_task_types",
+                "board_tasks",
+                "notes"
+            ]
+        );
+        // Every entity is known to the current version; versions never decrease along the dependency order.
+        assert!(ENTITIES.iter().all(|e| (1..=N).contains(&e.since)));
+        assert!(ENTITIES.windows(2).all(|w| w[0].since <= w[1].since));
+        assert_eq!(
+            known_entities(1),
+            [
+                "workspaces",
+                "people",
+                "board_columns",
+                "board_task_types",
+                "board_tasks"
+            ]
+        );
+        assert_eq!(known_entities(2), names);
+        assert_eq!(known_entities(MIN_PROTOCOL_VERSION).len(), 5);
+        assert!(entity_known("notes", 2));
+        assert!(!entity_known("notes", 1));
+        assert!(entity_known("board_tasks", 1));
+        assert!(!entity_known("board_task_assignees", 2));
+    }
+
+    #[test]
+    fn notes_are_refused_in_version_1_like_an_unknown_entity() {
+        let note = with(json!({
+            "entity": "notes", "id": "n1",
+            "data": { "title": "T", "body": "# Hi", "pinned": 0, "created_at": 1, "updated_at": 1 }
+        }));
+        let parsed = validate(vec![rec(), note.clone()], WS, 2).unwrap();
+        assert_eq!(parsed[1].entity, "notes");
+        assert_eq!(
+            error_field_in(vec![rec(), note.clone()], 1),
+            "records[1].entity"
+        );
+        let unknown = error_field_in(vec![rec(), with(json!({"entity": "nope"}))], 1);
+        assert_eq!(unknown, "records[1].entity");
+        // The same message as an unknown entity.
+        match (
+            validate(vec![note], WS, 1),
+            validate(vec![with(json!({"entity": "nope"}))], WS, 1),
+        ) {
+            (Err(a), Err(b)) => {
+                assert_eq!(a.message(), b.message());
+                assert_eq!(a.message(), "records[0].entity is not a known entity.");
+            }
+            other => panic!("expected two validation errors, got {other:?}"),
+        }
     }
 
     #[test]
     fn hlc_message_matches_the_contract_example() {
-        match validate(vec![rec(), rec(), rec(), with(json!({"hlc": "bad"}))], WS) {
+        match validate(
+            vec![rec(), rec(), rec(), with(json!({"hlc": "bad"}))],
+            WS,
+            N,
+        ) {
             Err(err) => assert_eq!(err.message(), "records[3].hlc is not a valid HLC."),
             Ok(_) => panic!("expected an error"),
         }

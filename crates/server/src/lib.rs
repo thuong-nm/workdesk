@@ -10,10 +10,11 @@
 //! | `POST /v1/auth/refresh` | refresh-token rotation with reuse detection ([`auth`]) |
 //! | `POST /v1/auth/logout`, `GET /v1/auth/me` | Bearer |
 //! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins by `(hlc, device_id)` ([`sync`]) |
-//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":1}` / `503 {"status":"unavailable",…}` |
+//! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":2}` / `503 {"status":"unavailable",…}` |
 //!
-//! Every response carries `Workdesk-Protocol: 1`; a `/v1/*` request announcing an unsupported version gets
-//! `426 unsupported_protocol` ([`protocol`]). Request bodies are limited to 5 MiB (`413 payload_too_large`).
+//! Every response carries `Workdesk-Protocol: 2`; version-1 requests are still served (without the entities added in
+//! version 2), and a `/v1/*` request announcing any other version gets `426 unsupported_protocol` ([`protocol`]).
+//! Request bodies are limited to 5 MiB (`413 payload_too_large`).
 //!
 //! # Configuration (environment)
 //!

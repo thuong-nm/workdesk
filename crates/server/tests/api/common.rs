@@ -10,13 +10,19 @@ use url::Url;
 use uuid::Uuid;
 use workdesk_server::oauth::pkce_challenge;
 use workdesk_server::test_support::{spawn_with, test_database, FakeGoogle, TestServer};
-use workdesk_server::Config;
+use workdesk_server::{Config, PROTOCOL_VERSION};
 
 /// The app's PKCE verifier / redirect URI / state in the tests (nothing listens on the redirect URI: the fake
 /// browser stops at the redirect to it).
 pub const VERIFIER: &str = "app-verifier-0123456789-0123456789-0123456789";
 pub const APP_REDIRECT: &str = "http://127.0.0.1:9/callback";
 pub const APP_STATE: &str = "app-state-123";
+
+/// The server's current protocol version as a header value: what an up-to-date client sends and what every response
+/// carries.
+pub fn current_protocol() -> String {
+    PROTOCOL_VERSION.to_string()
+}
 
 pub struct Api {
     pub server: TestServer,
@@ -142,7 +148,8 @@ impl Api {
         self.google.as_ref().expect("this server has Google")
     }
 
-    /// Sends a request with `Workdesk-Protocol: 1`, unless `headers` sets that header (an empty value omits it).
+    /// Sends a request with `Workdesk-Protocol: <current version>`, unless `headers` sets that header (an empty value
+    /// omits it).
     pub async fn request(
         &self,
         method: Method,
@@ -156,7 +163,7 @@ impl Api {
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("workdesk-protocol"))
         {
-            req = req.header("workdesk-protocol", "1");
+            req = req.header("workdesk-protocol", current_protocol());
         }
         if let Some(token) = token {
             req = req.bearer_auth(token);
@@ -292,12 +299,52 @@ impl Api {
     }
 
     pub async fn pull(&self, token: &str, since: i64, limit: Option<i64>) -> Value {
+        self.pull_in(&current_protocol(), token, since, limit).await
+    }
+
+    /// A push announcing `Workdesk-Protocol: <protocol>` (`""` sends no header).
+    pub async fn push_in(&self, protocol: &str, token: &str, records: Vec<Value>) -> Resp {
+        self.request(
+            Method::POST,
+            "/v1/sync/push",
+            Some(token),
+            Some(json!({ "records": records })),
+            &[("workdesk-protocol", protocol)],
+        )
+        .await
+    }
+
+    /// A successful pull announcing `Workdesk-Protocol: <protocol>` (`""` sends no header).
+    pub async fn pull_in(
+        &self,
+        protocol: &str,
+        token: &str,
+        since: i64,
+        limit: Option<i64>,
+    ) -> Value {
         let path = match limit {
             Some(limit) => format!("/v1/sync/pull?since={since}&limit={limit}"),
             None => format!("/v1/sync/pull?since={since}"),
         };
-        let resp = self.get_auth(&path, token).await;
-        assert_eq!(resp.status, StatusCode::OK, "pull: {}", resp.text);
+        let resp = self
+            .request(
+                Method::GET,
+                &path,
+                Some(token),
+                None,
+                &[("workdesk-protocol", protocol)],
+            )
+            .await;
+        assert_eq!(
+            resp.status,
+            StatusCode::OK,
+            "pull in version {protocol:?}: {}",
+            resp.text
+        );
+        assert_eq!(
+            resp.header("workdesk-protocol"),
+            Some(current_protocol().as_str())
+        );
         resp.body
     }
 
@@ -344,7 +391,10 @@ pub fn assert_error(resp: &Resp, status: u16, code: &str) {
             resp.text
         );
     }
-    assert_eq!(resp.header("workdesk-protocol"), Some("1"));
+    assert_eq!(
+        resp.header("workdesk-protocol"),
+        Some(current_protocol().as_str())
+    );
 }
 
 /// Asserts a `400 validation` naming `field`.

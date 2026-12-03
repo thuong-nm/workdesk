@@ -123,7 +123,7 @@ async fn logout_revokes_the_session_at_once() {
 
     let resp = api.post_auth("/v1/auth/logout", &s.access, None).await;
     assert_eq!(resp.status, StatusCode::NO_CONTENT, "{}", resp.text);
-    assert_eq!(resp.header("workdesk-protocol"), Some("1"));
+    assert_eq!(resp.header("workdesk-protocol"), Some("2"));
     let me = api.get_auth("/v1/auth/me", &s.access).await;
     assert_error(&me, 401, "unauthorized");
     assert_eq!(me.header("www-authenticate"), Some("Bearer"));
