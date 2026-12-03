@@ -6,6 +6,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use crate::config::Config;
+use crate::mail::Mailer;
 use crate::security::{JwtKeys, RateLimiters};
 
 /// Cheap to clone; everything is behind `Arc`s.
@@ -17,6 +18,8 @@ pub struct AppState {
     pub limiters: Arc<RateLimiters>,
     /// Outgoing HTTPS (Google's token endpoint). Never follows redirects.
     pub http: reqwest::Client,
+    /// Invitation emails (`SMTP_*`); `None` = the server sends no email.
+    pub mailer: Option<Arc<Mailer>>,
 }
 
 impl AppState {
@@ -35,12 +38,23 @@ impl AppState {
                 tracing::error!(error = %err, "cannot build the HTTPS client; using the defaults");
                 reqwest::Client::new()
             });
+        let mailer = config
+            .mail
+            .as_ref()
+            .and_then(|mail| match Mailer::smtp(mail) {
+                Ok(mailer) => Some(Arc::new(mailer)),
+                Err(err) => {
+                    tracing::error!(error = %err, "cannot set up SMTP; invitation emails are off");
+                    None
+                }
+            });
         AppState {
             jwt: Arc::new(JwtKeys::new(&config.jwt_secret)),
             limiters: RateLimiters::new(config.rate_limits),
             config: Arc::new(config),
             pool,
             http,
+            mailer,
         }
     }
 }

@@ -1,12 +1,18 @@
 //! `workdesk-server` — reads its configuration from the environment (see the library docs) and serves the
 //! sign-in & sync API until SIGTERM / Ctrl-C.
+//!
+//! `workdesk-server --send-test-email <address> [en|vi|zh]` instead sends one sample invitation email with the
+//! `SMTP_*` settings and exits: 0 when the SMTP server accepted it.
 
 use std::time::Duration;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
+use workdesk_server::mail::{Invitation, Locale, Mailer};
 use workdesk_server::{
-    build_app, connect_and_migrate, serve, spawn_maintenance, AppState, Config, PROTOCOL_VERSION,
+    build_app, connect_and_migrate, serve, spawn_maintenance, AppState, Config, MailConfig,
+    PROTOCOL_VERSION,
 };
 
 async fn shutdown_signal() {
@@ -37,6 +43,39 @@ async fn shutdown_signal() {
     tracing::info!("shutting down");
 }
 
+/// `--send-test-email <address> [locale]`: one sample invitation through the configured SMTP server.
+async fn send_test_email(to: &str, locale: Option<&str>) -> anyhow::Result<()> {
+    let Some(mail) = MailConfig::from_env().context("invalid SMTP settings")? else {
+        anyhow::bail!("SMTP_HOST is not set: the server sends no email");
+    };
+    // The link only needs to look right; PUBLIC_URL is used when set.
+    let public_url = std::env::var("PUBLIC_URL")
+        .ok()
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "https://workdesk.thuongnm.info.vn".to_string());
+    let mailer = Mailer::smtp(&mail).context("cannot set up SMTP")?;
+    let sender = mail.from.email.to_string();
+    let invitation = Invitation {
+        project_id: Uuid::nil(),
+        project_name: "Test project",
+        inviter_name: mail.from.name.as_deref().unwrap_or("Workdesk"),
+        inviter_email: &sender,
+        invitee: to,
+        locale: Locale::from_tag(locale),
+    };
+    let email = invitation.render(&public_url);
+    mailer
+        .send(&email)
+        .await
+        .with_context(|| format!("{}:{} did not take the email", mail.host, mail.port))?;
+    println!(
+        "{}:{} accepted a test invitation to {to} from {}",
+        mail.host, mail.port, mail.from
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let filter =
@@ -47,11 +86,20 @@ async fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--send-test-email") {
+        let (Some(to), None) = (args.get(1), args.get(3)) else {
+            anyhow::bail!("usage: workdesk-server --send-test-email <address> [en|vi|zh]");
+        };
+        return send_test_email(to, args.get(2).map(String::as_str)).await;
+    }
+
     let config = Config::from_env().context("invalid configuration")?;
     tracing::info!(
         bind_addr = %config.bind_addr,
         public_url = %config.public_url,
         google = config.google.is_some(),
+        email = config.mail.is_some(),
         trust_proxy = config.trust_proxy,
         protocol = PROTOCOL_VERSION,
         "starting workdesk-server {}",

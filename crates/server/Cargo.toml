@@ -48,6 +48,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 webpki-root-certs = "1"
+# Invitation emails over SMTP (DECISIONS D93): tokio + rustls with ring and Mozilla's roots, like the rest.
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls-tls"] }
 
 [dev-dependencies]
 workdesk-server = { path = ".", features = ["test-support"] }

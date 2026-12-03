@@ -8,8 +8,11 @@ use reqwest::{redirect, Client, Method, StatusCode};
 use serde_json::{json, Value};
 use url::Url;
 use uuid::Uuid;
+use workdesk_server::mail::Outbox;
 use workdesk_server::oauth::pkce_challenge;
-use workdesk_server::test_support::{spawn_with, test_database, FakeGoogle, TestServer};
+use workdesk_server::test_support::{
+    spawn_with, spawn_with_mail, test_database, FakeGoogle, TestServer,
+};
 use workdesk_server::{Config, PROTOCOL_VERSION};
 
 /// The app's PKCE verifier / redirect URI / state in the tests (nothing listens on the redirect URI: the fake
@@ -119,6 +122,23 @@ pub async fn setup_on(database_url: &str, configure: impl FnOnce(&mut Config)) -
 }
 
 /// A server without Google.
+/// Like [`setup`], with invitation emails captured in the returned outbox.
+pub async fn setup_with_mail() -> Option<(Api, Outbox)> {
+    let database_url = test_database().await?;
+    let google = FakeGoogle::start().await;
+    let google_config = google.config();
+    let (server, outbox) = spawn_with_mail(&database_url, move |c| {
+        c.google = Some(google_config);
+    })
+    .await;
+    let api = Api {
+        server,
+        google: Some(google),
+        http: client(),
+    };
+    Some((api, outbox))
+}
+
 pub async fn setup_without_google() -> Option<Api> {
     let database_url = test_database().await?;
     let server = spawn_with(&database_url, |_| {}).await;
@@ -409,6 +429,16 @@ impl Api {
         let resp = self.get_auth("/v1/projects", token).await;
         assert_eq!(resp.status, StatusCode::OK, "projects: {}", resp.text);
         resp.body
+    }
+
+    /// An invitation whose email (if any) is in `locale`.
+    pub async fn invite_in(&self, token: &str, project: &str, email: &str, locale: &str) -> Resp {
+        self.post_auth(
+            &format!("/v1/projects/{project}/invites"),
+            token,
+            Some(json!({ "email": email, "locale": locale })),
+        )
+        .await
     }
 
     pub async fn invite(&self, token: &str, project: &str, email: &str) -> Resp {

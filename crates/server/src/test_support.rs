@@ -41,6 +41,7 @@ use uuid::Uuid;
 
 use crate::config::{Config, GoogleConfig, GOOGLE_ISSUERS};
 use crate::db::connect_and_migrate;
+use crate::mail::{Mailer, Outbox};
 use crate::security::{pkce_challenge, random_token};
 use crate::state::AppState;
 use crate::{build_app, serve};
@@ -110,7 +111,24 @@ pub async fn spawn_with(database_url: &str, configure: impl FnOnce(&mut Config))
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap_or_else(|err| panic!("test server: cannot bind 127.0.0.1:0: {err}"));
-    start(listener, database_url, configure).await
+    start(listener, database_url, configure, None).await
+}
+
+/// [`spawn_with`] with invitation emails on: instead of going out, they land in the returned [`Outbox`] (sent from
+/// `Workdesk <noreply@example.com>`).
+pub async fn spawn_with_mail(
+    database_url: &str,
+    configure: impl FnOnce(&mut Config),
+) -> (TestServer, Outbox) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap_or_else(|err| panic!("test server: cannot bind 127.0.0.1:0: {err}"));
+    let from = "Workdesk <noreply@example.com>"
+        .parse()
+        .unwrap_or_else(|err| panic!("test server: sender address: {err}"));
+    let (mailer, outbox) = Mailer::outbox(from);
+    let server = start(listener, database_url, configure, Some(mailer)).await;
+    (server, outbox)
 }
 
 /// [`spawn_with`] on a fixed address: typically the `addr` of a [`TestServer`] that was [shut
@@ -133,13 +151,14 @@ pub async fn spawn_at(
             Err(err) => panic!("test server: cannot bind {addr}: {err}"),
         }
     };
-    start(listener, database_url, configure).await
+    start(listener, database_url, configure, None).await
 }
 
 async fn start(
     listener: tokio::net::TcpListener,
     database_url: &str,
     configure: impl FnOnce(&mut Config),
+    mailer: Option<Mailer>,
 ) -> TestServer {
     let addr = listener
         .local_addr()
@@ -153,7 +172,10 @@ async fn start(
     let pool = connect_and_migrate(&config.database_url, config.database_max_connections)
         .await
         .unwrap_or_else(|err| panic!("test server: {err}"));
-    let state = AppState::new(config, pool);
+    let mut state = AppState::new(config, pool);
+    if let Some(mailer) = mailer {
+        state.mailer = Some(std::sync::Arc::new(mailer));
+    }
     let app = build_app(state.clone());
     let (tx, rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {

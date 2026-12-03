@@ -27,6 +27,10 @@
 //! | `BIND_ADDR` | Listen address, default `127.0.0.1:8790`. |
 //! | `PUBLIC_URL` | The externally visible base URL, e.g. `https://workdesk.example.com`. The Google redirect URI is `<PUBLIC_URL>/v1/auth/google/callback`. Required when Google is configured; otherwise defaults to `http://<BIND_ADDR>`. |
 //! | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client of type *Web application*. Both or neither: with neither, `/v1/auth/providers` is `[]` and the Google routes answer 404. |
+//! | `SMTP_HOST` | Invitation emails (DECISIONS D97): the SMTP server, e.g. `smtp.gmail.com`. Unset = the server sends no email. With it: |
+//! | `SMTP_PORT`, `SMTP_TLS` | `starttls` (default, port 587), `tls` (port 465) or `none` (port 25, a relay on the same host); `SMTP_PORT` overrides the port. |
+//! | `SMTP_USERNAME`, `SMTP_PASSWORD` | Both or neither. The password is used verbatim (spaces included) and never logged. |
+//! | `SMTP_FROM` | **Required with `SMTP_HOST`.** The sender, e.g. `Workdesk <noreply@example.com>`. Replies go to the inviter. Check the settings with `workdesk-server --send-test-email <address> [en\|vi\|zh]`. |
 //! | `TRUST_PROXY` | `true` behind a reverse proxy: the client IP of the rate limits is then the right-most `X-Forwarded-For` entry, else `X-Real-IP` (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Real-IP $remote_addr;`). Default `false` (the socket peer). |
 //! | `RUST_LOG` | Log filter, default `info,sqlx=warn`. Logs show method, path (never the query string) and status; tokens, codes and secrets are never logged. |
 //!
@@ -54,6 +58,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod mail;
 pub mod merge;
 pub mod oauth;
 pub mod projects;
@@ -82,7 +87,7 @@ use tower_http::trace::{DefaultOnFailure, DefaultOnResponse, TraceLayer};
 use tower_http::LatencyUnit;
 use tracing::Level;
 
-pub use config::{Config, ConfigError, GoogleConfig, RateLimits};
+pub use config::{Config, ConfigError, GoogleConfig, MailConfig, RateLimits, SmtpTls};
 pub use db::{connect_and_migrate, DbError};
 pub use error::ApiError;
 pub use protocol::{PROTOCOL_HEADER, PROTOCOL_VERSION};
@@ -229,6 +234,9 @@ pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
         loop {
             ticker.tick().await;
             state.limiters.retain_recent();
+            if let Some(mailer) = &state.mailer {
+                mailer.limits().retain_recent();
+            }
             if ticks.is_multiple_of(60) {
                 if let Err(err) = purge_expired(&state.pool).await {
                     tracing::warn!(error = %err, "maintenance: purge failed");

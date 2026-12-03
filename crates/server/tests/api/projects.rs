@@ -166,6 +166,78 @@ async fn registration_and_listing() {
 }
 
 #[tokio::test]
+async fn invitations_are_emailed_with_a_link_that_opens_the_project() {
+    let Some((api, outbox)) = setup_with_mail().await else {
+        return;
+    };
+    let owner = api.sign_in_as("sub-ada", "ada@example.com", "dev-a").await;
+    let p = api.new_project(&owner, "Website").await;
+    let sent = || outbox.lock().unwrap().clone();
+    let wait_for = |n: usize| {
+        let outbox = outbox.clone();
+        async move {
+            for _ in 0..200 {
+                if outbox.lock().unwrap().len() >= n {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("{n} emails expected, {} sent", outbox.lock().unwrap().len());
+        }
+    };
+
+    let invited = api
+        .invite_in(&owner.access, &p, "Bo@Example.com", "vi-VN")
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_eq!(invited.body["emailed"], true);
+    wait_for(1).await;
+    let email = &sent()[0];
+    assert_eq!(email.to, "bo@example.com");
+    assert_eq!(
+        email.subject,
+        "Test User mời bạn vào “Website” trên Workdesk"
+    );
+    let link = format!("{}/invite#{p}", api.server.base_url);
+    assert!(email.text.contains(&link), "{}", email.text);
+    assert!(email.html.contains(&format!("href=\"{link}\"")));
+    assert_eq!(
+        email.reply_to.as_ref().map(|r| r.email.to_string()),
+        Some("ada@example.com".to_string())
+    );
+
+    // Inviting again sends the email again, in English when no locale is given; a fourth email to one address
+    // within hours is not sent, but the invitation stays.
+    let again = api.invite(&owner.access, &p, "bo@example.com").await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    assert_eq!(again.body["emailed"], true);
+    wait_for(2).await;
+    assert!(sent()[1]
+        .subject
+        .starts_with("Test User invited you to “Website”"));
+    assert_eq!(
+        api.invite(&owner.access, &p, "bo@example.com").await.body["emailed"],
+        true
+    );
+    let capped = api.invite(&owner.access, &p, "bo@example.com").await;
+    assert_eq!(capped.status, StatusCode::OK, "{}", capped.text);
+    assert_eq!(capped.body["emailed"], false);
+    wait_for(3).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(sent().len(), 3);
+}
+
+#[tokio::test]
+async fn without_smtp_no_email_is_sent() {
+    let Some(api) = setup().await else { return };
+    let owner = api.sign_in_as("sub-ada", "ada@example.com", "dev-a").await;
+    let p = api.new_project(&owner, "Website").await;
+    let invited = api.invite(&owner.access, &p, "bo@example.com").await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{}", invited.text);
+    assert_eq!(invited.body["emailed"], false);
+}
+
+#[tokio::test]
 async fn invitations_join_and_decline() {
     let Some(api) = setup().await else { return };
     let owner = api.sign_in_as("sub-ada", "ada@example.com", "dev-a").await;

@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiPath, AuthUser};
+use crate::mail::{Email, Invitation, Locale};
 use crate::merge::{stamp, Version};
 use crate::oauth::normalize_email;
 use crate::protocol::{ClientProtocol, PROJECTS_SINCE};
@@ -136,6 +137,9 @@ pub struct ProjectEnvelope {
 #[derive(Debug, Serialize)]
 pub struct InviteEnvelope {
     pub invite: InviteJson,
+    /// An email with a link to the project is on its way to the invited address (the server is set up for email,
+    /// and no sending limit was reached). Added within version 3 (DECISIONS D97).
+    pub emailed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +151,10 @@ pub struct RegisterBody {
 #[derive(Debug, Deserialize)]
 pub struct InviteBody {
     pub email: String,
+    /// The inviter's app language (`en`, `vi`, `zh`, or a tag such as `vi-VN`) for the invitation email; English
+    /// when absent or unknown. Added within version 3 (DECISIONS D97).
+    #[serde(default)]
+    pub locale: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -604,8 +612,58 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /v1/projects/{id}/invites {email}` (owner) → `201 {"invite"}`; `200` with the existing invite; `409` when a
-/// member has that address; `400` for a bad address or a project with [`MAX_MEMBERS_AND_INVITES`] already.
+/// The invitation email to `email` for `project_id`, from `inviter`: `None` when the server sends no email.
+async fn invitation_email(
+    state: &AppState,
+    conn: &mut PgConnection,
+    inviter: Uuid,
+    project_id: Uuid,
+    email: &str,
+    locale: Option<&str>,
+) -> Result<Option<Email>, ApiError> {
+    if state.mailer.is_none() {
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "SELECT p.name AS project_name, u.name AS by_name, u.email AS by_email \
+         FROM projects p JOIN users u ON u.id = $2 WHERE p.id = $1",
+    )
+    .bind(project_id)
+    .bind(inviter)
+    .fetch_optional(conn)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let project_name: String = row.try_get("project_name")?;
+    let inviter_name: String = row.try_get("by_name")?;
+    let inviter_email: String = row.try_get("by_email")?;
+    let invitation = Invitation {
+        project_id,
+        project_name: &project_name,
+        inviter_name: &inviter_name,
+        inviter_email: &inviter_email,
+        invitee: email,
+        locale: Locale::from_tag(locale),
+    };
+    Ok(Some(invitation.render(&state.config.public_url)))
+}
+
+/// Sends `email` (once the invitation is committed): whether it is on its way.
+fn send_invitation(
+    state: &AppState,
+    inviter: Uuid,
+    project_id: Uuid,
+    email: Option<Email>,
+) -> bool {
+    match (&state.mailer, email) {
+        (Some(mailer), Some(email)) => mailer.queue_invitation(inviter, project_id, email),
+        _ => false,
+    }
+}
+
+/// `POST /v1/projects/{id}/invites {email, locale?}` (owner) → `201 {"invite", "emailed"}`; `200` with the existing
+/// invite (its email is sent again); `409` when a member has that address; `400` for a bad address or a project with
+/// [`MAX_MEMBERS_AND_INVITES`] already. With SMTP set up, the address gets an email with a link to the project
+/// ([`crate::mail`]); `emailed` says whether one is on its way.
 pub async fn invite(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -616,6 +674,7 @@ pub async fn invite(
     let mut tx = state.pool.begin().await?;
     require_owner(&mut tx, project_id, auth.user_id).await?;
     let email = valid_invite_email(&body.email)?;
+    let locale = body.locale.as_deref();
 
     let existing: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT invited_at FROM project_invites WHERE project_id = $1 AND email = $2",
@@ -625,11 +684,15 @@ pub async fn invite(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(invited_at) = existing {
+        let message =
+            invitation_email(&state, &mut tx, auth.user_id, project_id, &email, locale).await?;
+        tx.commit().await?;
+        let emailed = send_invitation(&state, auth.user_id, project_id, message);
         let invite = InviteJson {
             email,
             invited_at: millis(invited_at),
         };
-        return Ok((StatusCode::OK, Json(InviteEnvelope { invite })));
+        return Ok((StatusCode::OK, Json(InviteEnvelope { invite, emailed })));
     }
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM project_members m JOIN users u ON u.id = m.user_id \
@@ -666,12 +729,18 @@ pub async fn invite(
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
     .await?;
+    let message =
+        invitation_email(&state, &mut tx, auth.user_id, project_id, &email, locale).await?;
     tx.commit().await?;
+    let emailed = send_invitation(&state, auth.user_id, project_id, message);
     let invite = InviteJson {
         email,
         invited_at: millis(invited_at),
     };
-    Ok((StatusCode::CREATED, Json(InviteEnvelope { invite })))
+    Ok((
+        StatusCode::CREATED,
+        Json(InviteEnvelope { invite, emailed }),
+    ))
 }
 
 /// `DELETE /v1/projects/{id}/invites/{email}` (owner) → `204`, also when there was no such invitation.

@@ -97,6 +97,125 @@ impl Default for RateLimits {
     }
 }
 
+/// How the connection to the SMTP server is secured (`SMTP_TLS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpTls {
+    /// `starttls` (the default): a plain connection that must be upgraded with STARTTLS. Port 587 by default.
+    StartTls,
+    /// `tls`: TLS from the first byte (SMTPS). Port 465 by default.
+    Tls,
+    /// `none`: no encryption at all, for a relay on the same host. Port 25 by default.
+    None,
+}
+
+impl SmtpTls {
+    /// The usual port of this mode.
+    pub fn default_port(self) -> u16 {
+        match self {
+            SmtpTls::StartTls => 587,
+            SmtpTls::Tls => 465,
+            SmtpTls::None => 25,
+        }
+    }
+}
+
+/// Invitation emails (`SMTP_*`, DECISIONS D93). Without it ([`Config::mail`] `None`) the server sends no email and
+/// invitations wait in the app as before.
+#[derive(Clone)]
+pub struct MailConfig {
+    /// `SMTP_HOST`, e.g. `smtp.gmail.com`.
+    pub host: String,
+    /// `SMTP_PORT` (default: the TLS mode's usual port).
+    pub port: u16,
+    /// `SMTP_TLS`: `starttls` (default), `tls` or `none`.
+    pub tls: SmtpTls,
+    /// `SMTP_USERNAME` + `SMTP_PASSWORD` (both or neither); the password is used verbatim.
+    pub credentials: Option<(String, String)>,
+    /// `SMTP_FROM`, e.g. `Workdesk <noreply@example.com>`: the sender of every email.
+    pub from: lettre::message::Mailbox,
+}
+
+impl fmt::Debug for MailConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MailConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("tls", &self.tls)
+            .field(
+                "credentials",
+                &self
+                    .credentials
+                    .as_ref()
+                    .map(|(user, _)| (user, "<redacted>")),
+            )
+            .field("from", &self.from.to_string())
+            .finish()
+    }
+}
+
+impl MailConfig {
+    /// Reads `SMTP_*` from the process environment: `Ok(None)` when `SMTP_HOST` is unset.
+    pub fn from_env() -> Result<Option<Self>, ConfigError> {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// Reads `SMTP_*` through `lookup`. Empty values count as unset; error messages never contain the password.
+    pub fn from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Self>, ConfigError> {
+        let get = |key: &str| {
+            lookup(key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let Some(host) = get("SMTP_HOST") else {
+            return Ok(None);
+        };
+        let tls = match get("SMTP_TLS")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("starttls") => SmtpTls::StartTls,
+            Some("tls") | Some("ssl") | Some("smtps") => SmtpTls::Tls,
+            Some("none") | Some("off") => SmtpTls::None,
+            Some(_) => return Err(invalid("SMTP_TLS", "expected starttls, tls or none")),
+        };
+        let port = match get("SMTP_PORT") {
+            Some(p) => p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or_else(|| invalid("SMTP_PORT", "expected a port number, e.g. 587"))?,
+            None => tls.default_port(),
+        };
+        // The password is used verbatim (an app password may contain spaces), only an empty one counts as unset.
+        let password = lookup("SMTP_PASSWORD").filter(|v| !v.trim().is_empty());
+        let credentials = match (get("SMTP_USERNAME"), password) {
+            (None, None) => None,
+            (Some(user), Some(password)) => Some((user, password)),
+            (Some(_), None) => return Err(ConfigError::Missing("SMTP_PASSWORD")),
+            (None, Some(_)) => return Err(ConfigError::Missing("SMTP_USERNAME")),
+        };
+        let from = get("SMTP_FROM")
+            .ok_or(ConfigError::Missing("SMTP_FROM"))?
+            .parse::<lettre::message::Mailbox>()
+            .map_err(|_| {
+                invalid(
+                    "SMTP_FROM",
+                    "expected an address, or a name and an address: Workdesk <noreply@example.com>",
+                )
+            })?;
+        Ok(Some(MailConfig {
+            host,
+            port,
+            tls,
+            credentials,
+            from,
+        }))
+    }
+}
+
 /// Runtime configuration. Build it with [`Config::from_env`] (the binary) or [`Config::new`] (tests, embedding).
 #[derive(Clone)]
 pub struct Config {
@@ -117,6 +236,8 @@ pub struct Config {
     pub database_max_connections: u32,
     /// Per-IP rate limits (the contract's values by default).
     pub rate_limits: RateLimits,
+    /// `SMTP_*`: invitation emails; `None` = the server sends no email.
+    pub mail: Option<MailConfig>,
 }
 
 impl fmt::Debug for Config {
@@ -130,6 +251,7 @@ impl fmt::Debug for Config {
             .field("trust_proxy", &self.trust_proxy)
             .field("database_max_connections", &self.database_max_connections)
             .field("rate_limits", &self.rate_limits)
+            .field("mail", &self.mail)
             .finish()
     }
 }
@@ -209,6 +331,8 @@ impl Config {
             Some(_) => return Err(invalid("TRUST_PROXY", "expected true or false")),
         };
 
+        let mail = MailConfig::from_lookup(&lookup)?;
+
         Ok(Config {
             database_url,
             jwt_secret,
@@ -218,10 +342,11 @@ impl Config {
             trust_proxy,
             database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
             rate_limits: RateLimits::default(),
+            mail,
         })
     }
 
-    /// A configuration for tests / embedding: Google off, no proxy, default limits, bound to `127.0.0.1:0`.
+    /// A configuration for tests / embedding: Google and email off, no proxy, default limits, bound to `127.0.0.1:0`.
     pub fn new(
         database_url: impl Into<String>,
         jwt_secret: impl Into<Vec<u8>>,
@@ -236,6 +361,7 @@ impl Config {
             trust_proxy: false,
             database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
             rate_limits: RateLimits::default(),
+            mail: None,
         }
     }
 
@@ -293,6 +419,7 @@ mod tests {
         assert!(c.google.is_none());
         assert!(!c.trust_proxy);
         assert_eq!(c.rate_limits, RateLimits::default());
+        assert!(c.mail.is_none());
         let dbg = format!("{c:?}");
         assert!(!dbg.contains(SECRET) && !dbg.contains("postgres://x"));
     }
@@ -351,6 +478,87 @@ mod tests {
             ("TRUST_PROXY", "maybe"),
         ] {
             let err = cfg(&[base[0], base[1], (key, bad)]).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Invalid { name, .. } if name == key),
+                "{key}={bad}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn smtp_settings() {
+        let base = [("DATABASE_URL", "postgres://x"), ("JWT_SECRET", SECRET)];
+        let c = cfg(&[
+            base[0],
+            base[1],
+            ("SMTP_HOST", "smtp.example.com"),
+            ("SMTP_USERNAME", "sender@example.com"),
+            ("SMTP_PASSWORD", "abcd efgh ijkl mnop"),
+            ("SMTP_FROM", "Workdesk <sender@example.com>"),
+        ])
+        .unwrap();
+        let mail = c.mail.clone().expect("mail");
+        assert_eq!(mail.host, "smtp.example.com");
+        assert_eq!((mail.tls, mail.port), (SmtpTls::StartTls, 587));
+        assert_eq!(
+            mail.credentials,
+            Some(("sender@example.com".into(), "abcd efgh ijkl mnop".into()))
+        );
+        assert_eq!(mail.from.name.as_deref(), Some("Workdesk"));
+        assert_eq!(mail.from.email.to_string(), "sender@example.com");
+        assert!(!format!("{c:?}").contains("abcd efgh"));
+
+        let tls = cfg(&[
+            base[0],
+            base[1],
+            ("SMTP_HOST", "smtp.example.com"),
+            ("SMTP_TLS", "TLS"),
+            ("SMTP_FROM", "noreply@example.com"),
+        ])
+        .unwrap()
+        .mail
+        .unwrap();
+        assert_eq!(
+            (tls.tls, tls.port, tls.credentials),
+            (SmtpTls::Tls, 465, None)
+        );
+
+        for (vars, name) in [
+            (vec![("SMTP_HOST", "h")], "SMTP_FROM"),
+            (
+                vec![
+                    ("SMTP_HOST", "h"),
+                    ("SMTP_FROM", "a@b.c"),
+                    ("SMTP_USERNAME", "u"),
+                ],
+                "SMTP_PASSWORD",
+            ),
+            (
+                vec![
+                    ("SMTP_HOST", "h"),
+                    ("SMTP_FROM", "a@b.c"),
+                    ("SMTP_PASSWORD", "p"),
+                ],
+                "SMTP_USERNAME",
+            ),
+        ] {
+            let mut all = vec![base[0], base[1]];
+            all.extend(vars);
+            assert!(
+                matches!(cfg(&all), Err(ConfigError::Missing(n)) if n == name),
+                "{name}"
+            );
+        }
+        for (key, bad) in [
+            ("SMTP_TLS", "maybe"),
+            ("SMTP_PORT", "0"),
+            ("SMTP_PORT", "smtp"),
+            ("SMTP_FROM", "not an address"),
+        ] {
+            let mut all = vec![base[0], base[1], ("SMTP_HOST", "h"), ("SMTP_FROM", "a@b.c")];
+            all.retain(|(k, _)| *k != key);
+            all.push((key, bad));
+            let err = cfg(&all).unwrap_err();
             assert!(
                 matches!(err, ConfigError::Invalid { name, .. } if name == key),
                 "{key}={bad}: {err}"
