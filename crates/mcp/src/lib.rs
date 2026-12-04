@@ -2,7 +2,8 @@
 //! Notes and Drawings) over stdio.
 //!
 //! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
-//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`, `drawings.rs`) with its own `ToolRouter`, and
+//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`, `drawings.rs`, `report.rs`) with its own
+//! `ToolRouter`, and
 //! [`WorkdeskServer::new`] adds the routers together.
 //!
 //! The desktop app runs this server when started as `workdesk --mcp` (that is the command AI apps are
@@ -15,6 +16,7 @@ mod drawings;
 mod notes;
 mod output;
 mod position;
+mod report;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -56,8 +58,9 @@ size, in px with x growing to the right and y growing downward. drawings_diagram
 and edges and lays it out itself; drawings_draw adds elements at coordinates; drawings_edit and drawings_erase \
 change or remove elements by id. Colours in drawings are palette roles, never hex: ink, pencil, blue, green, red, \
 orange for lines and text; pencil, blue, yellow, green, pink, orange, red or none for fills. Deleting a drawing \
-moves it to the trash (drawings_list_trash, drawings_restore). The Workdesk app shows changes made here within a \
-few seconds.";
+moves it to the trash (drawings_list_trash, drawings_restore). report_activity tells what happened on the tasks \
+of every board in a day, a week, a month or any range of days (created, moved, updates written, fields edited), \
+for \"what did I do today?\" and work reports. The Workdesk app shows changes made here within a few seconds.";
 
 /// The Workdesk MCP server. Cheap to clone (the store is shared).
 #[derive(Clone)]
@@ -84,7 +87,10 @@ impl WorkdeskServer {
         }
         Self {
             db: Arc::new(db),
-            tool_router: Self::board_router() + Self::notes_router() + Self::drawings_router(),
+            tool_router: Self::board_router()
+                + Self::notes_router()
+                + Self::drawings_router()
+                + Self::report_router(),
         }
     }
 

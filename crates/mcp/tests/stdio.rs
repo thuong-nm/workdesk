@@ -213,6 +213,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "drawings_delete",
     "drawings_restore",
     "drawings_list_trash",
+    "report_activity",
 ];
 
 #[test]
@@ -250,8 +251,9 @@ fn speaks_mcp_over_stdio() {
         assert!(
             name.starts_with("board_")
                 || name.starts_with("notes_")
-                || name.starts_with("drawings_"),
-            "{name} lacks a module prefix (board_, notes_, drawings_)"
+                || name.starts_with("drawings_")
+                || name.starts_with("report_"),
+            "{name} lacks a module prefix (board_, notes_, drawings_, report_)"
         );
         let description = tool["description"].as_str().unwrap_or_default();
         assert!(description.len() > 40, "{name} has no real description");
@@ -1275,5 +1277,79 @@ fn due_tasks_and_done_columns_over_stdio() {
     let (is_error, text) = server.call("board_list_due", json!({ "today": "03/12/2026" }));
     assert!(is_error);
     assert!(text.contains("YYYY-MM-DD"), "{text}");
+    server.finish();
+}
+
+#[test]
+fn report_activity_tells_what_happened_today() {
+    let mut server = Server::start();
+    server.handshake();
+    let task = server.call_ok("board_create_task", json!({ "title": "Answer the client" }));
+    server.call_ok(
+        "board_move_task",
+        json!({ "task": task["id"], "column": "Done" }),
+    );
+    server.call_ok(
+        "board_add_task_update",
+        json!({ "task": task["id"], "text": "Sent the file" }),
+    );
+
+    // Default: today on this computer, every board.
+    let report = server.call_ok("report_activity", json!({}));
+    assert_eq!(report["from"], report["to"]);
+    assert_eq!(
+        report["authors"],
+        json!(["Claude"]),
+        "an AI app writes as itself"
+    );
+    assert_eq!(
+        report["summary"],
+        json!({ "tasks": 1, "done": 1, "created": 1, "updates": 1, "moves": 1 })
+    );
+    let t = &report["boards"][0]["tasks"][0];
+    assert_eq!(report["boards"][0]["project"]["name"], "Personal");
+    assert_eq!(t["title"], "Answer the client");
+    assert_eq!(t["column"], "Done");
+    assert_eq!(t["column_done"], true);
+    let kinds: Vec<&str> = t["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["created", "moved", "update"]);
+    let moved = &t["events"][1];
+    assert_eq!(
+        (moved["from"].as_str(), moved["to"].as_str()),
+        (Some("Pending"), Some("Done"))
+    );
+    assert_eq!(moved["done"], true);
+    assert_eq!(moved["author"], "Claude");
+    // Local time with its offset: "2026-12-04T09:12:00+07:00".
+    let at = moved["at"].as_str().unwrap();
+    assert_eq!(at.len(), 25, "{at}");
+    assert!(at.starts_with(report["from"].as_str().unwrap()), "{at}");
+
+    // Another day, another author: nothing.
+    let none = server.call_ok(
+        "report_activity",
+        json!({ "from": "2020-01-01", "to": "2020-01-31" }),
+    );
+    assert_eq!(none["boards"], json!([]));
+    let none = server.call_ok("report_activity", json!({ "author": "Someone else" }));
+    assert_eq!(none["summary"]["tasks"], 0);
+
+    let (is_error, text) = server.call(
+        "report_activity",
+        json!({ "from": "2026-12-05", "to": "2026-12-01" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("before the first day"), "{text}");
+    let (is_error, text) = server.call(
+        "report_activity",
+        json!({ "from": "2025-01-01", "to": "2026-12-31" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("at most 366 days"), "{text}");
     server.finish();
 }
