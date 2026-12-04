@@ -368,6 +368,7 @@ export const en = {
     pictureHint: 'Shown with your name on the tasks of every project. Taken from Google when you sign in, unless you upload one.',
     uploadPicture: 'Upload a picture…',
     useGooglePicture: 'Use my Google picture',
+    pictureAfterSignIn: 'Your Google picture comes with your next sign-in, or upload one now.',
     pictureFailed: 'Could not change your picture',
     pictureNotImage: "That file isn't a picture Workdesk can read. Pick a PNG, JPEG or WebP image.",
     sync: 'Sync',

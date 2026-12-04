@@ -361,6 +361,7 @@ export const vi: Strings = {
     pictureHint: 'Hiện cùng tên bạn trên task của mọi project. Lấy từ Google khi đăng nhập, trừ khi bạn tải ảnh khác lên.',
     uploadPicture: 'Tải ảnh lên…',
     useGooglePicture: 'Dùng ảnh Google của tôi',
+    pictureAfterSignIn: 'Ảnh Google của bạn sẽ có ở lần đăng nhập tới, hoặc tải ảnh lên ngay.',
     pictureFailed: 'Không đổi được ảnh đại diện',
     pictureNotImage: 'Workdesk không đọc được tệp này. Hãy chọn ảnh PNG, JPEG hoặc WebP.',
     sync: 'Đồng bộ',

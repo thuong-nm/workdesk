@@ -354,6 +354,7 @@ export const zh: Strings = {
     pictureHint: '在所有项目的任务上与你的名字一起显示。登录时取自 Google，除非你上传了其他图片。',
     uploadPicture: '上传图片…',
     useGooglePicture: '使用我的 Google 头像',
+    pictureAfterSignIn: '你的 Google 头像会在下次登录时获取，也可以现在上传一张。',
     pictureFailed: '无法更改头像',
     pictureNotImage: 'Workdesk 无法读取此文件。请选择 PNG、JPEG 或 WebP 图片。',
     sync: '同步',
