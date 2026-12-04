@@ -712,6 +712,56 @@ in and opens it afterwards.
 (the code paths and their tests stay as they are), while dropping it would only have cut off very old copies (0.1.x)
 and rewritten many tests.
 
+## After 1.3.0: drawings (protocol 5)
+
+**D103 — Drawings are a module of their own, written for Workdesk.** Asked by the user ("vẽ", then "như draw.io",
+then "như excalidraw"), who chose a self-written editor to keep the app light over embedding Excalidraw (MIT, but
+about 2.5 MB of JavaScript plus fonts to host, its own toolbars and hex colours) or draw.io (a whole web app). tldraw
+was ruled out by its licence. A third module beside Board and Notes ("Drawings"; "Bản vẽ", "绘图"): a list of
+drawings and an infinite sheet laid out like Excalidraw (tool bar at the top, properties on the left), with
+draw.io-style shapes (cylinder, document, actor …) beside Excalidraw's rectangle, diamond and ellipse. Elements are
+SVG; shapes and arrows are drawn by rough.js (already a dependency) and freehand strokes by `perfect-freehand`
+(MIT, a few KB), the only new dependency. Only the personal profile has drawings, like notes; sharing them in a
+project is a team feature and waits for a request.
+
+**D104 — One sync record per element, its properties in separate columns.** A drawing (`drawings`) holds a title
+and a pin; each stroke, shape, arrow or text is a `drawing_elements` row whose `geometry`, `style`, `text`,
+`binding`, `sort_key` and `group_id` are separate columns, so the per-field merge (`field_hlcs`) keeps a move made on
+one device and a text edit made on another. Storing a drawing as one JSON document would have lost one side of every
+concurrent edit. Element ids are made by the client (UUID v4): the UI draws at once without waiting for the store,
+and undo re-creates an element under the same id. `kind` (stroke, shape, connector, text) never changes after
+creation.
+
+**D105 — Arrows store what they connect, not their path.** A connector's `binding` names the element and side each
+end is attached to (or a free point) and its route (straight or elbow); the path is computed when it is drawn, so
+moving a shape writes that shape only. Deleting a shape deletes the connectors bound to it in the same operation (one
+undo step); a connector whose end is gone because of another device is hidden.
+
+**D106 — Drawings need sync protocol 5.** Two new entities, `drawings` and `drawing_elements`, in the personal
+workspace only (like `notes`); the server is deployed before an app that sends them (D58), and keeps serving 2–4.
+
+**D107 — Size limits and erased elements.** Checked by core before anything is stored, like D59: a title of at most
+500 characters, `geometry` at most 128 KiB, `text` at most 10 000 characters, at most 10 000 live elements per
+drawing. Erasing an element sets its `deleted` (undo clears it), so erasing and undoing sync like any edit; elements
+erased more than 7 days ago are purged when their drawing is opened, so the table does not grow forever. Purging a
+drawing purges its elements in the same transaction, each a purge record of its own.
+
+**D108 — Colours in drawings are palette roles, plus `ink`.** Strokes and text use `ink`, `pencil`, `blue`, `green`,
+`red` or `orange`; fills use the highlighter of a role (DESIGN.md → Palette roles in drawings), so a drawing follows
+the theme. The coloured inks are new tokens (`pen-*`, ≥ 4.5:1 on canvas and surface in both themes) because the
+highlighters are too light for strokes and `status-red` is too light for text. Exports (SVG, PNG) use the paper
+values.
+
+**D109 — Text is laid out by the UI, not by the browser's HTML.** Text inside shapes and on arrows is wrapped with
+`measureText` into SVG `<text>` / `<tspan>` lines instead of an HTML `foreignObject`, so an exported SVG or PNG looks
+like the screen.
+
+**D110 — Claude reads drawings as text and draws diagrams from nodes and edges.** `drawings_get` describes a drawing
+(each shape with its text and position, each arrow as "A → B: label", freehand strokes by count and extent);
+`drawings_diagram` takes nodes and edges and lays them out in layers (a small Sugiyama-style layout in core, no new
+crate), to the right of what the drawing already holds; text widths are estimated in Rust and the UI wraps the text
+when it draws. There is no tool that deletes a drawing for good (D60).
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

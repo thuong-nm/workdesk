@@ -31,6 +31,10 @@ colors:
   tint-pink: "#ffe1e4"         # card wash: "pink" column
   tint-orange: "#ffe8cc"       # card wash: "orange" column
   tint-red: "#ffdfd8"          # card wash: "red" column (Blocking); "pencil" columns keep plain surface cards
+  pen-blue: "#1d5fa6"           # drawings: blue ink (stroke, text) — ≥ 4.5:1 on canvas and surface
+  pen-green: "#2b7334"          # drawings: green ink
+  pen-red: "#b8382c"            # drawings: red ink (status-red is too light for text)
+  pen-orange: "#a8530f"         # drawings: orange ink
   status-red: "#d9483b"        # red ink: Blocking dot, destructive icon strokes — never body text
   danger: "#b3372b"            # error and destructive TEXT (darker red ink, ≥ 4.5:1)
   shadow: "#26221f"            # hard offset shadow colour (= ink in paper)
@@ -196,6 +200,7 @@ All values are paper-theme values. In code they exist only as CSS variables `--w
 | `highlight-pencil` | `#e4ded2` | badge swash for role `pencil` (graphite) | " |
 | `highlight-red` | `#ffb3a7` | badge swash for role `red` | " |
 | `tint-yellow / blue / green / pink / orange / red` | `#fff2c6` `#ddedfb` `#e2f3db` `#ffe1e4` `#ffe8cc` `#ffdfd8` | task card background in a column of that role (40 % of the highlighter on `surface`) | swashes, anything but cards |
+| `pen-blue / green / red / orange` | `#1d5fa6` `#2b7334` `#b8382c` `#a8530f` | strokes and text drawn in a drawing in role `blue` / `green` / `red` / `orange` (Drawings) | UI chrome |
 | `status-red` | `#d9483b` | Blocking dot, destructive icon strokes | text (3.98:1 on canvas) |
 | `danger` | `#b3372b` | error messages, "Delete" labels | fills |
 | `shadow` | `#26221f` | hard offset shadows | — |
@@ -217,6 +222,25 @@ Columns and task types store a palette **role**, never a colour. The UI maps it:
 
 Every dot also has a 1.5px `ink` outline, so even the pale yellow dot is visible on paper (non-text contrast
 comes from the outline, ≥ 14:1).
+
+### Palette roles in drawings
+
+Elements of a drawing (Drawings module) store roles too, so a drawing follows the theme like the board does:
+
+| Role | Stroke and text | Fill (shapes) |
+|---|---|---|
+| `ink` | `ink` | — |
+| `pencil` | `ink-muted` | `highlight-pencil` |
+| `blue` | `pen-blue` | `highlight-blue` |
+| `green` | `pen-green` | `highlight-green` |
+| `red` | `pen-red` | `highlight-red` |
+| `orange` | `pen-orange` | `highlight-orange` |
+| `yellow` | — | `highlight-yellow` |
+| `pink` | — | `highlight-pink` |
+
+The highlighter tool draws with the fill column (behind every other element, like a swash behind a word). A fill
+is the user's choice, so text in a colour other than `ink` over a fill is not contrast-checked; the default text
+colour is `ink`.
 
 ### Contrast (WCAG 2.x, computed by `scripts/check-contrast.mjs`, part of `pnpm lint`)
 
@@ -241,6 +265,8 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 | danger | canvas | 5.61 |
 | danger | surface | 5.91 |
 | danger | surface-sunken | 5.19 |
+| pen-blue / green / red / orange | canvas | 6.06 / 5.45 / 5.40 / 5.02 |
+| pen-blue / green / red / orange | surface | 6.38 / 5.73 / 5.67 / 5.28 |
 
 Card washes (`tint-*`) carry the card's title in `ink` (≥ 12.6) and its source in `ink-muted` (≥ 4.72); the
 script checks both for every wash.
@@ -266,6 +292,7 @@ computer). Values live in `src/styles/themes.css` under `[data-theme='night']`; 
 | `on-highlight` | `#ece5d8` | = ink: highlighters are deep tones, text on them stays light |
 | `highlight-yellow / blue / green / pink / orange / pencil / red` | `#7a5a0a` `#2d5079` `#31603a` `#763a50` `#76491b` `#4a443c` `#7a352c` | deep highlighter tones |
 | `tint-yellow / blue / green / pink / orange / red` | `#42361e` `#2e353e` `#303a2b` `#442f32` `#443322` `#462d27` | card washes: 30 % of the deep highlighter on night `surface` (26 % for yellow), the most that keeps `ink-muted` ≥ 4.5:1 |
+| `pen-blue / green / red / orange` | `#86b8f0` `#8fd096` `#ff8f80` `#f2a75e` | light inks: ≥ 6.4:1 on canvas and surface |
 | `status-red` | `#ee6b5b` | |
 | `danger` | `#ff9384` | |
 | `shadow` | `#050404` | hard shadows stay dark; the lifted surfaces make them visible |
@@ -529,6 +556,15 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   "Deleted fields (n)" list with **Restore**, which brings the field and its values back.
 - **Theme picker** (Settings → Appearance) — a radio group of three small boards drawn with the real tokens of each
   theme (System is split down the middle); the selected one gets an `ink` frame, the hard shadow and the label swash.
+- **Drawing canvas** (Drawings module) — an infinite sheet of `canvas` paper with the board's 20px dot grid (or
+  blank), laid out like a whiteboard: the tool bar floats at the top centre (a `surface` island, 2px ink border,
+  `sketch-2`, hard shadow; the active tool on a `highlight-yellow` swash), the properties of the selection or of the
+  active tool in an island on the left, zoom and undo / redo at the bottom left. Elements are SVG: shapes and arrows
+  drawn with rough.js from the element's stored `seed` (sloppiness 0 = clean lines, 1–2 = hand-drawn), freehand
+  strokes with perfect-freehand, text in `Patrick Hand` (hand), `Nunito` (normal) or `JetBrains Mono` (code). Colours
+  are palette roles (Colors → Palette roles in drawings). Selection: a dashed `ink` frame with square 8px `surface`
+  handles outlined in ink; connection points are small `ink` circles shown on hover. Exports (SVG / PNG) always use
+  the paper values.
 
 ## App icon
 

@@ -38,6 +38,11 @@
   --wd-color-tint-pink: #442f32;
   --wd-color-tint-orange: #443322;
   --wd-color-tint-red: #462d27;
+  /* Drawings: light inks on dark paper (≥ 6.4:1 on canvas and surface). */
+  --wd-color-pen-blue: #86b8f0;
+  --wd-color-pen-green: #8fd096;
+  --wd-color-pen-red: #ff8f80;
+  --wd-color-pen-orange: #f2a75e;
   --wd-color-status-red: #ee6b5b;
   --wd-color-danger: #ff9384;
   --wd-color-shadow: #050404;
