@@ -864,7 +864,8 @@ async fn an_account_without_a_session_stays_active_and_asks_to_sign_in_again() {
     let status = p.account_status().await;
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
-        json!({ "signedIn": true, "user": { "id": ADA, "email": "ada@example.com", "name": "" },
+        json!({ "signedIn": true,
+                "user": { "id": ADA, "email": "ada@example.com", "name": "", "avatar": "", "avatarCustom": false },
                 "serverUrl": env.url, "profile": "account", "rememberSignIn": false })
     );
     let sync = p.sync_status();
