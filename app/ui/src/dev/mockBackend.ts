@@ -11,12 +11,20 @@ import {
   SYNC_STATUS_EVENT,
   type AccountStatus,
   type AccountUser,
+  type AppliedChanges,
   type Color,
   type Column,
+  type Drawing,
+  type DrawingElement,
+  type DrawingFilter,
+  type DrawingPatch,
+  type ElementChanges,
+  type ElementInput,
   type Field,
   type FieldChanges,
   type Invitation,
   type FieldValue,
+  type NewDrawing,
   type NewField,
   type NewNote,
   type NewTask,
@@ -31,6 +39,8 @@ import {
   type ProjectInvite,
   type ProjectMember,
   type ProjectsState,
+  type SearchHit,
+  type SearchKind,
   type SignInResult,
   type SyncStatus,
   type Task,
@@ -375,6 +385,331 @@ const checkBody = (body: string) => {
   if (new TextEncoder().encode(body).length > NOTE_LIMIT) throw err('invalid', 'A note can hold up to 1 MB of text. Split it into smaller notes.');
 };
 
+// Drawings, as core (docs/ipc.md → Drawings): titles cleaned to one line, pinned first, `elementCount` = live
+// elements; `drawings_apply` writes whole elements, all or nothing, and erasing an element also erases the connectors
+// bound to it. Element ids are global: an element belongs to one drawing. One sample: two boxes joined by an arrow.
+type DrawingRow = Omit<Drawing, 'elementCount'>;
+interface ElementRow extends DrawingElement {
+  drawingId: string;
+}
+const UNTITLED_DRAWING = 'Untitled drawing';
+const DRAWING_TITLE_LIMIT = 500;
+const ELEMENT_TEXT_LIMIT = 10_000;
+const DRAWING_ELEMENT_LIMIT = 10_000;
+const ERASED_KEPT = 7 * DAY;
+const ELEMENT_KINDS = ['stroke', 'shape', 'connector', 'text'];
+const STROKE_TOOLS = ['pen', 'highlighter'];
+const INKS = ['ink', 'pencil', 'blue', 'green', 'red', 'orange'];
+const FILLS = ['pencil', 'blue', 'yellow', 'green', 'pink', 'orange', 'red'];
+let drawings: DrawingRow[] = [];
+let drawingElements: ElementRow[] = [];
+
+function seedDrawing() {
+  const t = now() - 3 * 60 * MIN;
+  const d: DrawingRow = { id: id('drawing'), title: 'Luồng đồng bộ', pinned: false, createdAt: t - 2 * DAY, updatedAt: t, deleted: false };
+  const element = (kind: DrawingElement['kind'], sortKey: string, x: Partial<ElementRow>): ElementRow => ({
+    id: id('el'), drawingId: d.id, kind, shape: '', sortKey, groupId: '', geometry: {}, style: {}, text: '', binding: {},
+    createdAt: t, updatedAt: t, deleted: false, ...x,
+  });
+  const box = (text: string, left: number, fill: string, sortKey: string) =>
+    element('shape', sortKey, { shape: 'rect', geometry: { x: left, y: 120, w: 200, h: 90, angle: 0 }, style: { stroke: 'ink', fill }, text });
+  const app = box('Ứng dụng\n(SQLite)', 80, 'blue', 'V');
+  const server = box('Máy chủ đồng bộ\n(PostgreSQL)', 440, 'green', 'W');
+  const arrow = element('connector', 'X', {
+    geometry: { points: [[280, 165], [440, 165]] },
+    style: { stroke: 'ink' },
+    text: 'đẩy / kéo',
+    binding: { from: { element: app.id, side: 'e' }, to: { element: server.id, side: 'w' }, route: 'straight' },
+  });
+  drawings.push(d);
+  drawingElements.push(app, server, arrow);
+}
+seedDrawing();
+
+const bySortKey = (x: { sortKey: string; id: string }, y: { sortKey: string; id: string }) =>
+  x.sortKey < y.sortKey ? -1 : x.sortKey > y.sortKey ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0;
+/** A drawing's live elements, bottom first. */
+const liveElements = (drawingId: string): DrawingElement[] =>
+  drawingElements
+    .filter((e) => e.drawingId === drawingId && !e.deleted)
+    .sort(bySortKey)
+    .map(({ drawingId: _drawingId, ...e }) => e);
+/** What search reads besides the title: the text of the live elements, a line each. */
+const drawingText = (drawingId: string) =>
+  liveElements(drawingId)
+    .map((e) => e.text)
+    .filter(Boolean)
+    .join('\n');
+const drawingView = (d: DrawingRow): Drawing => ({
+  ...d,
+  elementCount: drawingElements.filter((e) => e.drawingId === d.id && !e.deleted).length,
+});
+/** Live drawings: pinned first, then most recently changed. */
+const liveDrawings = () =>
+  drawings.filter((d) => !d.deleted).sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.updatedAt - x.updatedAt || (x.id < y.id ? -1 : 1));
+/** By id (the trash included) or exact title (case-insensitive, live drawings only). */
+const findDrawing = (key: string): DrawingRow => {
+  const k = String(key ?? '').trim();
+  const byId = drawings.find((d) => d.id === k);
+  if (byId) return byId;
+  const live = liveDrawings();
+  const matches = live.filter((d) => d.title.toLowerCase() === k.toLowerCase());
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    throw err('ambiguous', `"${k}" matches ${matches.length} drawings: ${matches.map((d) => `"${d.title}" (${d.id})`).join('; ')}. Use the id instead.`);
+  }
+  const titles = live.slice(0, 20).map((d) => d.title);
+  throw err('not_found', `Drawing "${k}" not found.${titles.length ? ` Valid drawings: ${titles.join(', ')}.` : ''}`);
+};
+/** One line: control characters to spaces, runs of spaces collapsed, trimmed ("" when nothing is left). */
+const cleanDrawingTitle = (title: string | undefined): string => {
+  const v = (title ?? '').normalize('NFC').replace(/\p{Cc}/gu, ' ').split(/\s+/).filter(Boolean).join(' ');
+  if ([...v].length > DRAWING_TITLE_LIMIT) {
+    throw err('invalid', `Drawing titles can be at most ${DRAWING_TITLE_LIMIT} characters; write the rest on the drawing itself.`);
+  }
+  return v;
+};
+const dropDrawings = (ids: string[]) => {
+  drawings = drawings.filter((d) => !ids.includes(d.id));
+  drawingElements = drawingElements.filter((e) => !ids.includes(e.drawingId));
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isCoordinate = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 10_000_000;
+const checkElementId = (v: unknown, what: string): string => {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(v)) {
+    throw err('invalid', `"${v}" is not a valid ${what} id: use 1 to 64 letters, digits, '-' or '_' (a UUID).`);
+  }
+  return v;
+};
+const checkPoints = (points: unknown, min: number, what: string) => {
+  if (!Array.isArray(points) || points.length < min) throw err('invalid', `${what} needs at least ${min} point(s): "points": [[x, y], …].`);
+  if (points.some((p) => !Array.isArray(p) || p.length < 2 || p.length > 3 || !p.every(isCoordinate))) {
+    throw err('invalid', `Each point of ${what} is [x, y] or [x, y, pressure].`);
+  }
+};
+const checkEnd = (end: unknown, which: string): string | null => {
+  if (!isRecord(end)) throw err('invalid', `A connector's binding needs "${which}": {"element": id} or {"point": [x, y]}.`);
+  if (end.element !== undefined) {
+    if (end.side !== undefined && !['n', 'e', 's', 'w', 'auto'].includes(end.side as string)) {
+      throw err('invalid', `"${which}.side" is one of n, e, s, w, auto.`);
+    }
+    return checkElementId(end.element, 'element');
+  }
+  if (!Array.isArray(end.point) || end.point.length !== 2 || !end.point.every(isCoordinate)) {
+    throw err('invalid', `A connector's "${which}" is {"element": id} or {"point": [x, y]}.`);
+  }
+  return null;
+};
+/** An element's text as stored: line endings `\n`, other control characters except tab dropped. */
+const cleanElementText = (text: string) =>
+  [...text.replace(/\r\n?/g, '\n')].filter((c) => c === '\n' || c === '\t' || (c >= ' ' && c !== '\u007f')).join('');
+/** The element as stored (defaults filled in) and the elements its binding names; rejects what core rejects. */
+function checkElement(input: ElementInput): { el: ElementInput; bound: string[] } {
+  const el: ElementInput = {
+    id: checkElementId(input.id, 'element'),
+    kind: input.kind,
+    shape: (input.shape ?? '').trim(),
+    sortKey: input.sortKey,
+    groupId: input.groupId ?? '',
+    geometry: input.geometry ?? {},
+    style: input.style ?? {},
+    text: cleanElementText(input.text ?? ''),
+    binding: input.binding ?? {},
+    deleted: !!input.deleted,
+  };
+  if (!ELEMENT_KINDS.includes(el.kind)) throw err('invalid', `"${el.kind}" is not an element kind. Use one of: ${ELEMENT_KINDS.join(', ')}.`);
+  // Which outlines exist is core's list (`drawings::SHAPES`); the preview only asks for one. Spelling the list here
+  // would trip the design lint, which reads one of the names as a Tailwind radius class.
+  if (el.kind === 'shape' && !el.shape) throw err('invalid', 'A shape needs its outline ("rect", "ellipse", …).');
+  if (el.kind === 'stroke' && !STROKE_TOOLS.includes(el.shape)) {
+    throw err('invalid', `A stroke is drawn with one of: ${STROKE_TOOLS.join(', ')} (not "${el.shape}").`);
+  }
+  if ((el.kind === 'connector' || el.kind === 'text') && el.shape) throw err('invalid', `A ${el.kind} has no shape; send "".`);
+  if (typeof el.sortKey !== 'string' || !/^[0-9A-Za-z]+$/.test(el.sortKey) || el.sortKey.endsWith('0')) {
+    throw err('invalid', `"${el.sortKey}" is not a valid sort key (base-62, no trailing 0).`);
+  }
+  if (el.groupId) checkElementId(el.groupId, 'group');
+  const g = el.geometry;
+  if (!isRecord(g)) throw err('invalid', "An element's geometry must be a JSON object.");
+  if (el.kind === 'shape' || el.kind === 'text') {
+    if (!['x', 'y', 'w', 'h'].every((k) => isCoordinate(g[k]))) throw err('invalid', `A ${el.kind} needs "x", "y", "w" and "h" in its geometry.`);
+    if ((g.w as number) < 0 || (g.h as number) < 0) throw err('invalid', "A width or height can't be negative.");
+  } else {
+    checkPoints(g.points, el.kind === 'connector' ? 2 : 1, `A ${el.kind}`);
+  }
+  if (JSON.stringify(g).length > 128 * 1024) {
+    throw err('invalid', `This ${el.kind} is too big to save (its shape takes over 128 KB). Draw it as several strokes.`);
+  }
+  const s = el.style;
+  if (!isRecord(s)) throw err('invalid', "An element's style must be a JSON object.");
+  if (s.stroke != null && !INKS.includes(s.stroke as string)) throw err('invalid', `"${s.stroke}" is not a stroke colour of a drawing. Use one of: ${INKS.join(', ')}.`);
+  if (s.fill != null && s.fill !== 'none' && !FILLS.includes(s.fill as string)) {
+    throw err('invalid', `"${s.fill}" is not a fill colour of a drawing. Use one of: ${FILLS.join(', ')}, none.`);
+  }
+  const b = el.binding;
+  if (!isRecord(b)) throw err('invalid', "An element's binding must be a JSON object.");
+  const bound: string[] = [];
+  if (el.kind !== 'connector') {
+    if (Object.keys(b).length) throw err('invalid', `Only connectors have a binding; a ${el.kind} has {}.`);
+  } else {
+    for (const which of ['from', 'to']) {
+      const target = checkEnd(b[which], which);
+      if (target) bound.push(target);
+    }
+    if (b.route !== undefined && b.route !== 'straight' && b.route !== 'elbow') throw err('invalid', 'A connector\'s "route" is "straight" or "elbow".');
+    if (bound.includes(el.id)) throw err('invalid', "A connector can't be bound to itself.");
+  }
+  if ([...el.text].length > ELEMENT_TEXT_LIMIT) throw err('invalid', `An element's text can be at most ${ELEMENT_TEXT_LIMIT} characters.`);
+  return { el, bound };
+}
+
+/** `drawings_apply`: one change, all or nothing; a drawing in the trash can't be changed. */
+function applyElements(key: string, changes: ElementChanges): AppliedChanges {
+  const checked = (changes.upserts ?? []).map(checkElement);
+  const inChange = new Set<string>();
+  for (const { el } of checked) {
+    if (inChange.has(el.id)) throw err('invalid', `Element ${el.id} appears twice in one change.`);
+    inChange.add(el.id);
+  }
+  const d = findDrawing(key);
+  if (d.deleted) throw err('invalid', `"${d.title}" is in the trash. Restore it before drawing on it.`);
+  // Work on a copy, kept only when the whole change is valid.
+  const staged = new Map(drawingElements.map((e) => [e.id, e]));
+  const t = now();
+  const stored = (e: ElementInput) => JSON.stringify([e.shape, e.sortKey, e.groupId, e.geometry, e.style, e.text, e.binding, e.deleted]);
+  for (const { el, bound } of checked) {
+    const old = staged.get(el.id);
+    if (old && old.drawingId !== d.id) throw err('invalid', `Element ${el.id} belongs to another drawing; give a new element a new id.`);
+    if (old && old.kind !== el.kind) {
+      throw err('invalid', `Element ${el.id} is a ${old.kind}; an element's kind never changes (erase it and draw a new one).`);
+    }
+    for (const target of bound) {
+      if (!inChange.has(target) && staged.get(target)?.drawingId !== d.id) {
+        throw err('invalid', `Connector ${el.id} is bound to ${target}, which is not an element of this drawing.`);
+      }
+    }
+    // An element written as it already is keeps its updatedAt.
+    if (!old || stored(old) !== stored(el)) staged.set(el.id, { ...el, drawingId: d.id, createdAt: old?.createdAt ?? t, updatedAt: t });
+  }
+  const erased: string[] = [];
+  for (const eid of changes.erase ?? []) {
+    checkElementId(eid, 'element');
+    if (staged.get(eid)?.drawingId !== d.id) throw err('not_found', `Element "${eid}" not found. Valid elements: an id from drawings_get.`);
+    if (!erased.includes(eid)) erased.push(eid);
+  }
+  if (erased.length) {
+    // The live connectors bound to an element asked for go too (once: not the connectors bound to those).
+    const targets = new Set(erased);
+    for (const e of staged.values()) {
+      if (e.drawingId !== d.id || e.kind !== 'connector' || e.deleted || targets.has(e.id)) continue;
+      const ends = [e.binding.from, e.binding.to].map((end) => (isRecord(end) ? end.element : undefined));
+      if (ends.some((x) => typeof x === 'string' && targets.has(x))) erased.push(e.id);
+    }
+    for (const eid of erased) {
+      const e = staged.get(eid)!;
+      if (!e.deleted) staged.set(eid, { ...e, deleted: true, updatedAt: t });
+    }
+  }
+  const live = [...staged.values()].filter((e) => e.drawingId === d.id && !e.deleted).length;
+  if (live > DRAWING_ELEMENT_LIMIT) {
+    throw err('invalid', `A drawing can hold at most ${DRAWING_ELEMENT_LIMIT} elements. Start a new drawing for the rest.`);
+  }
+  drawingElements = [...staged.values()];
+  if (checked.length || erased.length) d.updatedAt = t;
+  return { drawing: drawingView(d), erased };
+}
+
+/** `search` hits of kind 'drawing', with their rank (0: every word in the title), as core. */
+function searchDrawings(text: string): { rank: number; hit: SearchHit }[] {
+  const terms = fold(text).split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  return liveDrawings().flatMap((d) => {
+    const body = drawingText(d.id);
+    const [title, folded] = [fold(d.title), fold(body)];
+    if (!terms.every((w) => title.includes(w) || folded.includes(w))) return [];
+    const at = terms.map((w) => folded.indexOf(w)).find((i) => i >= 0);
+    let snippet: string | null = null;
+    if (at !== undefined) {
+      // ~100 characters around the first word found in the text (from the start when folding changed the length).
+      const start = Math.max(0, (body.length === folded.length ? at : 0) - 40);
+      const end = Math.min(body.length, start + 100);
+      snippet = `${start > 0 ? '…' : ''}${body.slice(start, end).split(/\s+/).filter(Boolean).join(' ')}${end < body.length ? '…' : ''}`;
+    }
+    const hit: SearchHit = { kind: 'drawing', id: d.id, title: d.title, container: null, snippet };
+    return [{ rank: terms.every((w) => title.includes(w)) ? 0 : 1, hit }];
+  });
+}
+
+function handleDrawings(cmd: string, a: Args): unknown {
+  switch (cmd) {
+    case 'drawings_list': {
+      const f = (a.filter ?? {}) as DrawingFilter;
+      const words = fold(f.text ?? '').split(/\s+/).filter(Boolean);
+      const hits = liveDrawings().filter((d) => words.every((w) => fold(`${d.title}\n${drawingText(d.id)}`).includes(w)));
+      return (f.limit !== undefined ? hits.slice(0, f.limit) : hits).map(drawingView);
+    }
+    case 'drawings_get': {
+      const d = findDrawing(a.drawing);
+      return { drawing: drawingView(d), elements: liveElements(d.id) };
+    }
+    case 'drawings_open': {
+      const d = findDrawing(a.drawing);
+      const before = now() - ERASED_KEPT;
+      drawingElements = drawingElements.filter((e) => !(e.drawingId === d.id && e.deleted && e.updatedAt < before));
+      return { drawing: drawingView(d), elements: liveElements(d.id) };
+    }
+    case 'drawings_create': {
+      const input = (a.input ?? {}) as NewDrawing;
+      const t = now();
+      const d: DrawingRow = {
+        id: id('drawing'), title: cleanDrawingTitle(input.title) || UNTITLED_DRAWING, pinned: !!input.pinned, createdAt: t, updatedAt: t, deleted: false,
+      };
+      drawings.push(d);
+      return drawingView(d);
+    }
+    case 'drawings_update': {
+      const d = findDrawing(a.drawing);
+      const p = (a.patch ?? {}) as DrawingPatch;
+      const title = p.title !== undefined ? cleanDrawingTitle(p.title) : d.title;
+      if (!title) throw err('invalid', 'A drawing needs a title.');
+      // Pinning alone does not move updatedAt.
+      if (title !== d.title) Object.assign(d, { title, updatedAt: now() });
+      if (p.pinned !== undefined) d.pinned = p.pinned;
+      return drawingView(d);
+    }
+    case 'drawings_delete':
+    case 'drawings_restore': {
+      const d = findDrawing(a.drawing);
+      const trashed = cmd === 'drawings_delete';
+      if (d.deleted !== trashed) Object.assign(d, { deleted: trashed, updatedAt: now() });
+      return drawingView(d);
+    }
+    case 'drawings_purge': {
+      const d = findDrawing(a.drawing);
+      if (!d.deleted) throw err('invalid', `"${d.title}" is not in the trash. Delete it first; only drawings in the trash can be deleted for good.`);
+      dropDrawings([d.id]);
+      return null;
+    }
+    case 'drawings_list_trash':
+      return drawings
+        .filter((d) => d.deleted)
+        .sort((x, y) => y.updatedAt - x.updatedAt || (x.id < y.id ? -1 : 1))
+        .map(drawingView);
+    case 'drawings_empty_trash': {
+      const ids = drawings.filter((d) => d.deleted).map((d) => d.id);
+      dropDrawings(ids);
+      return ids.length;
+    }
+    case 'drawings_apply':
+      return applyElements(a.drawing, (a.changes ?? {}) as ElementChanges);
+    case 'drawings_export':
+      throw err('invalid', 'Files need the desktop app.');
+    default:
+      throw err('invalid', `Mock backend: unknown command ${cmd}`);
+  }
+}
+
 const view = (r: Row): Task => {
   const t = types.find((x) => x.id === r.typeId);
   const { assigneeIds, ...rest } = r;
@@ -468,11 +803,14 @@ function handleAccount(cmd: string, a: Args): unknown {
         const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
         const timer = setTimeout(() => {
           signInWait = null;
-          if (!account.known && (rows.length > 0 || notes.length > 0)) {
+          const liveDrawingCount = liveDrawings().length;
+          if (!account.known && (rows.length > 0 || notes.length > 0 || liveDrawingCount > 0)) {
             resolve({
               kind: 'askImport',
               user,
-              localSummary: { tasks: rows.length, notes: notes.length, columns: columns.length, types: types.length, people: people.length },
+              localSummary: {
+                tasks: rows.length, notes: notes.length, drawings: liveDrawingCount, columns: columns.length, types: types.length, people: people.length,
+              },
             });
           } else {
             account.known = true;
@@ -953,6 +1291,7 @@ function dueTasks(today: string, until: string) {
 function handle(cmd: string, a: Args): unknown {
   if (cmd.startsWith('account_') || cmd.startsWith('sync_')) return handleAccount(cmd, a);
   if (cmd.startsWith('projects_')) return handleProjects(cmd, a);
+  if (cmd.startsWith('drawings_')) return handleDrawings(cmd, a);
   if (cmd === 'board_move_task_to_project') return moveTaskToProject(a.task, a.project, a.from);
   if (cmd === 'board_list_trash_all') return trashAll();
   if (cmd === 'board_list_field_trash_all') return fieldTrashAll();
@@ -1264,8 +1603,15 @@ function handle(cmd: string, a: Args): unknown {
       u.deleted = false;
       return updateView(u);
     }
-    case 'search':
-      return [];
+    case 'search': {
+      // The preview finds drawings only; tasks and notes are not searched here.
+      const q = a.query as { text: string; kinds?: SearchKind[]; limit?: number };
+      if (q.kinds?.length && !q.kinds.includes('drawing')) return [];
+      return searchDrawings(q.text)
+        .sort((x, y) => x.rank - y.rank)
+        .slice(0, q.limit ?? 50)
+        .map((h) => h.hit);
+    }
     case 'settings_get':
       return settings.get(a.key) ?? null;
     case 'settings_set':
@@ -1313,13 +1659,15 @@ if (scenario === 'empty') {
   rows.length = 0;
   notes.length = 0;
   noteTrash.length = 0;
+  drawings = [];
+  drawingElements = [];
 }
 
 export function installMockBackend() {
   mockIPC(
     async (cmd, payload) => {
       if (scenario === 'slow') await new Promise((r) => setTimeout(r, 4000));
-      if (scenario === 'error' && (cmd.startsWith('board_list') || cmd.startsWith('notes_list'))) {
+      if (scenario === 'error' && (cmd.startsWith('board_list') || cmd.startsWith('notes_list') || cmd.startsWith('drawings_list'))) {
         throw err('storage', 'The database file is locked by another program. Close it and try again.');
       }
       // Copy results so the UI never shares objects with the "database".

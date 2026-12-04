@@ -27,8 +27,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
-# Open / save dialogs (notes import and export).
+# Open / save dialogs (notes import and export, drawings export).
 tauri-plugin-dialog = "~2.9"
+# Drawings export: the UI sends a PNG as base64 text (same version as workdesk-core's).
+base64 = "0.23"
 tauri-plugin-updater = "2"
 # `workdesk://project/<id>` links (DECISIONS D101): registered by the installers (and at start on Linux, for the
 # AppImage); on Windows and Linux a link starts a second process, which single-instance hands to the running one.
