@@ -17,6 +17,12 @@
 //! copy it holds goes away. Its pushes may only change those tasks (never delete them) and create tasks assigned to
 //! it; anything else is `rejected` or `refused` ([`developer_may_write`]). A version-3 request of a developer gets
 //! `426`.
+//!
+//! Some keys are the server's to decide, whoever pushes (no protocol bump: new keys and outcomes every version
+//! already handles): a task's `number` ([`crate::numbers`]), and in a project a task's `assignees`, which keep only
+//! the project's live people, while a person the server does not hold is refused ([`crate::projects`]). A change the
+//! server makes carries a server stamp ([`Version::server_set`]), so the push is answered `merged` (version 2:
+//! `rejected`) and the client takes the server's value.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -32,6 +38,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
 use crate::merge::{is_valid_field_stamp, merge, stamp, won_everything, Fields, Version, DELETED};
+use crate::numbers;
 use crate::projects::{self, Role};
 use crate::protocol::{ClientProtocol, FIELDS_SINCE, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
@@ -123,8 +130,12 @@ pub const FORBIDDEN: &str = "forbidden";
 /// `reason` of a refused record (version 4): the record belongs to a task the developer can't see; the client removes
 /// its copy.
 pub const NOT_VISIBLE: &str = "not_visible";
-/// Tasks: what a developer sees depends on their `assignees`.
+/// Tasks: what a developer sees depends on their `assignees`; the server numbers them ([`crate::numbers`]).
 pub const BOARD_TASKS: &str = "board_tasks";
+/// A task's `data` key holding its people's ids, in order.
+pub const ASSIGNEES: &str = "assignees";
+/// People: in a project, only the server adds them (its members' people, [`crate::projects`]).
+pub const PEOPLE: &str = "people";
 /// The entities that belong to one task (`data.task_id`), visible with it.
 pub const TASK_CHILDREN: [&str; 2] = ["board_task_updates", "board_field_values"];
 
@@ -491,7 +502,7 @@ fn parse_fields(
 /// Where records live: the caller's personal workspace (`records`, keyed by the user id) or a project
 /// (`project_records`, keyed by the project id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Stream {
+pub(crate) enum Stream {
     Personal(Uuid),
     Project(Uuid),
 }
@@ -500,6 +511,8 @@ enum Stream {
 struct Statements {
     /// The stored versions of `($2[i], $3[i])` pairs.
     select: &'static str,
+    /// The stored versions of every record of the entity `$2`.
+    select_entity: &'static str,
     /// Stores a version with a new `server_seq`; returns it.
     upsert: &'static str,
     /// A pull page, see [`PULL_PAGE_BYTES`].
@@ -513,6 +526,10 @@ macro_rules! statements {
                 "SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted, ",
                 "device_id, server_seq, updated_at FROM ", $table, " WHERE ", $key, " = $1 ",
                 "AND (entity, id) IN (SELECT e, i FROM unnest($2::text[], $3::text[]) AS t (e, i))"
+            ),
+            select_entity: concat!(
+                "SELECT entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, version, hlc, deleted, ",
+                "device_id, server_seq, updated_at FROM ", $table, " WHERE ", $key, " = $1 AND entity = $2"
             ),
             upsert: concat!(
                 "INSERT INTO ", $table, " (", $key, ", entity, id, workspace_id, data, field_hlcs, field_hlcs_stamp, ",
@@ -666,7 +683,7 @@ async fn task_visible(
 
 /// After a task's `assignees` changed: its updates and field values get new sequence numbers, so a developer who now
 /// sees the task pulls them (one who no longer does gets them as hidden records).
-async fn resequence_children(
+pub(crate) async fn resequence_children(
     conn: &mut PgConnection,
     project_id: Uuid,
     task_id: &str,
@@ -684,7 +701,8 @@ async fn resequence_children(
 }
 
 impl Stream {
-    fn key(self) -> Uuid {
+    /// The user id of a personal stream, the project id of a project.
+    pub(crate) fn key(self) -> Uuid {
         match self {
             Stream::Personal(user_id) => user_id,
             Stream::Project(project_id) => project_id,
@@ -705,13 +723,13 @@ pub const PULL_PAGE_BYTES: i64 = 4 * 1024 * 1024;
 
 /// A stored record, its field stamps complete.
 #[derive(Debug, Clone)]
-struct Stored {
-    entity: String,
-    id: String,
-    workspace_id: String,
-    version: Version,
-    server_seq: i64,
-    updated_at: i64,
+pub(crate) struct Stored {
+    pub(crate) entity: String,
+    pub(crate) id: String,
+    pub(crate) workspace_id: String,
+    pub(crate) version: Version,
+    pub(crate) server_seq: i64,
+    pub(crate) updated_at: i64,
 }
 
 impl Stored {
@@ -797,11 +815,58 @@ async fn load_stored(
     Ok(stored)
 }
 
+/// The stored version of one record of `stream`.
+pub(crate) async fn load_one(
+    conn: &mut PgConnection,
+    stream: Stream,
+    entity: &str,
+    id: &str,
+) -> Result<Option<Stored>, sqlx::Error> {
+    let mut wanted = HashMap::new();
+    wanted.insert(stream, vec![(entity.to_string(), id.to_string())]);
+    Ok(load_stored(conn, &wanted)
+        .await?
+        .remove(&(stream, entity.to_string(), id.to_string())))
+}
+
+/// The stored versions of every record of `entity` in `stream` (purges included).
+pub(crate) async fn load_entity(
+    conn: &mut PgConnection,
+    stream: Stream,
+    entity: &str,
+) -> Result<Vec<Stored>, sqlx::Error> {
+    let rows = sqlx::query(stream.statements().select_entity)
+        .bind(stream.key())
+        .bind(entity)
+        .fetch_all(conn)
+        .await?;
+    rows.iter().map(Stored::from_row).collect()
+}
+
 /// Stores `result` as the new version of `rec`'s record with a new `server_seq`, which it returns.
 async fn store(
     conn: &mut PgConnection,
     stream: Stream,
     rec: &PushRecord,
+    result: &Version,
+    now_ms: i64,
+) -> Result<i64, sqlx::Error> {
+    store_version(
+        conn,
+        stream,
+        (&rec.entity, &rec.id, &rec.workspace_id),
+        result,
+        now_ms,
+    )
+    .await
+}
+
+/// Stores `result` as the new version of the record `(entity, id, workspace_id)` of `stream` with a new `server_seq`,
+/// which it returns. The stream must be locked, so that its sequence numbers become visible in order.
+pub(crate) async fn store_version(
+    conn: &mut PgConnection,
+    stream: Stream,
+    (entity, id, workspace_id): (&str, &str, &str),
     result: &Version,
     now_ms: i64,
 ) -> Result<i64, sqlx::Error> {
@@ -814,9 +879,9 @@ async fn store(
     );
     sqlx::query_scalar(stream.statements().upsert)
         .bind(stream.key())
-        .bind(&rec.entity)
-        .bind(&rec.id)
-        .bind(&rec.workspace_id)
+        .bind(entity)
+        .bind(id)
+        .bind(workspace_id)
         .bind(result.data.clone().map(Value::Object))
         .bind(fields)
         .bind(result.stamp())
@@ -935,6 +1000,23 @@ pub async fn push(
             continue;
         }
 
+        // A project's people are its members' people, which only the server adds ([`projects::ensure_member_person`]):
+        // a person it does not hold (or holds purged) is refused, whoever pushes it.
+        if matches!(stream, Stream::Project(_))
+            && rec.entity == PEOPLE
+            && current.is_none_or(|c| c.version.data.is_none())
+        {
+            if let Some(refused) = response.refused.as_mut() {
+                refused.push(Refused {
+                    entity: rec.entity,
+                    id: rec.id,
+                    workspace_id: rec.workspace_id,
+                    reason: FORBIDDEN,
+                });
+            }
+            continue;
+        }
+
         if let (Some(Role::Developer), Stream::Project(project_id)) = (role, stream) {
             let person = projects::member_person_id(project_id, auth.user_id).to_string();
             let tasks_visible = if TASK_CHILDREN.contains(&rec.entity.as_str()) {
@@ -993,10 +1075,18 @@ pub async fn push(
         }
 
         let pushed = rec.to_version();
-        let result = match current {
+        let mut result = match current {
             None => pushed.clone(),
             Some(current) => merge(&current.version, &pushed),
         };
+        // What the server decides of a task: its number, and in a project its assignees (members only). A change of
+        // either carries a server stamp, so the push is `merged` and the client takes the server's value.
+        if rec.entity == BOARD_TASKS && result.data.is_some() {
+            numbers::settle(&mut tx, stream, &rec.id, &mut result).await?;
+            if let Stream::Project(project_id) = stream {
+                projects::keep_live_assignees(&mut tx, project_id, &mut result).await?;
+            }
+        }
         let unchanged = current.filter(|c| c.version == result).cloned();
         let now = match unchanged {
             Some(same) => same,
@@ -1004,7 +1094,7 @@ pub async fn push(
                 let server_seq = store(&mut tx, stream, &rec, &result, now_ms).await?;
                 if let (Stream::Project(project_id), Some(before)) = (stream, current) {
                     let assignees =
-                        |v: &Version| v.data.as_ref().and_then(|d| d.get("assignees")).cloned();
+                        |v: &Version| v.data.as_ref().and_then(|d| d.get(ASSIGNEES)).cloned();
                     if rec.entity == BOARD_TASKS && assignees(&before.version) != assignees(&result)
                     {
                         resequence_children(&mut tx, project_id, &rec.id).await?;

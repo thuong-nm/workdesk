@@ -172,6 +172,8 @@ async fn start(
     let pool = connect_and_migrate(&config.database_url, config.database_max_connections)
         .await
         .unwrap_or_else(|err| panic!("test server: {err}"));
+    // What the binary does at start, so a restarted test server is like a restarted one.
+    crate::prepare_data(&pool).await;
     let mut state = AppState::new(config, pool);
     if let Some(mailer) = mailer {
         state.mailer = Some(std::sync::Arc::new(mailer));
@@ -216,6 +218,10 @@ struct FakeGoogleState {
     claims: Value,
     /// Authorization codes issued and not yet redeemed.
     codes: HashMap<String, IssuedCode>,
+    /// The picture served for every picture URL (content type, bytes); `None` = `404`.
+    picture: Option<(String, Vec<u8>)>,
+    /// The path and query of every picture request, in order.
+    picture_requests: Vec<String>,
 }
 
 type Shared = Arc<Mutex<FakeGoogleState>>;
@@ -232,6 +238,10 @@ fn lock(state: &Shared) -> std::sync::MutexGuard<'_, FakeGoogleState> {
 /// - `POST /token` checks the client credentials, the code, the PKCE verifier and the redirect URI, and returns an
 ///   (unsigned) ID token with the claims set by [`FakeGoogle::set_user`] / [`FakeGoogle::set_claims`]; `iss`, `aud`,
 ///   `iat`, `exp` and `nonce` default to valid values unless the claims give them (`null` removes one).
+/// - `GET /pictures/…` plays Google's picture host: [`FakeGoogle::config`] makes the server fetch an account picture
+///   `https://<x>.googleusercontent.com/<path>` (a `picture` claim, see [`FakeGoogle::set_claims`]) from
+///   `/pictures/<path>` here, which serves the picture set by [`FakeGoogle::set_picture`] (`404` before) and records
+///   the request ([`FakeGoogle::picture_requests`]).
 pub struct FakeGoogle {
     /// `http://127.0.0.1:<port>`.
     pub base_url: String,
@@ -340,6 +350,23 @@ impl FakeGoogle {
             .into_response()
         }
 
+        async fn picture(State(st): State<Shared>, uri: axum::http::Uri) -> Response {
+            let mut st = lock(&st);
+            let requested = uri
+                .path_and_query()
+                .map(|p| p.as_str().to_string())
+                .unwrap_or_default();
+            st.picture_requests.push(requested);
+            match &st.picture {
+                Some((content_type, bytes)) => (
+                    [(axum::http::header::CONTENT_TYPE, content_type.clone())],
+                    bytes.clone(),
+                )
+                    .into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+
         let state: Shared = Arc::default();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -350,6 +377,7 @@ impl FakeGoogle {
         let app = axum::Router::new()
             .route("/auth", get(auth))
             .route("/token", post(token))
+            .route("/pictures/{*path}", get(picture))
             .with_state(state.clone());
         let (tx, rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
@@ -376,7 +404,18 @@ impl FakeGoogle {
             auth_url: format!("{}/auth", self.base_url),
             token_url: format!("{}/token", self.base_url),
             issuers: GOOGLE_ISSUERS.iter().map(|s| s.to_string()).collect(),
+            picture_fetch_base: Some(format!("{}/pictures", self.base_url)),
         }
+    }
+
+    /// The picture served for every account picture from now on (e.g. `("image/png", <PNG bytes>)`).
+    pub fn set_picture(&self, content_type: &str, bytes: Vec<u8>) {
+        lock(&self.state).picture = Some((content_type.to_string(), bytes));
+    }
+
+    /// The path and query of every picture request so far, e.g. `/pictures/a/ACg8oc=s96-c`.
+    pub fn picture_requests(&self) -> Vec<String> {
+        lock(&self.state).picture_requests.clone()
     }
 
     /// The Google account (verified email) that signs in next.

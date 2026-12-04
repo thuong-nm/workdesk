@@ -411,7 +411,13 @@ async fn managers_change_everything_but_the_project_itself() {
             ],
         )
         .await;
-    assert_eq!(outcome(&answer, "accepted").len(), 4, "{answer}");
+    assert_eq!(outcome(&answer, "accepted").len(), 3, "{answer}");
+    // A project's people are its members' people, which only the server adds (people.rs).
+    assert_eq!(
+        answer["refused"],
+        json!([{ "entity": "people", "id": "pp", "workspace_id": p, "reason": "forbidden" }]),
+        "{answer}"
+    );
     let (records, _) = pull_from(&api, &manager, &p, 0).await;
     assert!(records.iter().all(|r| r.get("hidden").is_none()));
 }

@@ -128,7 +128,10 @@ async fn full_sign_in_flow() {
     assert_ne!(user_id, workspace_id);
     let created_at = user["created_at"].as_i64().expect("created_at ms");
     assert!((chrono::Utc::now().timestamp_millis() - created_at).abs() < 60_000);
-    assert_eq!(user.as_object().map(|o| o.len()), Some(5), "{user}");
+    // No picture claim: no avatar (avatars.rs).
+    assert_eq!(user["avatar"], "");
+    assert_eq!(user["avatar_custom"], false);
+    assert_eq!(user.as_object().map(|o| o.len()), Some(7), "{user}");
     assert_eq!(tokens["expires_in"], 900);
     assert_eq!(tokens["refresh_token"].as_str().map(str::len), Some(43));
     let session = Session::from_tokens(tokens);

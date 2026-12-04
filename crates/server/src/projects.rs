@@ -15,8 +15,13 @@
 //! change every record but the project's own; developers (`project_members.developer`), who see and change only the
 //! tasks assigned to their member person ([`member_person_id`], see [`crate::sync`]). A version-3 request sees
 //! `editor` for both.
+//!
+//! A project's people are its members' people, written by the server only: a person a client pushes is refused, a
+//! task keeps only the project's live people in its `assignees` ([`keep_live_assignees`]), and the free-text people
+//! clients created before are deleted at start ([`remove_free_people`]). A member person shows the account's avatar
+//! ([`crate::avatar`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -36,7 +41,10 @@ use crate::merge::{stamp, Version};
 use crate::oauth::normalize_email;
 use crate::protocol::{ClientProtocol, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
-use crate::sync::{parse_workspace_id, WORKSPACES};
+use crate::sync::{
+    load_entity, parse_workspace_id, resequence_children, store_version, Stored, Stream, ASSIGNEES,
+    BOARD_TASKS, PEOPLE, WORKSPACES,
+};
 
 /// Projects one account may own.
 pub const MAX_OWNED_PROJECTS: i64 = 100;
@@ -264,7 +272,10 @@ fn project_in_path(id: &str) -> Result<Uuid, ApiError> {
 
 /// Locks the project's row until the transaction ends (pushes to it and changes of its members are serialized);
 /// `false` when there is no such project.
-async fn lock_project(conn: &mut PgConnection, project_id: Uuid) -> Result<bool, sqlx::Error> {
+pub(crate) async fn lock_project(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<bool, sqlx::Error> {
     Ok(
         sqlx::query("SELECT 1 FROM projects WHERE id = $1 FOR NO KEY UPDATE")
             .bind(project_id)
@@ -412,8 +423,8 @@ async fn store_server_record(
 
 /// Stores the member's person ([`member_person_id`]) unless the project already has that record (also a deleted or
 /// purged one: a person someone removed stays removed). Its name is the account's name, else its address; when a live
-/// person of the project already has that name, "Name (address)", so names still tell people apart. The project must
-/// be locked.
+/// person of the project already has that name, "Name (address)", so names still tell people apart. Its `avatar` is
+/// the account's ([`crate::avatar`]). The project must be locked.
 pub(crate) async fn ensure_member_person(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -430,11 +441,13 @@ pub(crate) async fn ensure_member_person(
     if exists {
         return Ok(());
     }
-    let Some((name, email)): Option<(String, String)> =
-        sqlx::query_as("SELECT name, email FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?
+    let Some((name, email, avatar)): Option<(String, String, String)> = sqlx::query_as(
+        "SELECT name, email, CASE WHEN custom_avatar <> '' THEN custom_avatar ELSE google_avatar END \
+         FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
     else {
         return Ok(());
     };
@@ -459,11 +472,193 @@ pub(crate) async fn ensure_member_person(
     store_server_record(
         conn,
         project_id,
-        "people",
+        PEOPLE,
         &id,
-        json!({ "name": name, "created_at": now, "updated_at": now }),
+        json!({ "name": name, "avatar": avatar, "created_at": now, "updated_at": now }),
     )
     .await
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Project people: members only
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The ids among `ids` of the project's live people (neither deleted nor purged).
+async fn live_people(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    ids: &[&str],
+) -> Result<HashSet<String>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let live: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM project_records WHERE project_id = $1 AND entity = 'people' \
+         AND NOT deleted AND data IS NOT NULL AND id = ANY($2)",
+    )
+    .bind(project_id)
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(live.into_iter().collect())
+}
+
+/// A task's `assignees` with only the ids in `live`, in their order: `None` when that is what it holds already. A
+/// value that is not a list becomes the empty list.
+pub fn kept_assignees(value: &Value, live: &HashSet<String>) -> Option<Value> {
+    let Some(ids) = value.as_array() else {
+        return Some(Value::Array(Vec::new()));
+    };
+    let kept: Vec<Value> = ids
+        .iter()
+        .filter(|id| id.as_str().is_some_and(|id| live.contains(id)))
+        .cloned()
+        .collect();
+    (kept.len() != ids.len()).then_some(Value::Array(kept))
+}
+
+/// In a project, a task is assigned to the project's people only, which are its members' people (the server writes
+/// them; a person a client pushes is refused): the merged version of a pushed task keeps in `assignees` only the ids of
+/// the project's live people, and drops the rest with a server stamp ([`Version::server_set`]), so the client takes
+/// the list. The project must be locked.
+pub(crate) async fn keep_live_assignees(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    result: &mut Version,
+) -> Result<(), sqlx::Error> {
+    let Some(value) = result.data.as_ref().and_then(|d| d.get(ASSIGNEES)) else {
+        return Ok(());
+    };
+    let ids: Vec<&str> = value
+        .as_array()
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let live = live_people(conn, project_id, &ids).await?;
+    if let Some(kept) = kept_assignees(value, &live) {
+        result.server_set(ASSIGNEES, kept);
+    }
+    Ok(())
+}
+
+/// What [`remove_free_people`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FreePeopleRemoved {
+    /// People deleted.
+    pub people: u64,
+    /// Tasks whose `assignees` lost them.
+    pub tasks: u64,
+}
+
+/// The projects with a live person whose last change was not the server's (candidates: a member's person a client
+/// changed, or a person a client created).
+const PROJECTS_WITH_CLIENT_PEOPLE: &str = "\
+SELECT DISTINCT project_id FROM project_records \
+WHERE entity = 'people' AND NOT deleted AND data IS NOT NULL AND device_id <> 'server' ORDER BY project_id";
+
+/// Deletes the people of every project that are not member people — the free-text people clients created by typing a
+/// name, before projects assigned members only — and removes them from every task's `assignees` (run at start;
+/// idempotent). A person is deleted the way a client would (`deleted`, the record stays: clients keep their task
+/// assignees pointing at it) and each task keeps only the project's live people; every change carries a server stamp,
+/// so it wins over what clients hold, and a new `server_seq`, so every member pulls it; a task whose assignees changed
+/// re-numbers its updates and field values ([`resequence_children`]) for developers.
+pub async fn remove_free_people(pool: &sqlx::PgPool) -> Result<FreePeopleRemoved, sqlx::Error> {
+    let projects: Vec<Uuid> = sqlx::query_scalar(PROJECTS_WITH_CLIENT_PEOPLE)
+        .fetch_all(pool)
+        .await?;
+    let mut removed = FreePeopleRemoved::default();
+    // Every account's id, read once and only when a person may be the member person of someone who left.
+    let mut all_users: Option<Vec<Uuid>> = None;
+    for project_id in projects {
+        let mut tx = pool.begin().await?;
+        if !lock_project(&mut tx, project_id).await? {
+            continue;
+        }
+        let stream = Stream::Project(project_id);
+        let people: Vec<Stored> = load_entity(&mut tx, stream, PEOPLE)
+            .await?
+            .into_iter()
+            .filter(|p| p.version.data.is_some() && !p.version.deleted)
+            .collect();
+        let members: Vec<Uuid> =
+            sqlx::query_scalar("SELECT user_id FROM project_members WHERE project_id = $1")
+                .bind(project_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut member_people: HashSet<String> = members
+            .iter()
+            .map(|u| member_person_id(project_id, *u).to_string())
+            .collect();
+        // A member person is a UUID v5 of the project and an account: one that is not a current member's may be the
+        // person of someone who left (it stays theirs).
+        let former = |id: &str| {
+            !member_people.contains(id)
+                && Uuid::parse_str(id).is_ok_and(|u| u.get_version_num() == 5)
+        };
+        if people.iter().any(|p| former(&p.id)) {
+            if all_users.is_none() {
+                all_users = Some(
+                    sqlx::query_scalar("SELECT id FROM users")
+                        .fetch_all(pool)
+                        .await?,
+                );
+            }
+            member_people.extend(
+                all_users
+                    .iter()
+                    .flatten()
+                    .map(|u| member_person_id(project_id, *u).to_string()),
+            );
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let mut live: HashSet<String> = HashSet::new();
+        let mut deleted = 0;
+        for person in people {
+            if member_people.contains(&person.id) {
+                live.insert(person.id);
+                continue;
+            }
+            let mut version = person.version.clone();
+            version.server_delete();
+            store_version(
+                &mut tx,
+                stream,
+                (&person.entity, &person.id, &person.workspace_id),
+                &version,
+                now_ms,
+            )
+            .await?;
+            deleted += 1;
+        }
+        if deleted == 0 {
+            tx.commit().await?;
+            continue;
+        }
+        let mut tasks = 0;
+        for task in load_entity(&mut tx, stream, BOARD_TASKS).await? {
+            let Some(value) = task.version.data.as_ref().and_then(|d| d.get(ASSIGNEES)) else {
+                continue;
+            };
+            let Some(kept) = kept_assignees(value, &live) else {
+                continue;
+            };
+            let mut version = task.version.clone();
+            version.server_set(ASSIGNEES, kept);
+            store_version(
+                &mut tx,
+                stream,
+                (&task.entity, &task.id, &task.workspace_id),
+                &version,
+                now_ms,
+            )
+            .await?;
+            resequence_children(&mut tx, project_id, &task.id).await?;
+            tasks += 1;
+        }
+        tx.commit().await?;
+        removed.people += deleted;
+        removed.tasks += tasks;
+    }
+    Ok(removed)
 }
 
 /// Spaces collapsed, trimmed (a name as people records keep it).
@@ -1240,5 +1435,22 @@ mod tests {
         assert_eq!(id.get_version_num(), 5);
         assert_ne!(id, member_person_id(user, project));
         assert_eq!(collapse("  Ada \t Lovelace "), "Ada Lovelace");
+    }
+
+    #[test]
+    fn assignees_keep_live_people_only() {
+        let live: HashSet<String> = ["m1", "m2"].iter().map(|s| s.to_string()).collect();
+        // Nothing to drop: unchanged (also empty).
+        assert_eq!(kept_assignees(&json!(["m2", "m1"]), &live), None);
+        assert_eq!(kept_assignees(&json!([]), &live), None);
+        // Free-text people, unknown ids and non-strings go; the order of the rest stays.
+        assert_eq!(
+            kept_assignees(&json!(["free", "m2", 5, "m1", "gone"]), &live),
+            Some(json!(["m2", "m1"]))
+        );
+        assert_eq!(kept_assignees(&json!(["free"]), &live), Some(json!([])));
+        // Not a list: the empty list.
+        assert_eq!(kept_assignees(&json!(null), &live), Some(json!([])));
+        assert_eq!(kept_assignees(&json!("m1"), &live), Some(json!([])));
     }
 }

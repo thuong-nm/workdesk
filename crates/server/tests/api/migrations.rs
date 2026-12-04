@@ -84,14 +84,21 @@ async fn the_previous_binary_runs_on_a_database_a_newer_release_migrated() {
         .await;
     assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.text);
     let session = Session::from_tokens(&refreshed.body);
+    // (The task's number is the server's, given at its first push.)
     let pulled = after.pull(&session.access, 0, None).await;
-    assert_eq!(pulled["records"][0]["data"], json!({ "title": "before" }));
+    assert_eq!(
+        pulled["records"][0]["data"],
+        json!({ "title": "before", "number": 1 })
+    );
     // Writes work on the newer schema (new columns have defaults or are nullable).
     after
         .push_ok(&session.access, vec![task(&hlc(2_000, 0), "after")])
         .await;
     let pulled = after.pull(&session.access, 0, None).await;
-    assert_eq!(pulled["records"][0]["data"], json!({ "title": "after" }));
+    assert_eq!(
+        pulled["records"][0]["data"],
+        json!({ "title": "after", "number": 1 })
+    );
     let newcomer = after.new_user().await;
     assert_ne!(newcomer.user_id(), session.user_id());
     let me = after.get_auth("/v1/auth/me", &newcomer.access).await;

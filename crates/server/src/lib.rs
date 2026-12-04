@@ -9,7 +9,8 @@
 //! | `POST /v1/auth/google/exchange` | one-time code + PKCE verifier → Tokens |
 //! | `POST /v1/auth/refresh` | refresh-token rotation with reuse detection ([`auth`]) |
 //! | `POST /v1/auth/logout`, `GET /v1/auth/me` | Bearer |
-//! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project |
+//! | `PUT`/`DELETE /v1/me/avatar` | Bearer; the account's uploaded avatar, else its Google picture ([`avatar`]) |
+//! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project; the server numbers tasks ([`numbers`]) and keeps a project's people to its members ([`projects`]) |
 //! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` (`DELETE`; `PATCH` since version 4) | Bearer, version 3; shared workspaces and roles ([`projects`]) |
 //! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":4}` / `503 {"status":"unavailable",…}` |
 //!
@@ -39,9 +40,10 @@
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-//! use workdesk_server::{build_app, connect_and_migrate, serve, AppState, Config};
+//! use workdesk_server::{build_app, connect_and_migrate, prepare_data, serve, AppState, Config};
 //! let config = Config::from_env()?;
 //! let pool = connect_and_migrate(&config.database_url, config.database_max_connections).await?;
+//! prepare_data(&pool).await;
 //! let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
 //! serve(listener, build_app(AppState::new(config, pool)), std::future::pending()).await?;
 //! # Ok(()) }
@@ -55,12 +57,14 @@
 //! `workdesk-server = { path = "…", features = ["test-support"] }` to their dev-dependencies.
 
 pub mod auth;
+pub mod avatar;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
 pub mod mail;
 pub mod merge;
+pub mod numbers;
 pub mod oauth;
 pub mod projects;
 pub mod protocol;
@@ -79,7 +83,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use futures_core::Stream;
 use sqlx::PgPool;
@@ -112,6 +116,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/refresh", post(auth::refresh))
         .route("/logout", post(auth::logout))
         .route("/me", get(auth::me));
+    let me = Router::new().route("/avatar", put(avatar::put).delete(avatar::delete));
     let sync = Router::new()
         .route("/push", post(sync::push))
         .route("/pull", get(sync::pull));
@@ -133,6 +138,7 @@ pub fn build_app(state: AppState) -> Router {
 
     Router::new()
         .nest("/v1/auth", auth)
+        .nest("/v1/me", me)
         .nest("/v1/sync", sync)
         .merge(projects)
         .route("/healthz", get(web::healthz))
@@ -225,6 +231,52 @@ pub async fn serve(
     )
     .with_graceful_shutdown(shutdown)
     .await
+}
+
+/// Brings the stored data in line with what this release enforces, once at start before serving (the binary, and
+/// the server of `test_support`). Each step is idempotent; one that fails is logged and runs again at the next start.
+/// Logs counts only.
+///
+/// 1. every project member gets its member person ([`projects::backfill_member_people`]);
+/// 2. a project's people other than its members' are deleted, and its tasks' `assignees` keep its live people only
+///    ([`projects::remove_free_people`]);
+/// 3. every member person shows its account's avatar ([`avatar::sync_member_avatars`]);
+/// 4. every stored task gets its number ([`numbers::backfill`]).
+pub async fn prepare_data(pool: &PgPool) {
+    match projects::backfill_member_people(pool).await {
+        Ok(0) => {}
+        Ok(stored) => tracing::info!(stored, "member people stored"),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot store member people; trying again at the next start")
+        }
+    }
+    match projects::remove_free_people(pool).await {
+        Ok(removed) if removed.people == 0 => {}
+        Ok(removed) => tracing::info!(
+            people = removed.people,
+            tasks = removed.tasks,
+            "people of projects who are not members deleted"
+        ),
+        Err(err) => tracing::warn!(
+            error = %err,
+            "cannot delete the people of projects who are not members; trying again at the next start"
+        ),
+    }
+    match avatar::sync_member_avatars(pool).await {
+        Ok(0) => {}
+        Ok(changed) => tracing::info!(changed, "member people's avatars updated"),
+        Err(err) => tracing::warn!(
+            error = %err,
+            "cannot update the avatars of member people; trying again at the next start"
+        ),
+    }
+    match numbers::backfill(pool).await {
+        Ok(0) => {}
+        Ok(numbered) => tracing::info!(numbered, "tasks numbered"),
+        Err(err) => {
+            tracing::warn!(error = %err, "cannot number tasks; trying again at the next start")
+        }
+    }
 }
 
 /// Background housekeeping: trims the rate limiters every minute and runs [`purge_expired`] every hour.

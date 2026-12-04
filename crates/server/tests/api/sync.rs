@@ -54,7 +54,8 @@ fn board(s: &Session) -> Vec<Value> {
             "dev-a",
             json!({
                 "column_id": "c1", "title": "Write the server", "type_id": null, "source": "", "description": "…",
-                "sort_key": "a", "assignees": ["p1"], "created_at": 1, "updated_at": 1, "future_field": { "x": [1, 2.5] }
+                "sort_key": "a", "assignees": ["p1"], "created_at": 1, "updated_at": 1, "future_field": { "x": [1, 2.5] },
+                "number": 1
             }),
         ),
     ]
@@ -643,14 +644,15 @@ async fn versions_2_and_3_page_alike() {
 }
 
 /// One field, many versions: the later `(hlc, device_id)` wins it. Version 3 gets `merged` (the stored result) when
-/// its change lost; version 2 gets `rejected` with the same result.
+/// its change lost; version 2 gets `rejected` with the same result. (On a column: a task also gets its number from the
+/// server, see numbers.rs.)
 #[tokio::test]
 async fn last_writer_wins_by_hlc_then_device_id() {
     let Some(api) = setup().await else { return };
     let s = api.new_user().await;
     let (h1, h2, h3) = (hlc(1_000, 0), hlc(1_000, 1), hlc(2_000, 0));
     let task = |h: &str, dev: &str, title: &str| {
-        record(&s, "board_tasks", "t", h, dev, json!({ "title": title }))
+        record(&s, "board_columns", "t", h, dev, json!({ "title": title }))
     };
 
     let s1 = seqs(&api.push_ok(&s.access, vec![task(&h2, "dev-b", "B")]).await)[0];
@@ -664,7 +666,7 @@ async fn last_writer_wins_by_hlc_then_device_id() {
     let merged = &older["merged"][0];
     assert_eq!(
         (merged["entity"].as_str(), merged["id"].as_str()),
-        (Some("board_tasks"), Some("t"))
+        (Some("board_columns"), Some("t"))
     );
     let stored = &merged["server_record"];
     assert_eq!(stored["hlc"], h2.as_str());
@@ -781,10 +783,10 @@ async fn the_only_record(api: &Api, s: &Session) -> Value {
     records[0].clone()
 }
 
-/// `records.data` of the account's task `t`, as stored.
+/// `records.data` of the account's record `t` (a column), as stored.
 async fn stored_task_data(api: &Api, s: &Session) -> Option<Value> {
     sqlx::query_scalar(
-        "SELECT data FROM records WHERE user_id = $1 AND entity = 'board_tasks' AND id = 't'",
+        "SELECT data FROM records WHERE user_id = $1 AND entity = 'board_columns' AND id = 't'",
     )
     .bind(s.user_id())
     .fetch_one(api.server.pool())
@@ -792,11 +794,12 @@ async fn stored_task_data(api: &Api, s: &Session) -> Option<Value> {
     .expect("stored row")
 }
 
+/// On a column: a task also gets its number from the server (see numbers.rs).
 #[tokio::test]
 async fn data_is_merged_key_by_key() {
     let Some(api) = setup().await else { return };
     let s = api.new_user().await;
-    let task = |h: &str, data: Value| record(&s, "board_tasks", "t", h, "dev-a", data);
+    let task = |h: &str, data: Value| record(&s, "board_columns", "t", h, "dev-a", data);
     let stored = || the_only_record(&api, &s);
     let stored_in_db = || stored_task_data(&api, &s);
 
@@ -1252,7 +1255,7 @@ async fn nul_inside_data_is_replaced() {
                 "t-nul",
                 &hlc(1, 0),
                 "dev-a",
-                json!({ "title": "a\u{0}b", "k\u{0}": ["\u{0}"] }),
+                json!({ "title": "a\u{0}b", "k\u{0}": ["\u{0}"], "number": 1 }),
             )],
         )
         .await;
@@ -1260,7 +1263,7 @@ async fn nul_inside_data_is_replaced() {
     let pulled = api.pull(&s.access, 0, None).await;
     assert_eq!(
         pulled["records"][0]["data"],
-        json!({ "title": "a\u{FFFD}b", "k\u{FFFD}": ["\u{FFFD}"] })
+        json!({ "title": "a\u{FFFD}b", "k\u{FFFD}": ["\u{FFFD}"], "number": 1 })
     );
 }
 
@@ -1601,19 +1604,20 @@ async fn concurrent_changes_to_different_fields_are_both_kept() {
     let a = api.push_ok(&s.access, vec![edit.clone()]).await;
     let sa = seqs(&a)[0];
     assert!(sa > s0);
-    // B is later; its description (at the base stamp) loses to A's: merged, with both changes.
+    // B is later; its description (at the base stamp) loses to A's: merged, with both changes. (The number the
+    // server gave the task, which neither device sent, stays at the base stamp.)
     let b = api.push_ok(&s.access, vec![mv.clone()]).await;
     assert_eq!(outcome(&b, "accepted").len(), 0);
     let result = b["merged"][0]["server_record"].clone();
-    let expected_data =
-        json!({ "title": "Task", "description": "Details", "column_id": "c2", "sort_key": "m" });
+    let expected_data = json!({ "title": "Task", "description": "Details", "column_id": "c2", "sort_key": "m",
+                                "number": 1 });
     assert_eq!(result["data"], expected_data);
     assert_eq!(result["hlc"], hb.as_str());
     assert_eq!(result["device_id"], "dev-b");
     assert_eq!(
         result["fields"],
         json!({ "title": at_base, "deleted": at_base, "description": fstamp(&ha, "dev-a"),
-                "column_id": fstamp(&hb, "dev-b"), "sort_key": fstamp(&hb, "dev-b") })
+                "column_id": fstamp(&hb, "dev-b"), "sort_key": fstamp(&hb, "dev-b"), "number": at_base })
     );
     let sb = result["server_seq"].as_i64().expect("seq");
     assert!(sb > sa);
@@ -1707,7 +1711,11 @@ async fn accepted_and_merged_boundary() {
     let s1 = seqs(&api.push_ok(&s.access, vec![older_client.clone()]).await)[0];
     assert!(s1 > s0);
     let stored = api.pull(&s.access, s0, None).await["records"][0].clone();
-    assert_eq!(stored["data"], json!({ "title": "T1", "future": "kept" }));
+    // (`number` is the server's, given at the first push.)
+    assert_eq!(
+        stored["data"],
+        json!({ "title": "T1", "future": "kept", "number": 1 })
+    );
     assert_eq!(stored["fields"]["future"], fstamp(&h0, "dev-a"));
     // Retried after it was stored: still accepted, same seq.
     assert_eq!(
@@ -1727,7 +1735,10 @@ async fn accepted_and_merged_boundary() {
     let answer = api.push_ok(&s.access, vec![partly_stale.clone()]).await;
     assert_eq!(outcome(&answer, "accepted").len(), 0);
     let merged = &answer["merged"][0]["server_record"];
-    assert_eq!(merged["data"], json!({ "title": "T1", "future": "new" }));
+    assert_eq!(
+        merged["data"],
+        json!({ "title": "T1", "future": "new", "number": 1 })
+    );
     assert_eq!(merged["hlc"], h2.as_str());
     let s2 = merged["server_seq"].as_i64().expect("seq");
     assert!(s2 > s1);
@@ -1770,11 +1781,14 @@ async fn accepted_and_merged_boundary() {
         .await;
     assert_eq!(outcome(&accepted, "accepted").len(), 1, "{accepted}");
     let last = api.pull(&s.access, s3, None).await["records"][0].clone();
-    assert_eq!(last["data"], json!({ "title": "T3", "future": "f4" }));
+    assert_eq!(
+        last["data"],
+        json!({ "title": "T3", "future": "f4", "number": 1 })
+    );
     assert_eq!(
         last["fields"],
         json!({ "title": fstamp(&h3, "dev-a"), "future": fstamp(&h35, "dev-a"),
-                "deleted": fstamp(&h35, "dev-a") })
+                "deleted": fstamp(&h35, "dev-a"), "number": fstamp(&h0, "dev-a") })
     );
     assert_eq!(
         (last["hlc"].as_str(), last["device_id"].as_str()),
@@ -1846,7 +1860,8 @@ async fn purge_against_edit() {
     );
     assert_eq!(seqs(&answer), vec![sp]);
 
-    // An edit newer than the purge brings the record back as it is: none of the keys from before the purge.
+    // An edit newer than the purge brings the record back as it is: none of the keys from before the purge (but the
+    // task's number, which the server keeps for its id).
     let new_edit = record(
         &s,
         "board_tasks",
@@ -1860,7 +1875,7 @@ async fn purge_against_edit() {
         1
     );
     let back = api.pull(&s.access, sp, None).await["records"][0].clone();
-    assert_eq!(back["data"], json!({ "title": "again" }));
+    assert_eq!(back["data"], json!({ "title": "again", "number": 1 }));
     assert_eq!(back["deleted"], false);
 
     // A purge older than the live version loses whole: merged with the live record.
@@ -1869,7 +1884,7 @@ async fn purge_against_edit() {
     let answer = api.push_ok(&s.access, vec![late_purge]).await;
     assert_eq!(
         answer["merged"][0]["server_record"]["data"],
-        json!({ "title": "again" })
+        json!({ "title": "again", "number": 1 })
     );
 }
 
@@ -1930,7 +1945,11 @@ async fn version_2_requests_are_merged_without_field_stamps() {
     assert_eq!(body["accepted"], json!([]));
     let result = &body["rejected"][0]["server_record"];
     assert!(result.get("fields").is_none(), "{result}");
-    assert_eq!(result["data"], json!({ "title": "T2", "desc": "D3" }));
+    // (`number` is the server's, given at the first push at that push's stamp.)
+    assert_eq!(
+        result["data"],
+        json!({ "title": "T2", "desc": "D3", "number": 1 })
+    );
     assert_eq!(result["hlc"], h3.as_str());
     let s2 = result["server_seq"].as_i64().expect("seq");
     assert!(s2 > s1);
@@ -1939,14 +1958,14 @@ async fn version_2_requests_are_merged_without_field_stamps() {
     assert_eq!(
         pulled["fields"],
         json!({ "title": fstamp(&h2, "dev-old"), "desc": fstamp(&h3, "dev-new"),
-                "deleted": fstamp(&h2, "dev-old") })
+                "deleted": fstamp(&h2, "dev-old"), "number": fstamp(&h1, "dev-old") })
     );
     // Version 2 pulls never carry them.
     let pulled_v2 = api.pull_in("2", &s.access, 0, None).await;
     assert!(pulled_v2["records"][0].get("fields").is_none());
     assert_eq!(
         pulled_v2["records"][0]["data"],
-        json!({ "title": "T2", "desc": "D3" })
+        json!({ "title": "T2", "desc": "D3", "number": 1 })
     );
 
     // A version-2 push with the newest record stamp wins every key it sends: accepted; keys it lacks are kept.
@@ -1964,7 +1983,7 @@ async fn version_2_requests_are_merged_without_field_stamps() {
     assert!(s4 > s2);
     assert_eq!(
         api.pull_in("2", &s.access, s2, None).await["records"][0]["data"],
-        json!({ "title": "T4", "desc": "D3" })
+        json!({ "title": "T4", "desc": "D3", "number": 1 })
     );
     // Its idempotent retry: accepted with the stored seq.
     let body = v2(vec![record(
@@ -1986,11 +2005,12 @@ async fn rows_without_field_stamps_have_every_field_at_the_record_stamp() {
     let Some(api) = setup().await else { return };
     let s = api.new_user().await;
     let pool = api.server.pool();
-    // What the previous binary stored: no field stamps at all.
+    // What the previous binary stored: no field stamps at all. (A column: a task the server would also number, see
+    // numbers.rs.)
     let h1 = hlc(1_000, 0);
     sqlx::query(
         "INSERT INTO records (user_id, entity, id, workspace_id, data, version, hlc, deleted, device_id, server_seq, \
-         updated_at) VALUES ($1, 'board_tasks', 'legacy', $2, $3, 1, $4, false, 'dev-old', \
+         updated_at) VALUES ($1, 'board_columns', 'legacy', $2, $3, 1, $4, false, 'dev-old', \
          nextval('records_server_seq'), 0)",
     )
     .bind(s.user_id())
@@ -2014,7 +2034,7 @@ async fn rows_without_field_stamps_have_every_field_at_the_record_stamp() {
             &s.access,
             vec![record(
                 &s,
-                "board_tasks",
+                "board_columns",
                 "legacy",
                 &h1,
                 "dev-old",
@@ -2032,7 +2052,7 @@ async fn rows_without_field_stamps_have_every_field_at_the_record_stamp() {
             vec![with_fields(
                 record(
                     &s,
-                    "board_tasks",
+                    "board_columns",
                     "legacy",
                     &h2,
                     "dev-new",
