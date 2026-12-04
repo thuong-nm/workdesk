@@ -334,3 +334,48 @@ now covers shared projects, task dates, task updates, custom fields and per-fiel
 `/var/www/workdesk-site/` changed; no nginx change, no reload. Checked over HTTPS afterwards: `/`, `/privacy`, an
 asset, `/healthz` and the 404 page answer as before, the live `/privacy` is byte-for-byte the repository's with the
 version filled in (no `__V__` left), and the security headers are unchanged.
+
+## Deployment record: sync protocol 4 and invitation emails (2026-12-04, 02:14 UTC)
+
+The server for invitation emails and project roles (commit `8ee01b2`; its server code is the same as `84a5ec0`'s, CI
+green with the server API and end-to-end tests on PostgreSQL 16), before any app that speaks protocol 4 was released.
+One migration, `20261203000002_roles`: a `developer` column (default `false`) on `project_members` and
+`project_invites`, and the index `project_records_task_children_idx`. One `.env` change; no nginx, PostgreSQL or
+systemd change.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active and `/healthz`
+   → `{"protocol":3,"status":"ok"}`; `/opt/workdesk/.env` had no `SMTP_*` lines.
+2. **`.env`:** backed up as `/opt/workdesk/.env.bak.20261204-021455`, then the six `SMTP_*` lines of the operator's
+   local `.env` were appended over SSH without being printed (Invitation emails above). The file stays root, mode 600.
+3. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261204-021624.dump`, binary swapped (the
+   protocol-3 one kept as `workdesk-server.previous`), only `workdesk-server` restarted, healthy within the check (log:
+   `email=true`, `database migrated`, `member people stored stored=1`, no warnings or errors). The binary still calls
+   itself 1.2.0: it was built before the version bump.
+4. **Test email:** `--send-test-email` (locale `vi`) through `systemd-run` with the service's `EnvironmentFile` and
+   user, to the sending account itself: `smtp.gmail.com:587` accepted it, so systemd reads the app password with its
+   spaces as the server expects.
+
+Checks afterwards, all passed:
+
+- `https://workdesk.thuongnm.info.vn/healthz` → `{"protocol":4,"status":"ok"}`; `/v1/auth/providers` with
+  `Workdesk-Protocol: 2`, `3` or `4` → `{"providers":["google"]}`.
+- `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol: 2`, `3` or `4`; `426` with `1`, `5`, `+4` or
+  no header. `GET /v1/projects` with `4` and no token → `401`.
+- The database lists `20261203000002` as applied; both `developer` columns and the index exist.
+- Signed-in 1.2 clients' `GET /v1/projects` and `/v1/sync/pull` were answered `200` within a minute of the restart.
+- Rocketly's `/healthz` still `{"status":"ok"}`; the host's other sites answer (`200`, `307`, `302`); `nginx -t`
+  passes and nginx was not touched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart. The protocol-3 binary runs on the migrated
+database (the migration is additive) and ignores the `SMTP_*` lines; it reads developers as managers (D100). Once an
+app that speaks protocol 4 is released, a rollback stops those apps from syncing (`426`).
+
+## Website update: invitation links (2026-12-04, 02:16 UTC)
+
+`scripts/deploy-site.sh` with commit `8ee01b2` (release `20261204-021654`; the oldest release, `20261203-050216`, was
+removed, three are kept). New: `/invite` (`invite.html`, `assets/invite.js`), the page the invitation emails link to;
+the privacy policy's section on invitation emails and roles; the lighter app icon. Only files under
+`/var/www/workdesk-site/` changed; no nginx change, no reload. Checked over HTTPS afterwards: `/`, `/privacy`,
+`/invite`, an asset, `/healthz` and the 404 page answer as expected, and `/invite` keeps the site's CSP. In headless
+Chrome (no app installed), `/invite#<uuid>` sets its button to `workdesk://project/<uuid>`, asks for that link, and
+about 2.5 s later goes to `/#download`; `/invite#nope` says the link is incomplete and stays.
