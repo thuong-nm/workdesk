@@ -23,13 +23,13 @@ describe('app shell', () => {
     expect(await screen.findByText('Sửa lỗi tiếng Việt')).toBeInTheDocument();
   });
 
-  it('settings are split into tabs: Account first, then Appearance, Board (Types), Claude (MCP) and About', async () => {
+  it('settings are split into tabs: Account first, then Appearance, Background & notifications, Board (Types), Claude (MCP) and About', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
     const tabs = within(tablist).getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Account', 'Appearance', 'Board', 'Claude', 'About']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Account', 'Appearance', 'Background & notifications', 'Board', 'Claude', 'About']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: 'Account' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();

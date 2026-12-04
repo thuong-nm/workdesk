@@ -6,15 +6,19 @@ import { emit } from '@tauri-apps/api/event';
 import {
   DATA_CHANGED_EVENT,
   DEFAULT_SERVER_URL,
+  NOTIFICATION_OPEN_EVENT,
   PROFILE_CHANGED_EVENT,
   PROJECTS_CHANGED_EVENT,
   SYNC_STATUS_EVENT,
   type AccountStatus,
   type AccountUser,
+  type BackgroundChanges,
+  type BackgroundSettings,
   type Color,
   type Column,
   type Field,
   type FieldChanges,
+  type GeneralNotification,
   type Invitation,
   type FieldValue,
   type NewField,
@@ -23,6 +27,7 @@ import {
   type Note,
   type NoteFilter,
   type NotePatch,
+  type NotificationOpen,
   type Person,
   type Position,
   type Priority,
@@ -42,7 +47,7 @@ import {
 
 /**
  * `?mock=error|empty|slow` previews the designed error, empty and loading states; `signedin` starts signed in (with
- * projects and an invitation); `offline` makes the projects' server calls fail like they do without a network;
+ * projects, an invitation and two general notifications); `offline` makes the projects' server calls fail like they do without a network;
  * `many` fills Done with 45 more tasks (a long column draws its first 20, then more as it is scrolled).
  * `&update` (with any of them) makes the first automatic update check find a new version, ready to install.
  */
@@ -607,6 +612,30 @@ newBoard('w-design', () => {
 let invitations: Invitation[] = [
   { projectId: 'w-q1', projectName: 'Kế hoạch Q1', invitedByName: HA.name, invitedByEmail: HA.email, invitedAt: now() - 3 * 60 * MIN, role: 'developer' },
 ];
+/** The bell's General tab, as the sync would have pulled it: An assigned you a task, Hà made you a manager. */
+const general: Omit<GeneralNotification, 'taskAvailable'>[] = [
+  {
+    id: '2', kind: 'taskAssigned', projectId: 'w-web', projectName: 'Website relaunch', taskId: boards.get('w-web')!.rows[0].id,
+    taskTitle: 'Thiết kế lại trang chủ', role: '', actorName: AN.name, createdAt: now() - 25 * MIN, read: false,
+  },
+  {
+    id: '1', kind: 'roleChanged', projectId: 'w-design', projectName: 'Nhóm thiết kế', taskId: '', taskTitle: '', role: 'manager',
+    actorName: HA.name, createdAt: now() - 3 * 60 * MIN, read: false,
+  },
+];
+/** `notifications_general`: the current project name and task title while they are here; [] in the local profile. */
+const generalList = (): GeneralNotification[] =>
+  account.user
+    ? general.map((n) => {
+        const task = n.taskId ? boards.get(n.projectId)?.rows.find((r) => r.id === n.taskId) : undefined;
+        const p = projects.find((x) => x.id === n.projectId);
+        return { ...n, projectName: p?.name ?? n.projectName, taskTitle: task?.title ?? n.taskTitle, taskAvailable: !!task };
+      })
+    : [];
+/** Settings of this computer (`background_get` / `background_set`): a fresh install's defaults. */
+const background: BackgroundSettings = {
+  runInBackground: true, autostart: false, autostartAvailable: true, notifyGeneral: true, notifyInvitations: true, notifyDue: true,
+};
 
 const personalProject = (): Project => ({
   id: PERSONAL, name: 'Personal', code: '', icon: '', personal: true, role: 'owner', personId: '', ownerId: account.user ? ME.id : '',
@@ -683,9 +712,13 @@ const dropProject = (projectId: string) => {
   if (i >= 0) projects.splice(i, 1);
   boards.delete(projectId);
 };
-/** Dev console: `__workdeskMock.removeMe('w-design')` plays "the owner removed you" for the browser preview. */
+/**
+ * Dev console: `__workdeskMock.removeMe('w-design')` plays "the owner removed you" for the browser preview;
+ * `__workdeskMock.notificationOpen({ tab: 'due' })` plays a click on a system notification.
+ */
 (globalThis as Record<string, unknown>).__workdeskMock = {
   removeMe: (projectId: string) => afterSync(() => dropProject(projectId), 0),
+  notificationOpen: (open: NotificationOpen) => void emit(NOTIFICATION_OPEN_EVENT, open),
 };
 
 function moveTaskToProject(taskKey: string, projectKey: string, fromKey?: string): Task {
@@ -958,6 +991,12 @@ function handle(cmd: string, a: Args): unknown {
   if (cmd === 'board_list_field_trash_all') return fieldTrashAll();
   if (cmd === 'board_list_all_tasks') return allTasks(a.filter as TaskFilter);
   if (cmd === 'notifications_due') return dueTasks(a.today, a.until);
+  if (cmd === 'notifications_general') return generalList();
+  if (cmd === 'notifications_mark_read') {
+    const ids: string[] | null = a.ids ?? null;
+    general.forEach((n) => (n.read ||= !ids || ids.includes(n.id)));
+    return null;
+  }
   // My Board and the Trash view act on a task of any board.
   if (a.project && cmd.startsWith('board_')) {
     return onBoard(a.project, () => handle(cmd, { ...a, project: undefined }));
@@ -1271,6 +1310,17 @@ function handle(cmd: string, a: Args): unknown {
     case 'settings_set':
       settings.set(a.key, a.value);
       return null;
+    case 'app_set_locale':
+      return null;
+    case 'background_get':
+      return background;
+    case 'background_set': {
+      const changes = (a.settings ?? {}) as BackgroundChanges;
+      for (const key of ['runInBackground', 'autostart', 'notifyGeneral', 'notifyInvitations', 'notifyDue'] as const) {
+        if (typeof changes[key] === 'boolean') background[key] = changes[key];
+      }
+      return background;
+    }
     case 'app_take_open_request': {
       // `?link=<project id>` in the preview's address: the link the app was started with, taken once.
       const link = linkOnce;

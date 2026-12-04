@@ -4,6 +4,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { openUrl as openerOpenUrl } from '@tauri-apps/plugin-opener';
+import type { Locale } from './i18n';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Types (docs/ipc.md → Types). JSON is camelCase.
@@ -221,6 +222,57 @@ export interface DueTask {
   personal: boolean;
   role: Role;
 }
+/** What a general notification reports: someone assigned you a task, changed your role, removed you from a project. */
+export type GeneralKind = 'taskAssigned' | 'roleChanged' | 'removedFromProject';
+/**
+ * A notification of the bell's "General" tab (`notifications_general`): something another member did that concerns
+ * you, recorded by the sync server and pulled with the sync. Read state is kept in this database.
+ */
+export interface GeneralNotification {
+  /** The server's sequence number, as a string. */
+  id: string;
+  kind: GeneralKind;
+  projectId: string;
+  /** Its current name while the project is here, otherwise the name when it happened. */
+  projectName: string;
+  /** "" unless `taskAssigned`. */
+  taskId: string;
+  /** Its current title while the task is here. */
+  taskTitle: string;
+  /** The task is on a board here (not in the trash): it can be opened. */
+  taskAvailable: boolean;
+  /** `roleChanged`: the new role; "" otherwise. */
+  role: '' | Role;
+  actorName: string;
+  /** ms epoch. */
+  createdAt: number;
+  read: boolean;
+}
+/** Running in the tray and system notifications: settings of this computer, not of a profile. */
+export interface BackgroundSettings {
+  /** Closing the window keeps Workdesk running in the system tray (default true). */
+  runInBackground: boolean;
+  /** Start hidden when the user signs in to the computer (default false). */
+  autostart: boolean;
+  /** false where this build can't start with the computer (the Microsoft Store package). */
+  autostartAvailable: boolean;
+  /** System notifications for the General tab (default true). */
+  notifyGeneral: boolean;
+  /** System notifications for new project invitations (default true). */
+  notifyInvitations: boolean;
+  /** One system notification a day about due tasks (default true). */
+  notifyDue: boolean;
+}
+export type BackgroundChanges = Partial<Omit<BackgroundSettings, 'autostartAvailable'>>;
+/**
+ * Payload of `workdesk://notification-open`: a system notification was clicked (Rust has brought the window to the
+ * front). With `projectId` and `taskId` it was about that task; otherwise it opens the bell on `tab`.
+ */
+export interface NotificationOpen {
+  tab: 'general' | 'invitations' | 'due';
+  projectId?: string | null;
+  taskId?: string | null;
+}
 export interface AppInfo {
   version: string;
   dbPath: string;
@@ -416,6 +468,7 @@ export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
 export const SYNC_STATUS_EVENT = 'workdesk://sync-status';
 export const PROJECTS_CHANGED_EVENT = 'workdesk://projects-changed';
 export const OPEN_PROJECT_EVENT = 'workdesk://open-project';
+export const NOTIFICATION_OPEN_EVENT = 'workdesk://notification-open';
 /** Server address offered when nothing else is known (`account_status` normally returns it). */
 export const DEFAULT_SERVER_URL = 'https://workdesk.thuongnm.info.vn';
 
@@ -627,6 +680,10 @@ export const api = {
    * out trashed tasks, done columns and tasks without a due date. Overdue first, then today, then upcoming.
    */
   notificationsDue: (today: string, until: string) => call<DueTask[]>('notifications_due', { today, until }),
+  /** The General tab: newest first, at most 200; [] in the local profile. */
+  notificationsGeneral: () => call<GeneralNotification[]>('notifications_general'),
+  /** Marks those general notifications read; `null` = all of them. */
+  notificationsMarkRead: (ids: string[] | null) => call<null>('notifications_mark_read', { ids }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */
@@ -643,6 +700,11 @@ export const api = {
   settingsGet: (key: string) => call<string | null>('settings_get', { key }),
   settingsSet: (key: string, value: string) => call<null>('settings_set', { key, value }),
   appInfo: () => call<AppInfo>('app_info'),
+  /** The language of the system notifications Rust shows. */
+  appSetLocale: (locale: Locale) => call<null>('app_set_locale', { locale }),
+  backgroundGet: () => call<BackgroundSettings>('background_get'),
+  /** Changes what is given; resolves with every setting as it is now. */
+  backgroundSet: (settings: BackgroundChanges) => call<BackgroundSettings>('background_set', { settings }),
 
   // Updater
   updateSupport: () => call<UpdateSupport>('update_support'),
@@ -687,6 +749,9 @@ export const api = {
   appTakeOpenRequest: () => call<string | null>('app_take_open_request'),
   /** `workdesk://open-project`: a link waits (`appTakeOpenRequest`). Returns an unsubscribe. */
   onOpenProject: async (handler: () => void): Promise<() => void> => listen(OPEN_PROJECT_EVENT, () => handler()),
+  /** `workdesk://notification-open`: a system notification was clicked. Returns an unsubscribe. */
+  onNotificationOpen: async (handler: (open: NotificationOpen) => void): Promise<() => void> =>
+    listen<NotificationOpen>(NOTIFICATION_OPEN_EVENT, (e) => handler(nfc(e.payload))),
   /** Opens a URL in the system browser. */
   openUrl: async (url: string) => {
     try {

@@ -1,10 +1,10 @@
 // What the bell lists and counts, worked out from the stores' state. Pure, so the rules are easy to read and test.
-import type { DueTask, Invitation, SyncStatus, UpdateInfo } from '@/lib/api';
+import type { DueTask, GeneralNotification, Invitation, SyncStatus, UpdateInfo } from '@/lib/api';
 import { compareVersions, type ReleaseNote } from './releaseNotes';
 import { dueKey, invitationKey, type ProfileRead } from './readState';
 
-export type NotificationTab = 'all' | 'invitations' | 'updates' | 'due';
-export const NOTIFICATION_TABS: readonly NotificationTab[] = ['all', 'invitations', 'updates', 'due'];
+export type NotificationTab = 'all' | 'general' | 'invitations' | 'updates' | 'due';
+export const NOTIFICATION_TABS: readonly NotificationTab[] = ['all', 'general', 'invitations', 'updates', 'due'];
 
 /** Sync failing for this long (with no success since) becomes a notification. */
 export const SYNC_FAILING_MS = 30 * 60_000;
@@ -39,6 +39,8 @@ export interface FeedInput {
   /** Whose read marks `read` holds; null until known (then nothing of the profile counts as new). */
   profile: string | null;
   read: ProfileRead;
+  /** Newest first; their read state comes with them (it is kept in the database, not in `read`). */
+  general: GeneralNotification[];
   invitations: Invitation[];
   due: DueTask[];
   /** Release notes, newest first. */
@@ -53,6 +55,10 @@ export interface FeedInput {
 }
 
 export interface Feed {
+  /** In the General tab, newest first. */
+  general: GeneralNotification[];
+  /** The unread ones (All lists only these). */
+  newGeneral: GeneralNotification[];
   invitations: Invitation[];
   due: DueTask[];
   /** In the Updates tab, newest first. */
@@ -61,6 +67,7 @@ export interface Feed {
   newNotes: ReleaseNote[];
   update: UpdateInfo | null;
   sync: SyncProblem | null;
+  isNewGeneral: (n: GeneralNotification) => boolean;
   isNewInvitation: (i: Invitation) => boolean;
   isNewDue: (t: DueTask) => boolean;
   updateNew: boolean;
@@ -68,48 +75,57 @@ export interface Feed {
   /** New per tab, and in all (the badge). */
   unread: Record<NotificationTab, number>;
   /**
-   * What each tab lists that wants attention: every invitation, every due task, the new updates (a ready update and
-   * unread notes); All adds the sync problem. Older release notes stay in Updates without counting.
+   * What each tab lists that wants attention: the unread general notifications, every invitation, every due task, the
+   * new updates (a ready update and unread notes); All adds the sync problem. Read general notifications and older
+   * release notes stay in their tabs without counting.
    */
   counts: Record<NotificationTab, number>;
 }
 
 export function buildFeed(input: FeedInput): Feed {
-  const { profile, read, invitations, due, update, sync } = input;
+  const { profile, read, general, invitations, due, update, sync } = input;
   const notes = notesUpTo(input.notes, input.version);
   const seen = input.notesSeen;
   const newNotes = seen ? notes.filter((n) => compareVersions(n.version, seen) > 0) : [];
   const readInvitations = new Set(read.invitations);
   const readDue = new Set(read.due);
   const known = profile !== null;
+  // Read in the database, so known whatever the profile.
+  const isNewGeneral = (n: GeneralNotification) => !n.read;
   const isNewInvitation = (i: Invitation) => known && !readInvitations.has(invitationKey(i));
   const isNewDue = (t: DueTask) => known && !readDue.has(dueKey(t));
   const updateNew = !!update && input.updateSeen !== update.version;
   const syncNew = known && !!sync && read.sync !== sync.key;
 
+  const newGeneral = general.filter(isNewGeneral);
   const newInvitations = invitations.filter(isNewInvitation).length;
   const newDue = due.filter(isNewDue).length;
   const newUpdates = newNotes.length + (updateNew ? 1 : 0);
   const updates = newNotes.length + (update ? 1 : 0);
   return {
+    general,
+    newGeneral,
     invitations,
     due,
     notes,
     newNotes,
     update,
     sync,
+    isNewGeneral,
     isNewInvitation,
     isNewDue,
     updateNew,
     syncNew,
     unread: {
-      all: newInvitations + newDue + newUpdates + (syncNew ? 1 : 0),
+      all: newGeneral.length + newInvitations + newDue + newUpdates + (syncNew ? 1 : 0),
+      general: newGeneral.length,
       invitations: newInvitations,
       updates: newUpdates,
       due: newDue,
     },
     counts: {
-      all: (sync ? 1 : 0) + invitations.length + due.length + updates,
+      all: (sync ? 1 : 0) + newGeneral.length + invitations.length + due.length + updates,
+      general: newGeneral.length,
       invitations: invitations.length,
       updates,
       due: due.length,

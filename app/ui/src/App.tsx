@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { api } from '@/lib/api';
+import { api, type NotificationOpen } from '@/lib/api';
 import { MODULES, findModule } from '@/modules';
 import { useApp } from '@/stores/app';
 import { useAccount } from '@/stores/account';
@@ -38,10 +38,14 @@ function onProfileChanged() {
   notificationsForProfile();
 }
 
-/** Another process wrote to the database: every module reloads, and so do the trash and the bell's due tasks. */
+/**
+ * Another process wrote to the database: every module reloads, and so do the trash and the bell's general
+ * notifications (the sync stores new ones) and due tasks.
+ */
 function onDataChanged() {
   MODULES.forEach((m) => m.onDataChanged?.());
   void useTrash.getState().reload();
+  void useNotifications.getState().loadGeneral();
   void useNotifications.getState().loadDue();
 }
 
@@ -53,6 +57,15 @@ async function takeLink() {
   } catch {
     // No link to take (the browser preview, or Rust failed): nothing to open.
   }
+}
+
+/** A system notification was clicked (Rust has brought the window to the front): open its task, or the bell on its tab. */
+function onNotificationOpen({ tab, projectId, taskId }: NotificationOpen) {
+  const n = useNotifications.getState();
+  if (projectId && taskId) void n.openTask(projectId, taskId);
+  // Already open: switch tabs, so what the other tabs showed still counts as read when it closes.
+  else if (n.open) n.setTab(tab);
+  else n.openPanel(tab);
 }
 
 /** App shell: sidebar of registered modules + the selected module (or Trash, or Settings). */
@@ -72,6 +85,7 @@ export function App() {
   useEffect(() => subscribe(api.onSyncStatus((s) => useAccount.getState().setSync(s))), []);
   // A sync or the MCP server changed the projects or the invitations (the board follows the current project).
   useEffect(() => subscribe(api.onProjectsChanged((state) => useProjects.getState().apply(state))), []);
+  useEffect(() => subscribe(api.onNotificationOpen(onNotificationOpen)), []);
   // A link: listen first, then take the one the app may have been started with (taking it twice gets null).
   useEffect(() => {
     const off = subscribe(api.onOpenProject(() => void takeLink()));
