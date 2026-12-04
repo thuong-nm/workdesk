@@ -410,12 +410,14 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   Column; **Start date | Due date** (side by side: native date fields in the ruled-line input look, the browser's own
   picker; empty clears; each saves alone on blur or Enter; a half-typed date keeps the saved one; the start date's
   picker stops at the due date and the other way round; a core error — e.g. the start after the due date — shows as
-  the usual error toast and the field goes back to the saved day); the task's **custom fields**; Source; Assignees;
-  Description; Updates; created / updated captions + Delete.
+  the usual error toast and the field goes back to the saved day); the task's **custom fields**; Assignees;
+  Description; **Source** under it (its `label` caption, the link field with its open-link button, then the "Show /
+  Add source detail" button on the same line, wrapping below it when the column is narrow; D104); Updates; created /
+  updated captions + Delete.
   - *Layout* (DECISIONS D98) — one column while the panel's body is narrower than 700px (a panel under about 744px).
-    From there the title spans the top, the description and updates fill the left column, and the properties (each
-    label above its control), the created / updated captions and the status history sit in a `spacing.panel-side`
-    (288px) column on the right. The switch follows the panel's own width (a container query), not the window's.
+    From there the title spans the top, the description, source and updates fill the left column, and the properties
+    (each label above its control), the created / updated captions and the status history sit in a
+    `spacing.panel-side` (288px) column on the right. The switch follows the panel's own width (a container query), not the window's.
   - *Custom fields* (Notion-like properties) — one row per active field, in the order set in Settings: on the left
     the kind's rough icon (16px) + the name in `body`, `ink-muted`, 160px wide; on the right the value, saved on its
     own. Text / number / link: the ruled-line input (blur or Enter saves, empty clears, "Empty" placeholder; a number

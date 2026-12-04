@@ -49,7 +49,8 @@ interface Sheet {
 /**
  * Right-side panel: the task's code (click to copy, D103) and title, then every property as a "label | value" row
  * (built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D108), the
- * source detail behind a button (D104) and the updates; who created it and its status history with who moved it (D106);
+ * source with its detail behind a button (D104) and the updates; who created it and its status history with who moved
+ * it (D106);
  * Move to project and Move to trash stay at its foot. Escape or a press outside it closes it (a press on a card opens
  * that card instead); picking another task slides the old sheet out, then the new one in.
  */
@@ -278,39 +279,6 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
             <PropertyRow icon="people" label={S.task.assignees} htmlFor="task-assignees">
               <AssigneesInput projectId={task.projectId} value={task.assignees} onChange={(names) => save({ assignees: names })} />
             </PropertyRow>
-            <PropertyRow icon="link" label={S.task.source} htmlFor="task-source">
-              <div className="flex items-center gap-2">
-                <TextInput
-                  id="task-source"
-                  list="task-source-suggestions"
-                  value={source.draft}
-                  placeholder={S.task.sourcePlaceholder}
-                  onFocus={() => source.setFocused(true)}
-                  onChange={(e) => source.setDraft(e.target.value)}
-                  onKeyDown={blurOnEnter}
-                  onBlur={() => {
-                    source.setFocused(false);
-                    const v = source.draft.trim();
-                    if (v !== task.source) save({ source: v });
-                  }}
-                />
-                {url && (
-                  <Button
-                    variant="quiet"
-                    aria-label={S.task.openSource}
-                    title={url.href}
-                    onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
-                  >
-                    <Icon name="external" />
-                  </Button>
-                )}
-              </div>
-              <datalist id="task-source-suggestions">
-                {sources.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </PropertyRow>
             <TaskProperties task={task} />
           </section>
 
@@ -333,11 +301,48 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
               />
             </div>
 
+            {/* The source and its detail belong together, under the description (D104). */}
             <div>
-              <Button onClick={() => setSourceDetail(true)}>
-                <Icon name="link" className="size-4" />
-                {task.sourceDetail ? S.task.showSourceDetail : S.task.addSourceDetail}
-              </Button>
+              <label className="field-label" htmlFor="task-source">
+                {S.task.source}
+              </label>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="flex min-w-48 flex-1 items-center gap-2">
+                  <TextInput
+                    id="task-source"
+                    list="task-source-suggestions"
+                    value={source.draft}
+                    placeholder={S.task.sourcePlaceholder}
+                    onFocus={() => source.setFocused(true)}
+                    onChange={(e) => source.setDraft(e.target.value)}
+                    onKeyDown={blurOnEnter}
+                    onBlur={() => {
+                      source.setFocused(false);
+                      const v = source.draft.trim();
+                      if (v !== task.source) save({ source: v });
+                    }}
+                  />
+                  {url && (
+                    <Button
+                      variant="quiet"
+                      aria-label={S.task.openSource}
+                      title={url.href}
+                      onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
+                    >
+                      <Icon name="external" />
+                    </Button>
+                  )}
+                </div>
+                <Button onClick={() => setSourceDetail(true)}>
+                  <Icon name="link" className="size-4" />
+                  {task.sourceDetail ? S.task.showSourceDetail : S.task.addSourceDetail}
+                </Button>
+              </div>
+              <datalist id="task-source-suggestions">
+                {sources.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
             </div>
 
             <TaskUpdates taskId={task.id} />

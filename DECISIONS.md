@@ -733,7 +733,9 @@ click copies it.
 Markdown, under the description as a button only — "Show source detail", or "Add source detail" when there is none —
 that opens it in a wide dialog, rendered and edited in place like a note. It is a field of the task (a new key, no
 protocol bump, D89), at most 100,000 characters, which Claude reads and writes through the MCP tools (task lists say
-only whether there is one). Developers edit it on their own tasks like the rest.
+only whether there is one). Developers edit it on their own tasks like the rest. The source itself moved there too, out
+of the properties (asked by the user after the first build): under the description sit the source's link field and,
+on the same line, the source detail's button, since the two say the same thing about the task.
 
 **D105 — People's pictures come from the members' accounts.** Asked by the user: an account's picture is its Google
 picture, taken by the server at sign-in, or one the user uploads in Settings → Account; it shows on the account's
