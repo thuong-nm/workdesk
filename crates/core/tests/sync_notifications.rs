@@ -85,3 +85,31 @@ async fn long_feeds_are_fetched_page_by_page() {
     assert_eq!(a.sync().await.notifications_added, 5);
     assert_eq!(notifications::list(&a.app).unwrap().len(), 5);
 }
+
+#[tokio::test]
+async fn a_long_history_is_never_announced_even_over_several_cycles() {
+    let server = FakeServer::new();
+    server.state().notification_page = Some(2);
+    for i in 0..13 {
+        server.notify_assigned("p1", &format!("t{i}"), "Task", "An");
+    }
+    let mut a = device(&server);
+    // Five pages per cycle: the history takes two cycles.
+    assert_eq!(a.sync().await.notifications_added, 10);
+    assert_eq!(a.sync().await.notifications_added, 3);
+    assert!(
+        notifications::claim_unannounced(&mut a.app)
+            .unwrap()
+            .is_empty(),
+        "every page of the history is history"
+    );
+
+    // News after that is announced.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    server.notify_assigned("p1", "t-new", "New", "An");
+    a.sync().await;
+    assert_eq!(
+        notifications::claim_unannounced(&mut a.app).unwrap().len(),
+        1
+    );
+}

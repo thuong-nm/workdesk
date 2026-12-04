@@ -835,9 +835,11 @@ notifications (D116), and activity from other members, limited to what concerns 
   advisory lock, so they become visible in `seq` order and a client that follows `seq` never skips one.
 - **On the client.** Each sync cycle fetches the new events into a local, never-synced `notifications` table
   (migration 0009). Read marks are kept per device, like the rest of the bell (D80), but in the database instead of
-  localStorage, so they follow the profile. The first fetch on a device announces nothing it found waiting, and
-  events older than a day arrive read. A row shows the task's and project's current names when they are still here,
-  and the recorded ones otherwise.
+  localStorage, so they follow the profile. The first fetch on a device records its time (`notifications_since`);
+  events created up to then are history: never announced, and read when more than a day older than that time. A time,
+  not "the first page", because a long history spans several pages and cycles. The UI likewise toasts only events
+  created after it first listed them (minus 5 minutes for clock skew). A row shows the task's and project's current
+  names when they are still here, and the recorded ones otherwise.
 
 **D116 — Workdesk keeps running in the tray and shows system notifications.** Asked by the user ("chạy ngầm, để có
 notification sẽ show thông báo"). Chosen with the user:

@@ -412,16 +412,15 @@ impl SyncEngine {
                     return Ok(());
                 }
             };
-            // The first fetch records its cursor even when empty: what comes later is news, not history.
+            // The first fetch is stored even when empty: it records when history ended (what comes later is news).
             if page.notifications.is_empty() && after.is_some() {
                 return Ok(());
             }
             let more = page.has_more && !page.notifications.is_empty();
-            let first = after.is_none();
             let events = page.notifications;
             report.notifications_added += self
                 .blocking(move |s| {
-                    s.write(|tx| notifications::store_page(tx, &events, first, crate::now_ms()))
+                    s.write(|tx| notifications::store_page(tx, &events, crate::now_ms()))
                 })
                 .await?;
             if !more {

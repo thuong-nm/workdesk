@@ -17,6 +17,21 @@ Entry format:
 
 ---
 
+## 2026-12-04 — A long notification history was announced as news (fix after 39c1cfe)
+
+- **Symptom:** found in review. On a new device, only the first page of the server's notification feed was treated
+  as history; events on later pages, or fetched in the next cycle (5 pages per cycle), became system notifications
+  and in-app toasts all at once.
+- **Root cause:** "history" meant "fetched while there was no cursor yet", which is true only for the first page.
+  The UI likewise toasted everything it had not listed before.
+- **Fix:** `notifications::store_page` records the first fetch's time (`sync_state.notifications_since`); events
+  created up to then are history (announced; read when more than a day older). The UI store toasts only events
+  created after its first list (minus 5 minutes of clock margin).
+- **Verified by:** `sync_notifications::a_long_history_is_never_announced_even_over_several_cycles` (13 events, page
+  size 2), the core unit tests, and the UI test "no toast for what was recorded before the first list".
+- **Lesson:** "first" must be defined by something that stays true across pages and cycles (a time), not by the
+  state of a cursor that the first page already moves.
+
 ## 2026-12-04 — The admin page showed its sign-in form above the dashboard (fixed before the first commit)
 
 - **Symptom:** in headless Chrome, after signing in on `/admin`, the "Đăng nhập" card stayed on top of the dashboard.

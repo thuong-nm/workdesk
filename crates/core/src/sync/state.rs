@@ -23,6 +23,8 @@ pub const ACCOUNT_WORKSPACE_ID: &str = "account_workspace_id";
 
 /// The `seq` of the newest server notification fetched (`GET /v1/notifications?after=`); absent = never fetched.
 pub const NOTIFICATIONS_CURSOR: &str = "notifications_cursor";
+/// When (ms epoch, this device's clock) the first notification fetch happened: events recorded before it are history.
+pub const NOTIFICATIONS_SINCE: &str = "notifications_since";
 
 /// Value of [`PENDING_IMPORT`] asking for the local profile to be copied.
 pub const IMPORT_LOCAL: &str = "local";

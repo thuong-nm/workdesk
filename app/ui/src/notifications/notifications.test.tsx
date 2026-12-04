@@ -443,20 +443,37 @@ describe('general', () => {
     await waitFor(() => expect(useNotifications.getState().generalStatus).toBe('ready'));
     await waitFor(() => expect(mocks.dataChangedHandler).toBeTypeOf('function'));
 
-    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned, fx.roleChanged]);
+    const assigned = { ...fx.assigned, createdAt: Date.now() };
+    mockApi.notificationsGeneral.mockResolvedValue([assigned, fx.roleChanged]);
     act(() => mocks.dataChangedHandler!());
     await waitFor(() => expect(toastTitles()).toEqual(['Nguyễn Văn An assigned you “Kéo thả thẻ”']));
 
     const more = [
-      { ...fx.assigned, id: '43' },
-      { ...fx.assigned, id: '42' },
+      { ...assigned, id: '43' },
+      { ...assigned, id: '42' },
     ];
-    mockApi.notificationsGeneral.mockResolvedValue([...more, fx.assigned, fx.roleChanged]);
+    mockApi.notificationsGeneral.mockResolvedValue([...more, assigned, fx.roleChanged]);
     act(() => mocks.dataChangedHandler!());
     await waitFor(() => expect(toastTitles()).toContain('2 new notifications'));
     const t = useToasts.getState().toasts.at(-1)!;
     act(() => t.action!.onClick());
     expect(tab(/^General/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('no toast for what was recorded before the first list (a new device catching up)', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([]);
+    await renderApp();
+    await waitFor(() => expect(useNotifications.getState().generalStatus).toBe('ready'));
+    await waitFor(() => expect(mocks.dataChangedHandler).toBeTypeOf('function'));
+
+    // The first sync brings an event from two hours ago: listed as new, not announced.
+    const waiting = { ...fx.assigned, createdAt: Date.now() - 2 * 60 * 60_000 };
+    mockApi.notificationsGeneral.mockResolvedValue([waiting]);
+    act(() => mocks.dataChangedHandler!());
+    await waitFor(() => expect(useNotifications.getState().general).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(toastTitles()).toEqual([]);
   });
 
   it('no toast while the panel is open', async () => {

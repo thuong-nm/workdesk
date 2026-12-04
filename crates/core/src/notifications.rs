@@ -23,8 +23,9 @@ pub const LIST_LIMIT: usize = 200;
 const KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Past this many, the oldest are deleted.
 const KEEP_ROWS: i64 = 300;
-/// On a database's first fetch, events older than this arrive read: a new device is not handed a month of news.
-const FIRST_FETCH_NEW_MS: i64 = 24 * 60 * 60 * 1000;
+/// History (events from before the database's first fetch) older than this arrives read: a new device is not handed a
+/// month of news.
+const HISTORY_NEW_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// What happened (the wire's `kind`, camelCase in IPC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -81,14 +82,23 @@ pub(crate) fn cursor(conn: &Connection) -> Result<Option<i64>> {
 }
 
 /// Stores a fetched page and moves the cursor past it; returns how many events are new here. Events of a kind this
-/// version does not know are skipped (the cursor still moves past them). On the database's first fetch (`first`) the
-/// events count as announced, and those older than a day as read.
+/// version does not know are skipped (the cursor still moves past them).
+///
+/// The database's first fetch records when it happened (`notifications_since`). Events recorded before then are
+/// history: they count as announced, and those older than a day before it as read. Deciding by time rather than by
+/// page keeps a long history history even when it takes several pages or cycles to fetch.
 pub(crate) fn store_page(
     conn: &Connection,
     events: &[ServerNotification],
-    first: bool,
     now: i64,
 ) -> Result<usize> {
+    let since = match state::get_i64(conn, state::NOTIFICATIONS_SINCE)? {
+        Some(since) => since,
+        None => {
+            state::set(conn, state::NOTIFICATIONS_SINCE, &now.to_string())?;
+            now
+        }
+    };
     let mut cursor = cursor(conn)?.unwrap_or(0);
     let mut added = 0;
     let mut insert = conn.prepare_cached(
@@ -102,8 +112,9 @@ pub(crate) fn store_page(
             continue;
         }
         let created_at = if e.created_at > 0 { e.created_at } else { now };
-        let read_at = (first && now - created_at > FIRST_FETCH_NEW_MS).then_some(now);
-        let notified_at = first.then_some(now);
+        let history = created_at <= since;
+        let read_at = (history && since - created_at > HISTORY_NEW_MS).then_some(now);
+        let notified_at = history.then_some(now);
         added += insert.execute(params![
             e.seq,
             e.kind,
@@ -266,6 +277,8 @@ mod tests {
         }
     }
 
+    /// Stores `events` as a fetch at `now`: the database's first one (`first`), else one after an earlier first
+    /// fetch, long ago.
     fn store_events(
         store: &mut Store,
         events: &[ServerNotification],
@@ -273,7 +286,12 @@ mod tests {
         now: i64,
     ) -> usize {
         store
-            .write(|tx| store_page(tx, events, first, now))
+            .write(|tx| {
+                if !first && state::get_i64(tx, state::NOTIFICATIONS_SINCE)?.is_none() {
+                    state::set(tx, state::NOTIFICATIONS_SINCE, "1")?;
+                }
+                store_page(tx, events, now)
+            })
             .unwrap()
     }
 
@@ -396,7 +414,7 @@ mod tests {
         store_events(
             &mut store,
             &[
-                event(1, "task_assigned", now - 3 * FIRST_FETCH_NEW_MS),
+                event(1, "task_assigned", now - 3 * HISTORY_NEW_MS),
                 event(2, "task_assigned", now - 1000),
             ],
             true,
@@ -411,6 +429,34 @@ mod tests {
             vec![("2", false), ("1", true)]
         );
         assert!(claim_unannounced(&mut store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn history_stays_history_over_several_fetches() {
+        let mut store = Store::open_in_memory().unwrap();
+        let first = now_ms();
+        store_events(
+            &mut store,
+            &[event(1, "task_assigned", first - 5000)],
+            true,
+            first,
+        );
+        // The rest of the history comes in later pages (or cycles); an event recorded after the first fetch is news.
+        let later = first + 60_000;
+        store_events(
+            &mut store,
+            &[
+                event(2, "task_assigned", first - 4000),
+                event(3, "task_assigned", first + 1000),
+            ],
+            false,
+            later,
+        );
+        let announced = claim_unannounced(&mut store).unwrap();
+        assert_eq!(
+            announced.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["3"]
+        );
     }
 
     #[test]

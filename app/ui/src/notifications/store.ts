@@ -329,6 +329,8 @@ export function useNotificationFeedNow(): { feed: Feed; now: number } {
 /** Invitations (or general notifications) toasted together when they arrive this close to each other. */
 const BATCH_MS = 800;
 const DUE_DEBOUNCE_MS = 400;
+/** How far the server's clock may be ahead of this one before a new general notification looks old. */
+const GENERAL_CLOCK_MARGIN_MS = 5 * 60_000;
 
 /**
  * Keeps the bell current; App calls it once and runs the returned cleanup on unmount. Due tasks are read again when the
@@ -397,8 +399,11 @@ export function startNotifications(): () => void {
     batchTimer = setTimeout(announce, BATCH_MS);
   });
 
-  // General notification ids already known; null until the first list arrived (that one is not news).
+  // General notification ids already known; null until the first list arrived (that one is not news). Events recorded
+  // before that list (less a margin for the server's clock) are not news either: on a new device the first sync
+  // brings them after an empty first list, and the app announces nothing it found waiting (DECISIONS D115).
   let knownGeneral: Set<string> | null = null;
+  let generalSince = 0;
   let freshGeneral: GeneralNotification[] = [];
   let generalTimer: ReturnType<typeof setTimeout> | undefined;
   const announceGeneral = () => {
@@ -412,7 +417,10 @@ export function startNotifications(): () => void {
       action: { label: S.notifications.view, onClick: () => st().openPanel('general') },
     });
   };
-  const seedGeneral = (general: GeneralNotification[]) => (knownGeneral = new Set(general.map((n) => n.id)));
+  const seedGeneral = (general: GeneralNotification[]) => {
+    knownGeneral = new Set(general.map((n) => n.id));
+    generalSince = Date.now() - GENERAL_CLOCK_MARGIN_MS;
+  };
   if (st().generalStatus === 'ready') seedGeneral(st().general);
   const offGeneral = useNotifications.subscribe((s, prev) => {
     if (s.generalStatus !== 'ready') {
@@ -426,7 +434,7 @@ export function startNotifications(): () => void {
       return;
     }
     if (s.general === prev.general) return;
-    const added = s.general.filter((n) => !n.read && !knownGeneral!.has(n.id));
+    const added = s.general.filter((n) => !n.read && !knownGeneral!.has(n.id) && n.createdAt >= generalSince);
     s.general.forEach((n) => knownGeneral!.add(n.id));
     if (added.length === 0) return;
     freshGeneral.push(...added);

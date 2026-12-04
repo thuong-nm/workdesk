@@ -652,7 +652,8 @@ local `notifications` table (version 5).
 - `notifications(seq, kind, project_id, project_name, task_id, task_title, role, actor_name, created_at, read_at,
   notified_at)`: the [notification](#notifications-v1notifications-bearer) events fetched for this account (account
   databases only; never synced, so read marks are per device). `sync_state.notifications_cursor` = the greatest
-  `seq` fetched (missing = never fetched). Events of an unknown `kind` are skipped; events older than 30 days, and all
+  `seq` fetched (missing = never fetched); `sync_state.notifications_since` = the local time (ms) of the first fetch,
+  which tells history from news. Events of an unknown `kind` are skipped; events older than 30 days, and all
   but the newest 300, are deleted.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
@@ -854,9 +855,11 @@ One cycle (serialized per database; the engine uses **its own connection** to th
    column deleted on another is never hidden.
 6. Seed / import when this was the first successful pull of the personal workspace (see above).
 7. **Notifications**: `GET /v1/notifications?after=<notifications_cursor>` (0 when missing), up to 5 pages per cycle
-   while `has_more`; each page is stored with the new cursor in one transaction. The first fetch of a database (no
-   cursor yet) stores its events as already announced, and those older than a day as read, so a new device does not
-   announce history; it records the cursor even when empty. A later empty page writes nothing. `404` (a server from
+   while `has_more`; each page is stored with the new cursor in one transaction. The first fetch of a database
+   records its time as `notifications_since`; an event created at or before it is history, stored as already
+   announced, and read when it is more than a day older than that time. So a new device announces nothing it found
+   waiting, however many pages or cycles the history takes. The first fetch records the cursor even when empty; a
+   later empty page writes nothing. `404` (a server from
    before version 5) is an empty page; another failure other than a lost session or an outdated app is logged and
    the events wait for the next cycle.
 8. `last_sync_at` — written to the database only when the cycle changed something, so an idle cycle does not move
