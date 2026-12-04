@@ -649,6 +649,15 @@ it and every task's value of it (`board_purge_field`), with the shared-project w
 change: purging a field and its values was already part of protocol 3 (`docs/sync-protocol.md` → Entities). The MCP
 server still has no tool to delete a field, so it gets none to purge one.
 
+## After 1.2.0: card borders and a wider task panel
+
+**D97 — A card's border takes its priority's colour.** Asked by the user. The colours are the pennant's (D93): Urgent
+`status-red`, High `highlight-red`, Medium `highlight-yellow`, Low `highlight-blue`; a card without a priority keeps
+its ink border, and the dragged copy keeps the colour. The pennant stays: it carries the priority's name for screen
+readers and in its tooltip, and a reader who can't tell the colours apart still has its shape. The lighter borders
+(High, Medium) are softer than ink on paper; they say "this card has a priority" at a glance and the pennant says
+which.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

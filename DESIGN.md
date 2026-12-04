@@ -366,7 +366,8 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 
 - **Task card** — the wash of its column's role (`tint-<role>`; plain `surface` in a `pencil` column such as
   Pending), so a card's colour says where it stands at a glance; while dragged it takes the wash of the column it
-  is over. 2px ink border, `sketch-N` by id hash, `shadow-sketch`, padding 12. Content, top to bottom (DECISIONS
+  is over. 2px ink border, or in its priority's colour when it has one (the pennant's colours below; DECISIONS D97),
+  `sketch-N` by id hash, `shadow-sketch`, padding 12. Content, top to bottom (DECISIONS
   D95): a row of marks — on My Board the project's icon, then the **priority pennant** (a 20px rough flag, inked,
   filled with its priority's colour and no word: Urgent `status-red`, High `highlight-red`, Medium
   `highlight-yellow`, Low `highlight-blue`; its name in the tooltip and for screen readers), then the type badge (one
