@@ -173,6 +173,10 @@ pub(crate) struct TrashedOut {
 #[derive(Debug, Serialize)]
 pub(crate) struct TaskSummary {
     pub id: String,
+    /// The task's code (its board's code and number, e.g. "WEB-00011"; "#00011" on a board without a code). Absent
+    /// before it has a number.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
     pub title: String,
     pub column: Ref,
     #[serde(rename = "type")]
@@ -191,6 +195,9 @@ pub(crate) struct TaskSummary {
     pub description_preview: String,
     /// The description is longer than the preview (board_get_task returns all of it).
     pub description_truncated: bool,
+    /// The task has a source detail (board_get_task returns it).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_source_detail: bool,
     /// 1-based place in its column (1 = top), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<usize>,
@@ -203,6 +210,7 @@ impl TaskSummary {
         let (description_preview, description_truncated) = preview(&t.description, PREVIEW_CHARS);
         TaskSummary {
             id: t.id.clone(),
+            code: t.code.clone(),
             title: t.title.clone(),
             column: Ref {
                 id: t.column_id.clone(),
@@ -217,6 +225,7 @@ impl TaskSummary {
             fields: field_values(t, fields),
             description_preview,
             description_truncated,
+            has_source_detail: !t.source_detail.is_empty(),
             position: None,
             updated_at: iso_utc(t.updated_at),
         }
@@ -227,6 +236,9 @@ impl TaskSummary {
 #[derive(Debug, Serialize)]
 pub(crate) struct TaskFull {
     pub id: String,
+    /// The task's code (e.g. "WEB-00011"); absent before it has a number.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
     pub title: String,
     pub column: Ref,
     #[serde(rename = "type")]
@@ -243,6 +255,12 @@ pub(crate) struct TaskFull {
     pub fields: BTreeMap<String, Value>,
     /// Markdown.
     pub description: String,
+    /// The task as its source has it, in markdown; absent when there is none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source_detail: String,
+    /// Who created it ("Claude" for tasks created here); absent when unknown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub created_by: String,
     /// 1-based place in its column (1 = top), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<usize>,
@@ -256,6 +274,7 @@ impl TaskFull {
     pub fn new(t: &Task, fields: &[Field]) -> Self {
         TaskFull {
             id: t.id.clone(),
+            code: t.code.clone(),
             title: t.title.clone(),
             column: Ref {
                 id: t.column_id.clone(),
@@ -269,6 +288,8 @@ impl TaskFull {
             priority: t.priority.clone(),
             fields: field_values(t, fields),
             description: t.description.clone(),
+            source_detail: t.source_detail.clone(),
+            created_by: t.created_by.clone(),
             position: None,
             in_trash: t.deleted,
             created_at: iso_utc(t.created_at),
@@ -325,7 +346,7 @@ pub(crate) struct UpdateOut {
     /// When it happened (UTC).
     pub at: String,
     pub text: String,
-    /// Who wrote it ("Claude" for updates added here; may be empty).
+    /// Who wrote it, or who moved the task for a column change ("Claude" for what was done here; may be empty).
     pub author: String,
     /// Set when the entry is a column change the app recorded (D94): the columns' names as they were then.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -702,6 +723,11 @@ mod tests {
             type_color: None,
             source: String::new(),
             description: String::new(),
+            source_detail: String::new(),
+            number: Some(11),
+            code: "WEB-00011".into(),
+            created_by: String::new(),
+            created_by_person: String::new(),
             assignees: vec![],
             sort_key: "a".into(),
             start_date: Some("2026-03-14".into()),
@@ -719,6 +745,8 @@ mod tests {
             .collect(),
         };
         let out = serde_json::to_value(TaskSummary::new(&task, &fields)).unwrap();
+        assert_eq!(out["code"], "WEB-00011");
+        assert!(out.get("has_source_detail").is_none());
         assert_eq!(
             out["fields"],
             serde_json::json!({ "Priority": "High", "Tags": ["High"], "Points": 3 })

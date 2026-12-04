@@ -58,7 +58,8 @@ pub(crate) struct ListTasksParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct TaskParams {
-    /// The task's id (preferred; from board_list_tasks) or its exact title (case-insensitive).
+    /// The task's id (preferred; from board_list_tasks), its code (e.g. "WEB-00011", "WEB-11", or "#11" on the
+    /// board in use) or its exact title (case-insensitive).
     pub task: String,
     /// The project (board) to work on: its code (e.g. "WEB"), id or name (case-insensitive; "Personal" is the user's own board). Omit
     /// for the board the Workdesk app shows (see board_list_projects).
@@ -80,8 +81,12 @@ pub(crate) struct CreateTaskParams {
     pub source: Option<String>,
     /// The task's description in markdown. Default empty.
     pub description: Option<String>,
-    /// People to assign, by name or id (names are case-insensitive). A name nobody has yet creates that
-    /// person. Default: nobody.
+    /// The task as its source has it, in markdown (a ticket's text, an email's body…; at most 100,000
+    /// characters). The app shows it behind a "Show source detail" button. Default empty.
+    pub source_detail: Option<String>,
+    /// People to assign, by name or id (names are case-insensitive). On the personal board a name nobody has yet
+    /// creates that person; on a project only its members can be assigned (see board_list_people). Default:
+    /// nobody.
     pub assignees: Option<Vec<String>>,
     /// Where in the column: "top" (default), "bottom", or a 1-based number (1 = top).
     pub position: Option<PositionArg>,
@@ -98,7 +103,8 @@ pub(crate) struct CreateTaskParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct UpdateTaskParams {
-    /// The task's id (preferred) or its exact title (case-insensitive).
+    /// The task's id (preferred), its code (e.g. "WEB-00011", "WEB-11", or "#11" on the board in use) or its exact
+    /// title (case-insensitive).
     pub task: String,
     /// New title. Omit to keep it.
     pub title: Option<String>,
@@ -109,8 +115,11 @@ pub(crate) struct UpdateTaskParams {
     pub source: Option<String>,
     /// New description in markdown; replaces the whole description. "" clears it. Omit to keep it.
     pub description: Option<String>,
-    /// The complete new list of assignees (names or ids; unknown names create people). It replaces the
-    /// current list, so include the people to keep; [] removes everyone. Omit to keep the list.
+    /// New source detail in markdown (the task as its source has it); replaces it. "" clears it. Omit to keep it.
+    pub source_detail: Option<String>,
+    /// The complete new list of assignees (names or ids). On the personal board unknown names create people; on a
+    /// project only its members can be assigned. It replaces the current list, so include the people to keep;
+    /// [] removes everyone. Omit to keep the list.
     pub assignees: Option<Vec<String>>,
     /// New start date "YYYY-MM-DD" (a calendar day, no time). "" clears it. Omit to keep it.
     pub start_date: Option<String>,
@@ -125,7 +134,8 @@ pub(crate) struct UpdateTaskParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct MoveTaskParams {
-    /// The task's id (preferred) or its exact title (case-insensitive).
+    /// The task's id (preferred), its code (e.g. "WEB-00011", "WEB-11", or "#11" on the board in use) or its exact
+    /// title (case-insensitive).
     pub task: String,
     /// Target column: id or name (case-insensitive). Omit to reorder within the task's current column.
     pub column: Option<String>,
@@ -283,7 +293,8 @@ pub(crate) struct CreateProjectParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct AddTaskUpdateParams {
-    /// The task's id (preferred) or its exact title (case-insensitive).
+    /// The task's id (preferred), its code (e.g. "WEB-00011", "WEB-11", or "#11" on the board in use) or its exact
+    /// title (case-insensitive).
     pub task: String,
     /// What happened, in plain text (line breaks kept; at most 10000 characters).
     pub text: String,
@@ -312,7 +323,8 @@ pub(crate) struct CreateFieldParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct SetFieldValueParams {
-    /// The task's id (preferred) or its exact title (case-insensitive).
+    /// The task's id (preferred), its code (e.g. "WEB-00011", "WEB-11", or "#11" on the board in use) or its exact
+    /// title (case-insensitive).
     pub task: String,
     /// The custom field: its code (e.g. "WEB"), id or name (case-insensitive; see board_list_fields).
     pub field: String,
@@ -478,7 +490,8 @@ impl WorkdeskServer {
     )]
     async fn board_get_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let task = resolve_task_any(s, project, &p.task)?;
             full_with_position(s, project, &task)
         })
@@ -507,6 +520,7 @@ impl WorkdeskServer {
                 task_type: p.task_type,
                 source: p.source.unwrap_or_default(),
                 description: p.description.unwrap_or_default(),
+                source_detail: p.source_detail.unwrap_or_default(),
                 assignees: p.assignees.unwrap_or_default(),
                 position: position_or(p.position.as_ref(), Position::Top)?,
                 start_date: p.start_date,
@@ -536,23 +550,26 @@ impl WorkdeskServer {
                 && p.task_type.is_none()
                 && p.source.is_none()
                 && p.description.is_none()
+                && p.source_detail.is_none()
                 && p.assignees.is_none()
                 && p.start_date.is_none()
                 && p.due_date.is_none()
                 && p.priority.is_none()
             {
                 return Err(ToolError::new(
-                    "Nothing to change: pass at least one of title, type, source, description, assignees, \
+                    "Nothing to change: pass at least one of title, type, source, description, source_detail, assignees, \
                      start_date, due_date or priority. To move the task use board_move_task; for custom fields \
                      use board_set_field_value.",
                 ));
             }
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let patch = TaskPatch {
                 title: p.title,
                 task_type: p.task_type,
                 source: p.source,
                 description: p.description,
+                source_detail: p.source_detail,
                 assignees: p.assignees,
                 start_date: p.start_date,
                 due_date: p.due_date,
@@ -572,7 +589,8 @@ impl WorkdeskServer {
     )]
     async fn board_move_task(&self, Parameters(p): Parameters<MoveTaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let position = position_or(p.position.as_ref(), Position::Top)?;
             let before = board::resolve_task(s, project, &p.task)?;
             let task = board::move_task(s, project, &before.id, p.column.as_deref(), position)?;
@@ -592,7 +610,8 @@ impl WorkdeskServer {
     )]
     async fn board_delete_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let task = board::delete_task(s, project, &p.task)?;
             let fields = board::list_fields(s, project, false)?;
             Ok(json!({
@@ -610,7 +629,8 @@ impl WorkdeskServer {
     )]
     async fn board_restore_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let found = resolve_task_any(s, project, &p.task)?;
             let task = board::restore_task(s, project, &found.id)?;
             let positions = positions(s, project)?;
@@ -672,7 +692,8 @@ impl WorkdeskServer {
     )]
     async fn board_purge_task(&self, Parameters(p): Parameters<TaskParams>) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let task = resolve_task_any(s, project, &p.task)?;
             board::purge_task(s, project, &task.id)?;
             Ok(json!({ "purged": { "id": task.id, "title": task.title } }))
@@ -914,9 +935,11 @@ impl WorkdeskServer {
     }
 
     #[tool(
-        description = "List the people known to the board (everyone who has been assigned to a task), \
-                       with id and name, alphabetically, and how many live tasks each is assigned to. \
-                       Assigning a new name in board_create_task or board_update_task creates a person.",
+        description = "List the people known to the board, with id and name, alphabetically, how many live \
+                       tasks each is assigned to, and whether they are a member of the project. On a project, \
+                       tasks can only be assigned to its members (invite someone in the app first); on the \
+                       personal board, assigning a new name in board_create_task or board_update_task creates \
+                       a person.",
         annotations(read_only_hint = true)
     )]
     async fn board_list_people(&self, Parameters(p): Parameters<ProjectParams>) -> CallToolResult {
@@ -933,7 +956,8 @@ impl WorkdeskServer {
                 .into_iter()
                 .map(|p| {
                     let n = counts.get(&p.id).copied().unwrap_or(0);
-                    json!({ "id": p.id, "name": p.name, "assigned_tasks": n })
+                    let member = people.iter().any(|q| q.id == p.id && q.member);
+                    json!({ "id": p.id, "name": p.name, "assigned_tasks": n, "member": member })
                 })
                 .collect();
             Ok(json!({ "people": out }))
@@ -954,7 +978,8 @@ impl WorkdeskServer {
         Parameters(p): Parameters<TaskParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let task = resolve_task_any(s, project, &p.task)?;
             let updates: Vec<UpdateOut> = board::list_task_updates(s, project, &task.id)?
                 .iter()
@@ -986,7 +1011,8 @@ impl WorkdeskServer {
                 text: p.text,
                 author: UPDATE_AUTHOR.into(),
             };
-            let update = board::add_task_update(s, p.project.as_deref(), &p.task, input)?;
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let update = board::add_task_update(s, project.as_deref(), &p.task, input)?;
             Ok(UpdateOut::from(&update))
         })
         .await
@@ -1050,7 +1076,8 @@ impl WorkdeskServer {
         Parameters(p): Parameters<SetFieldValueParams>,
     ) -> CallToolResult {
         self.run(move |s| {
-            let project = p.project.as_deref();
+            let project = task_project(s, p.project.as_deref(), &p.task)?;
+            let project = project.as_deref();
             let task = board::set_field_value(s, project, &p.task, &p.field, p.value)?;
             full_with_position(s, project, &task)
         })
@@ -1143,6 +1170,15 @@ fn full_with_position(
         out.position = positions(s, project)?.get(&task.id).copied();
     }
     Ok(out)
+}
+
+/// The board a tool works on for a task: the one asked for, else the board whose code the task's code starts with
+/// (`WEB-11`; D103), else none (the app's board).
+fn task_project(s: &Store, project: Option<&str>, task: &str) -> Result<Option<String>, ToolError> {
+    match project {
+        Some(p) => Ok(Some(p.to_string())),
+        None => Ok(board::project_of_task_code(s, task)?),
+    }
 }
 
 /// A task by id, or by exact title among live tasks and then among tasks in the trash (core only matches

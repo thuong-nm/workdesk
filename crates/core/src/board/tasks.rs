@@ -149,6 +149,12 @@ fn board_of_code(conn: &Connection, key: &str) -> Result<Option<String>> {
     })
 }
 
+/// The board (its id) a task code names when it starts with a board's code (`WEB-11` → the board coded `WEB`;
+/// D103), so a task can be named by its code alone.
+pub fn project_of_task_code(store: &Store, key: &str) -> Result<Option<String>> {
+    board_of_code(store.conn(), key)
+}
+
 /// The next number on the board `ws` (D103): one above the highest any of its tasks has, trashed ones included, so a
 /// number is not given twice here. On a synced board the server keeps it or gives another one.
 pub(crate) fn next_number(conn: &Connection, ws: &str) -> Result<i64> {

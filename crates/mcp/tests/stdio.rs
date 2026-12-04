@@ -284,6 +284,20 @@ fn speaks_mcp_over_stdio() {
     assert_eq!(task["type"]["name"], "Feature");
     assert_eq!(task["assignees"][0]["name"], "An");
     assert_eq!(task["position"], 1);
+    assert_eq!(
+        task["code"], "#00001",
+        "the personal board has no code (D103)"
+    );
+    assert_eq!(task["created_by"], "Claude");
+
+    // A task is found by its code; its source detail is kept and returned whole (D104).
+    let detailed = server.call_ok(
+        "board_update_task",
+        json!({ "task": "#1", "source_detail": "## Ticket\nFrom the tracker." }),
+    );
+    assert_eq!(detailed["id"], id.as_str());
+    let got = server.call_ok("board_get_task", json!({ "task": "#00001" }));
+    assert_eq!(got["source_detail"], "## Ticket\nFrom the tracker.");
 
     let moved = server.call_ok("board_move_task", json!({ "task": id, "column": "Done" }));
     assert_eq!(moved["task"]["column"]["name"], "Done");
@@ -755,8 +769,8 @@ fn dates_updates_and_custom_fields_over_stdio() {
             .iter()
             .map(|u| u.author.as_str())
             .collect::<Vec<_>>(),
-        ["", "Claude", "Claude"],
-        "the column change is the app's, unsigned"
+        ["Claude", "Claude", "Claude"],
+        "a column change Claude made is Claude's too (D106)"
     );
     drop(store);
     server.finish();

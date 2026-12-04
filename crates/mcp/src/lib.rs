@@ -174,7 +174,11 @@ impl Db {
     }
 
     fn open(path: &Path) -> Result<Store, ToolError> {
-        Store::open(path).map_err(|e| {
+        // What Claude writes is Claude's: a task's creator, an update's author, a column change (D106).
+        Store::open(path).map(|mut store| {
+            store.set_author("Claude");
+            store
+        }).map_err(|e| {
             let reason = match &e {
                 Error::Io(io) => io.to_string(),
                 other => other.to_string(),

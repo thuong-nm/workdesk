@@ -31,8 +31,8 @@ pub use fields::{
 pub use people::{list_people, resolve_or_create_people};
 pub use tasks::{
     create_task, delete_task, empty_trash, get_task, list_all_tasks, list_sources, list_tasks,
-    list_trash, move_task, move_task_to_project, purge_task, resolve_task, restore_task,
-    trashed_at, update_task,
+    list_trash, move_task, move_task_to_project, project_of_task_code, purge_task, resolve_task,
+    restore_task, trashed_at, update_task,
 };
 pub use types::{create_type, delete_type, list_types, resolve_type, update_type};
 pub use updates::{
