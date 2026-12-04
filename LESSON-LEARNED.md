@@ -17,6 +17,20 @@ Entry format:
 
 ---
 
+## 2026-12-04 — An unchanged element made its drawing look edited (fix after 79a84b8)
+
+- **Symptom:** found in review. Sending an element again with the same properties (a drag that ends where it
+  started) wrote no element row, but moved the drawing's `updated_at`: it jumped up the "recently changed" list and
+  a sync write was queued.
+- **Root cause:** `drawings::elements::write_changes` bumped the drawing whenever `upserts` was non-empty, although
+  the upsert's `ON CONFLICT … DO UPDATE … WHERE <something differs>` correctly wrote nothing.
+- **Fix:** `write_changes` adds up the rows each upsert and erasure changed (`execute` returns 0 for a filtered
+  conflict) and moves `updated_at` only when that is above 0.
+- **Verified by:** `drawings::tests::apply_writes_whole_elements_and_reads_them_back_in_stacking_order` now checks
+  the drawing's `hlc`, `version` and `updated_at`; it fails with the old condition and passes with the new one.
+- **Lesson:** when a write can be a no-op, decide follow-up writes from the rows actually changed, not from what was
+  asked.
+
 ## 2026-12-04 — Background preferences: a failed save still changed behaviour; start-up waited on the profile lock (fix after eb56eab)
 
 - **Symptom:** found in review. `background_set` changed the in-memory switch before saving it, so a failed save left

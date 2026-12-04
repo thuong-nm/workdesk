@@ -354,7 +354,8 @@ fn drawing_of(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, String)>
 }
 
 /// Writes checked elements and erasures into `drawing_id` (already resolved, live) and moves the drawing's
-/// `updated_at`. Returns every element erased (the ones asked for and the connectors bound to them).
+/// `updated_at` when a row actually changed: elements sent again unchanged leave the drawing as it was (not edited,
+/// nothing to sync). Returns every element erased (the ones asked for and the connectors bound to them).
 pub(crate) fn write_changes(
     tx: &Transaction<'_>,
     ws: &str,
@@ -364,6 +365,8 @@ pub(crate) fn write_changes(
 ) -> Result<Vec<String>> {
     let now = now_ms();
     let in_batch: HashSet<&str> = upserts.iter().map(|e| e.id.as_str()).collect();
+    // Rows written: an upsert of an unchanged element, or the erasure of an erased one, writes none.
+    let mut changed = 0usize;
     for e in upserts {
         match drawing_of(tx, &e.id)? {
             Some((other, _)) if other != drawing_id => {
@@ -390,7 +393,7 @@ pub(crate) fn write_changes(
                 )));
             }
         }
-        tx.execute(
+        changed += tx.execute(
             "INSERT INTO drawing_elements (id, workspace_id, drawing_id, created_at, updated_at, deleted, kind,
                  shape, sort_key, group_id, geometry, style, text, binding)
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
@@ -470,7 +473,7 @@ pub(crate) fn write_changes(
             "UPDATE drawing_elements SET deleted = 1, updated_at = ?2 WHERE id = ?1 AND deleted = 0",
         )?;
         for id in &erased {
-            upd.execute(params![id, now])?;
+            changed += upd.execute(params![id, now])?;
         }
     }
     let live: i64 = tx.query_row(
@@ -483,7 +486,7 @@ pub(crate) fn write_changes(
             "A drawing can hold at most {MAX_ELEMENTS} elements. Start a new drawing for the rest."
         )));
     }
-    if !upserts.is_empty() || !erased.is_empty() {
+    if changed > 0 {
         tx.execute(
             "UPDATE drawings SET updated_at = ?2 WHERE id = ?1",
             params![drawing_id, now],

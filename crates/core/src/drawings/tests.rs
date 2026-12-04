@@ -85,6 +85,17 @@ fn stamp(s: &Store, id: &str) -> (String, i64, i64) {
         .unwrap()
 }
 
+/// `(hlc, version, updated_at)` of a drawing's row.
+fn drawing_stamp(s: &Store, id: &str) -> (String, i64, i64) {
+    s.conn()
+        .query_row(
+            "SELECT hlc, version, updated_at FROM drawings WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
 #[test]
 fn create_list_rename_pin_and_find_by_title() {
     let mut s = store();
@@ -162,10 +173,14 @@ fn apply_writes_whole_elements_and_reads_them_back_in_stacking_order() {
     assert_eq!(a.style["fill"], "yellow");
     assert_eq!(content.elements[2].binding["route"], "elbow");
 
-    // Re-sending an element unchanged writes nothing (no new stamp, nothing to sync).
+    // Re-sending an element unchanged writes nothing (no new stamp, nothing to sync), and the drawing does not look
+    // edited either.
     let before = stamp(&s, "a");
+    let drawing_before = drawing_stamp(&s, &d.id);
+    std::thread::sleep(std::time::Duration::from_millis(2));
     apply_elements(&mut s, &d.id, upsert(vec![shape("a", "V", "Đầu\ntiên")])).unwrap();
     assert_eq!(stamp(&s, "a"), before);
+    assert_eq!(drawing_stamp(&s, &d.id), drawing_before);
 
     // A change rewrites that element only.
     let mut moved = shape("a", "V", "Đầu\ntiên");
