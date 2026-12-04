@@ -928,6 +928,27 @@ Markdown, rendered and edited on click; it now uses the note's editor — prose-
 a moment after you stop typing and when you leave it — instead of the smaller field that saved only on leaving. The
 source detail's dialog works the same way.
 
+## After 1.5.0: the Report
+
+**D125 — The Report is put together from what the database already keeps.** Asked by the user ("when I open it I
+know what I did today on the tasks"; then by day, week, month and custom range). A fourth module, **Report**, lists
+the tasks something happened to in a period, on every board, each with its events: created (`created_at`,
+`created_by`), moved and updates written (the timeline, D94, by `at`), fields edited and trash moves (the wall time of
+each field's stamp in `field_hlcs`). No activity log was added: an append-only log of every change would have to sync
+to show work done on another device, so it would be a new entity, a protocol bump and a server deployed first, and it
+would start empty. Built from synced data, the report needs none of that, reads the same on every device and covers
+the days before it existed. The price, said in the view and the MCP tool: an edited field shows its last edit only,
+without the old value, and without an author (a stamp names a device, and the MCP server shares the app's device).
+Rules where the spec left room: changes within a minute of a task's creation belong to creating it; the column (moves
+cover it), the order and the number are not edits; edits of one task less than two minutes apart with nothing
+between them are one event; a move counts as finishing the task when its column, found by name among today's
+columns, is a done column; weeks run Monday to Sunday; a report covers at most 366 days; the UI sends the range in
+local time and core knows no time zone, except `local_days` for the MCP tool (`report_activity`, `from`/`to` days,
+times written with their offset). Filtering by an author keeps only that author's events, so edits and trash moves
+show only under Everyone, and the view says how many it hid. The author named in the events is "You" when it is the
+signed-in name (or empty on the local profile); someone else's name is written next to the event. **Copy report**
+writes Markdown for a daily or weekly report. Measured: 90 ms for 3000 active tasks (release build), so no index.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
