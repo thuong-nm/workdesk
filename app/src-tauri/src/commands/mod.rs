@@ -6,4 +6,5 @@ pub mod drawings;
 pub mod notes;
 pub mod notifications;
 pub mod projects;
+pub mod report;
 pub mod updater;

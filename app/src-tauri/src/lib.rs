@@ -204,6 +204,7 @@ pub fn run() {
             commands::notifications::notifications_due,
             commands::notifications::notifications_general,
             commands::notifications::notifications_mark_read,
+            commands::report::report_activity,
             commands::background::background_get,
             commands::background::background_set,
             commands::background::app_set_locale,

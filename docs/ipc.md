@@ -144,6 +144,36 @@ interface BackgroundSettings { // this computer's, whatever profile is active (D
   autostartAvailable: boolean; // false in the Microsoft Store copy
   notifyGeneral: boolean; notifyInvitations: boolean; notifyDue: boolean; // system notifications (default true)
 }
+interface ActivityQuery { // report_activity (DECISIONS D125)
+  from: number; to: number;   // ms since the Unix epoch: `from` included, `to` excluded; at most 366 days apart
+  projects?: string[];        // boards (ids, codes or names); missing or [] = every board
+  author?: string | null;     // only what this author did (case-insensitive; "" = no author): edits and trash moves,
+                              // which have no author, are then left out
+}
+interface Activity {
+  from: number; to: number;
+  me: string;                 // the author name of the person's own changes; "" on the local profile
+  authors: string[];          // who created, moved or wrote something in the range, before `author`: `me` first
+  unattributedHidden: number; // edits and trash moves the `author` filter left out (0 without it)
+  summary: { tasks: number; done: number /* tasks moved to a done column */; created: number; updates: number; moves: number };
+  boards: BoardActivity[];    // the personal board first, then the projects; only boards with something to show
+}
+interface BoardActivity { projectId: string; name: string; code: string; tasks: TaskActivity[] /* latest first */ }
+interface TaskActivity {
+  id: string; code: string; title: string; // as the task is now
+  columnName: string; columnColor: Color; columnDone: boolean; typeName: string | null; typeColor: Color | null;
+  deleted: boolean;                        // in the trash now
+  events: ActivityEvent[];                 // oldest first
+}
+type ActivityEvent = // `at`: ms since the Unix epoch
+  | { kind: 'created'; at: number; author: string }
+  | { kind: 'moved'; at: number; author: string; from: string; to: string; done: boolean } // column names as they were; done: `to` holds finished tasks
+  | { kind: 'update'; at: number; author: string; id: string; text: string /* markdown */ }
+  | { kind: 'edited'; at: number; fields: EditedField[]; customFields: string[] /* field names */ }
+  | { kind: 'trashed'; at: number }
+  | { kind: 'restored'; at: number };
+type EditedField = 'title' | 'description' | 'type' | 'priority' | 'startDate' | 'dueDate' | 'assignees' | 'source'
+  | 'sourceDetail';
 ```
 
 Wherever a command takes `column`, `taskType`, `assignee` or `task`, it accepts an id (the UI always sends ids)
@@ -226,6 +256,7 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `notifications_due` | `{ today: string, until: string }` (`"YYYY-MM-DD"`) | `DueTask[]`: due on or before `until`, on **every** board of the open database (not only the current project) |
 | `notifications_general` | — | `GeneralNotification[]`, newest first, at most 200 (`[]` on the local profile) |
 | `notifications_mark_read` | `{ ids: string[] \| null }` | `null`; `null` marks every one read. Unknown ids are ignored |
+| `report_activity` | `{ query: ActivityQuery }` | `Activity`: the tasks something happened to in the range, on **every** board (or those of `projects`); see [Report](#report) |
 | `background_get` | — | `BackgroundSettings` |
 | `background_set` | `{ settings: Partial<Omit<BackgroundSettings, 'autostartAvailable'>> }` | `BackgroundSettings` as they are now; `storage` when the system refused to change starting with the computer |
 | `app_set_locale` | `{ locale: 'en' \| 'vi' \| 'zh-CN' }` | `null`: the language of system notifications and of the tray menu (the UI sends it at start and when it changes) |
@@ -494,6 +525,19 @@ Event:
   is back on the personal board and the UI shows that board (`workdesk://data-changed` fires too). The app's own
   commands don't send it by themselves; after a profile switch (`workdesk://profile-changed`) the UI re-reads
   everything anyway.
+
+## Report
+
+`report_activity` puts the Report view together from what the database already keeps (DECISIONS D125), so it
+covers any range, days from before the view existed included, and reads the same on every device:
+
+- `created`: the task's `createdAt` and `createdBy`; `moved` and `update`: its timeline (`TaskUpdate`), by `at`.
+- `edited`, `trashed`, `restored`: the wall time of each field's stamp (`docs/sync-protocol.md` → Local schema). A
+  stamp is the **last** change of a field, so an edit is reported once, at its latest time, without the old value
+  and without an author. Changes within a minute of the task's creation belong to creating it; the column (moves
+  cover it), the order and the number are not edits; edits of one task less than two minutes apart, with nothing
+  between them, are one event.
+- The UI sends the range: the person's local day, week (Monday to Sunday) or month, or the days they picked.
 
 ## Trash
 
