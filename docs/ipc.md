@@ -83,6 +83,22 @@ interface DueTask { // a task of the notification bell's "Due" tab
   columnId: string; columnName: string; columnColor: Color;
   projectId: string; projectName: string; personal: boolean /* the personal board */; role: 'owner' | 'editor';
 }
+interface GeneralNotification { // the notification bell's "General" tab (DECISIONS D111)
+  id: string; // the server's seq, as text
+  kind: 'taskAssigned' | 'roleChanged' | 'removedFromProject';
+  projectId: string; projectName: string; // the name here when the project still is, else as it was
+  taskId: string; taskTitle: string;      // taskAssigned only ('' otherwise); the title here when the task still is
+  taskAvailable: boolean;                 // the task is on a board here (not trashed), so it can be opened
+  role: '' | 'owner' | 'manager' | 'developer'; // roleChanged: the new role
+  actorName: string;                      // who did it (a name, else an email address)
+  createdAt: number; read: boolean;
+}
+interface BackgroundSettings { // this computer's, whatever profile is active (DECISIONS D112)
+  runInBackground: boolean;    // closing the window keeps Workdesk in the tray (default true)
+  autostart: boolean;          // starts with the computer, hidden in the tray (default false; read from the system)
+  autostartAvailable: boolean; // false in the Microsoft Store copy
+  notifyGeneral: boolean; notifyInvitations: boolean; notifyDue: boolean; // system notifications (default true)
+}
 ```
 
 Wherever a command takes `column`, `taskType`, `assignee` or `task`, it accepts an id (the UI always sends ids)
@@ -151,6 +167,11 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `notes_export` | `{ note, path }` | `null`; writes the note's body to `path` (UTF-8, LF), replacing the file |
 | `notes_import` | `{ paths: string[] }` | `Note[]`, one per file (title = file name without the extension, body = the file); `invalid` naming the file when one is not UTF-8 or is over 1 MB, and then nothing is imported |
 | `notifications_due` | `{ today: string, until: string }` (`"YYYY-MM-DD"`) | `DueTask[]`: due on or before `until`, on **every** board of the open database (not only the current project) |
+| `notifications_general` | — | `GeneralNotification[]`, newest first, at most 200 (`[]` on the local profile) |
+| `notifications_mark_read` | `{ ids: string[] \| null }` | `null`; `null` marks every one read. Unknown ids are ignored |
+| `background_get` | — | `BackgroundSettings` |
+| `background_set` | `{ settings: Partial<Omit<BackgroundSettings, 'autostartAvailable'>> }` | `BackgroundSettings` as they are now; `storage` when the system refused to change starting with the computer |
+| `app_set_locale` | `{ locale: 'en' \| 'vi' \| 'zh-CN' }` | `null`: the language of system notifications and of the tray menu (the UI sends it at start and when it changes) |
 | `search` | `{ query: { text, kinds?: ('task' \| 'note')[], limit? } }` | `SearchHit[]` |
 | `settings_get` | `{ key }` | `string \| null` |
 | `settings_set` | `{ key, value }` | `null` |
@@ -168,6 +189,9 @@ Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
   reloads what it shows. Emitted within ~1 s of the write; the app's own writes don't trigger it.
 - `workdesk://projects-changed` (payload `ProjectsState`, see [Projects](#projects)): such a write changed the
   projects or the invitations.
+- `workdesk://notification-open` (payload `{ tab: 'general' | 'invitations' | 'due', projectId?: string, taskId?:
+  string }`): a system notification was clicked (the window is already shown and focused). With `taskId` the UI opens
+  that task on its board, otherwise the bell on `tab`.
 - `workdesk://open-project` (no payload): a `workdesk://project/<id>` link reached the app (see [Links](#links)); the
   UI takes it with `app_take_open_request`.
 
@@ -213,6 +237,14 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
   today, then upcoming), then the personal board before the projects (in `projects_list` order), then by column and
   place on the board. A malformed or missing date rejects with `invalid`. Call it again on
   `workdesk://data-changed`, after the app's own writes and at midnight.
+- `notifications_general` (the bell's "General" tab): what other members did that concerns this account, fetched from
+  the sync server by each sync cycle (`docs/sync-protocol.md` → Notifications) and kept on this device for 30 days;
+  read marks stay on this device. New ones arrive with `workdesk://data-changed`. While the window is not in use the
+  app also shows them as system notifications (once each), as it does for new invitations; tasks overdue or due
+  today get one system notification a day, from 9:00 local time. Each kind can be turned off with `background_set`.
+- Closing the main window with `runInBackground` on hides it into the tray (minimises it where there is no tray) and
+  Workdesk keeps syncing; the tray menu's "Quit" ends it. Started by the autostart entry (`--background`), the window
+  stays hidden until it is opened from the tray or Workdesk is launched again.
 - Updater commands reject with code `update`. `settings_get` returns `null` for a missing key.
 - Wherever a command takes `note`, it accepts an id (the UI always sends ids) or an exact title (case-insensitive).
   `NoteFilter.text` matches like `TaskFilter.text`, in the title or the body. A note's title is one line of at most

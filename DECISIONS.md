@@ -762,6 +762,48 @@ like the screen.
 crate), to the right of what the drawing already holds; text widths are estimated in Rust and the UI wraps the text
 when it draws. There is no tool that deletes a drawing for good (D60).
 
+## After 1.3.0: general notifications and running in the background
+
+**D111 — A "General" tab in the bell, fed by events the sync server records.** Asked by the user: general
+notifications, such as being assigned a task. Chosen with the user: the bell gets a General tab (All / General /
+Invitations / Updates / Due) for three kinds: a task assigned to you by another member, your role changed by the
+owner, and your removal from a project. This replaces two points of D80's "Not built": operating-system
+notifications (D112), and activity from other members, limited to what concerns you. Who changed what in general and
+@mentions are still not built.
+- **Where the events come from.** Considered: (1) the client spots a task newly assigned to its member person while
+  it applies pulled records; (2) the server records an event when it stores the change. Chose 2, with the user. The
+  client sees only the device that wrote a record, not the account, so (1) could not say who assigned the task, would
+  announce your own assignment made on another of your devices, and would announce history whenever records arrive
+  again (a new device, a full re-pull, a developer seeing a task again). The server knows who pushed. It records an
+  event in the transaction of the change, and never for what an account does to itself.
+- **Protocol.** `GET /v1/notifications?after=<seq>` goes into protocol 5. Version 5 is not released or deployed yet,
+  so there is no new version. Nothing in push or pull changes. A server without the endpoint answers `404`, which a
+  client reads as no events. Events are kept 30 days. They are inserted last in their transaction, under one
+  advisory lock, so they become visible in `seq` order and a client that follows `seq` never skips one.
+- **On the client.** Each sync cycle fetches the new events into a local, never-synced `notifications` table
+  (migration 0009). Read marks are kept per device, like the rest of the bell (D80), but in the database instead of
+  localStorage, so they follow the profile. The first fetch on a device announces nothing it found waiting, and
+  events older than a day arrive read. A row shows the task's and project's current names when they are still here,
+  and the recorded ones otherwise.
+
+**D112 — Workdesk keeps running in the tray and shows system notifications.** Asked by the user ("chạy ngầm, để có
+notification sẽ show thông báo"). Chosen with the user:
+- **Closing the window hides it into the system tray**, on by default (Settings → Background & notifications), so
+  sync goes on. The first time, a notification says where Workdesk went. The tray menu has Open and Quit. On Linux
+  the tray needs the AppIndicator library. Without it, Workdesk runs without a tray and closing the window minimises
+  it instead. On macOS a click on the Dock icon brings the window back.
+- **Starting with the computer**, off by default, hidden in the tray (`--background`, `tauri-plugin-autostart`). The
+  Microsoft Store copy does not offer it yet: an MSIX package can't use the registry's Run key and needs a
+  `StartupTask` in its manifest.
+- **System notifications** (`tauri-plugin-notification`), shown by the Rust side so they work while the window is
+  hidden: General events, new invitations, and one daily reminder at 9:00 local time (or at the first check after
+  it) of the tasks overdue or due today. General events and invitations are announced only while the window is not
+  in use, because the app shows its own toast otherwise. The due reminder is always shown, as nothing in the app
+  announces it. Each of the three kinds can be turned off. A click focuses the window and opens the task, or the
+  bell's tab (`workdesk://notification-open`). The text follows the UI's language (`app_set_locale`).
+- These preferences belong to the computer, not to a profile: they are kept in the local database's `app_settings`
+  (`background.*`) whatever profile is active.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
