@@ -270,12 +270,12 @@ records of entities listed before it), with the protocol version that introduced
 | # | entity | since | `data` fields (besides the envelope) |
 |---|---|---|---|
 | 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.1 also `code` (a project's short code, `""` = none) and `icon` (`""`, `"emoji:<emoji>"` or a `data:image/…;base64,…` URL) |
-| 2 | `people` | 1 | `name`, `created_at`, `updated_at` |
+| 2 | `people` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.4 also `avatar` (`""` or a `data:image/(png\|jpeg\|webp);base64,…` URL; written by the server on a member's person, never by clients) |
 | 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at`; since version 3 also `done` (integer 0/1: tasks in this column are finished, so they get no due-date reminders) |
 | 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`) |
+| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`); since Workdesk 1.4 also `number` (the task's number on its board, an integer ≥ 1, or `null` = none yet), `source_detail` (Markdown), `created_by` (a display name, or `""`) and `created_by_person` (that person's id on the board, or `""`) |
 | 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
-| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise) |
+| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise); since Workdesk 1.4 also `author_person` (the author's person id on the board, or `""`) |
 | 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
 | 9 | `board_field_values` | 3 | `task_id`, `field_id` (a `board_fields` id of the same workspace), `value` (see below), `created_at`, `updated_at` |
 
@@ -317,6 +317,17 @@ records of entities listed before it), with the protocol version that introduced
   `board_task_updates` record with `kind` `"move"`, `from_column` and `to_column`, author `""` and the text
   `Moved from “A” to “B”.`, so a client that does not know the keys shows it as a plain update. Clients that know them
   show it apart (the task's status history) and never edit or delete it on its own; it goes with its task.
+- **Task numbers, source detail, authors and pictures** (Workdesk 1.4, migration `0008_task_codes_authors_avatars.sql`,
+  same rules as the keys above, so no protocol bump). A client numbers the task it creates (its board's highest
+  number + 1, trashed tasks included) and the server keeps or replaces that number (Projects → Task numbers); the
+  client numbers its existing tasks in creation order at the lowest stamp when it upgrades, so the server's numbers
+  win. A task's code is its board's `code` and its number (`WEB-00011`; `#00011` when the board has none); it is not
+  stored. `created_by` / `created_by_person` and an update's `author` / `author_person` name who did it: the signed-in
+  account (and, on a project, its member's person), `"Claude"` from the MCP server; a column change now has its author
+  too. A member's person's `avatar` is the account's picture, written by the server (Projects → Avatars).
+- **A project's tasks go to its members** (Workdesk 1.4): a client creates no person on a project and names only its
+  members' people in a task's `assignees` (plus those the task already had); the server enforces it for every version
+  (Projects → Project people).
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
@@ -559,8 +570,10 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 
 Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
 `0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
-adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, and migration `0007_task_update_moves.sql`
-adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#entities)).
+adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, migration `0007_task_update_moves.sql`
+adds `board_task_updates.kind`, `from_column` and `to_column`, and migration `0008_task_codes_authors_avatars.sql` adds
+`people.avatar`, `board_tasks.number` (with an index on the workspace and number), `source_detail`, `created_by`,
+`created_by_person` and `board_task_updates.author_person` (see [Entities](#entities)).
 
 - Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,
