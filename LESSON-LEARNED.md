@@ -31,6 +31,15 @@ Entry format:
 - **Lesson:** when a write can be a no-op, decide follow-up writes from the rows actually changed, not from what was
   asked.
 
+## 2026-12-04 — Any MCP client with "cursor" in its name signed as Cursor (fix after a5d1539)
+
+- **Symptom:** found in review. A client named `precursor-agent` (or anything containing "windsurf") would sign its
+  task updates "Cursor" (or "Windsurf") instead of its own name.
+- **Root cause:** `crates/mcp/src/client.rs` matched those two with `Match::Contains`; only "zed" was guarded.
+- **Fix:** both are `Match::Prefix` (Cursor sends `cursor-vscode`); `Match::Contains` is gone.
+- **Verified by:** the unit test `other_apps_sign_with_their_title_else_their_name` and the stdio test of authors.
+- **Lesson:** match a client id on its start or exactly; a substring match lets unrelated names in.
+
 ## 2026-12-04 — Background preferences: a failed save still changed behaviour; start-up waited on the profile lock (fix after eb56eab)
 
 - **Symptom:** found in review. `background_set` changed the in-memory switch before saving it, so a failed save left

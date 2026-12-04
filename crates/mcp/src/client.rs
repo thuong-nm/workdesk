@@ -19,9 +19,10 @@ const KNOWN_CLIENTS: &[(Match, &str)] = &[
     // of its own named `local-agent-mode-<server key>`.
     (Match::Prefix("claude"), "Claude"),
     (Match::Prefix("local-agent-mode-"), "Claude"),
-    // Cursor (renamed Grok Build in 2026-11) sends `cursor-vscode`; it must come before the VS Code entries.
-    (Match::Contains("cursor"), "Cursor"),
-    (Match::Contains("windsurf"), "Windsurf"),
+    // Cursor (renamed Grok Build in 2026-11) sends `cursor-vscode`; it must come before the VS Code entries. A
+    // prefix, not "contains": `precursor-agent` is not Cursor.
+    (Match::Prefix("cursor"), "Cursor"),
+    (Match::Prefix("windsurf"), "Windsurf"),
     (Match::Prefix("gemini"), "Gemini CLI"),
     (Match::Prefix("codex"), "Codex"),
     (Match::Exact("visual studio code"), "VS Code"),
@@ -36,7 +37,6 @@ const KNOWN_CLIENTS: &[(Match, &str)] = &[
 enum Match {
     Exact(&'static str),
     Prefix(&'static str),
-    Contains(&'static str),
 }
 
 impl Match {
@@ -44,7 +44,6 @@ impl Match {
         match self {
             Match::Exact(s) => name == *s,
             Match::Prefix(s) => name.starts_with(s),
-            Match::Contains(s) => name.contains(s),
         }
     }
 }
@@ -143,8 +142,11 @@ mod tests {
             author_for(Some(&client("acme-agent", Some("  ")))),
             "acme-agent"
         );
-        // "zed" only as the whole name: an app whose name merely contains it keeps its own.
+        // "zed" only as the whole name, Cursor and Windsurf only at the start: an app whose name merely contains
+        // one keeps its own.
         assert_eq!(author_of("optimized-agent"), "optimized-agent");
+        assert_eq!(author_of("precursor-agent"), "precursor-agent");
+        assert_eq!(author_of("my-windsurf-tools"), "my-windsurf-tools");
     }
 
     #[test]
