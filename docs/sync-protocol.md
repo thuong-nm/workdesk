@@ -49,7 +49,7 @@ version behind it.
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
 | 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`); task start and due dates; entities `board_task_updates`, `board_fields` and `board_field_values` (task timelines and custom fields). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
 | 4 | [Roles](#roles) (Workdesk 1.3): `manager` (was `editor`) and `developer`, who pulls only the tasks assigned to it (other records come `hidden`) and is refused other changes (`refused` reasons `forbidden` and `not_visible`); [member people](#member-people); an invitation's `role`, its [email](#invitation-emails) (`locale`, `emailed`) and `PATCH /v1/projects/{id}/members/{user_id}`. No new entity. A version-3 client sees `editor` for both roles and is served as before, except that a developer's version-3 request for its project is `426`. |
-| 5 | Entities `drawings` and `drawing_elements` (Workdesk 1.4, the Drawings module), personal workspace only. A version-4 client is served without them. |
+| 5 | Entities `drawings` and `drawing_elements` (Workdesk 1.4, the Drawings module), personal workspace only. A version-4 client is served without them. [Notifications](#notifications-v1notifications-bearer): `GET /v1/notifications`, the events the server records when someone assigns you a task, changes your role or removes you from a project. |
 
 ## Errors
 
@@ -261,6 +261,48 @@ failure is logged (without the address) and changes nothing else. Limits: 3 emai
 hours), 20 per inviting account (then one every 30 minutes), 50 for the whole server (then one every 5 minutes); an
 invitation over a limit is stored all the same, with `emailed: false`.
 
+## Notifications (`/v1/notifications`, Bearer)
+
+Since version 5. The server records an **event** when someone does something that concerns another account, so that
+account's app can tell it. An event is recorded in the transaction of its change, so it exists exactly when the change
+was stored, and never for what an account does to itself.
+
+| `kind` | Recorded for | When |
+|---|---|---|
+| `task_assigned` | each member whose [member person](#member-people) a project task's `assignees` gain | a push stores a project's `board_tasks` record that is not deleted, whose `assignees` after the merge hold that person while the version stored before did not (a new task: none did); never for the account that pushed it |
+| `role_changed` | the member | the owner changes the member's role (`PATCH /v1/projects/{id}/members/{user_id}`) and the role really changes |
+| `removed_from_project` | the member | the owner removes the member (`DELETE /v1/projects/{id}/members/{user_id}`); leaving a project records nothing |
+
+`GET /v1/notifications?after=<seq>&limit=<n>`: `after` defaults to 0 (an integer ≥ 0), `limit` to 200 (1–200);
+anything else is `400 validation` naming the parameter. Returns the caller's events with `seq > after` from the last
+30 days, ordered by `seq` ascending:
+
+```json
+{ "notifications": [ {
+    "seq": 42, "kind": "task_assigned",
+    "project_id": "uuid", "project_name": "Web",
+    "task_id": "t1", "task_title": "Fix login",
+    "role": null,
+    "actor_name": "An",
+    "created_at": 1764830000000
+  } ],
+  "has_more": false }
+```
+
+- `seq` comes from one sequence for all accounts, so an account's numbers have gaps. Events become visible in `seq`
+  order (a transaction inserts its events last, under a lock held until it commits), so a client keeps the greatest
+  `seq` it received as its cursor and asks with `after=<cursor>` until `has_more` is false; it never skips one.
+- An event shows what was true when it was recorded: `project_name` (the project's name on the server), `actor_name`
+  (who did it: the account's name, or its email address when it has none) and `task_title` (the task's `title` after
+  the merge). `role` is the new role: `owner`, `manager` or `developer`. A field the kind does not use is `null`
+  (`task_id` and `task_title` outside `task_assigned`, `role` outside `role_changed`). An event outlives its project:
+  a removed member still lists it, and so does everyone after the project is deleted.
+- Events are kept **30 days**: older ones are no longer listed, and the server deletes them. The server keeps no read
+  state; what a client has shown or marked read stays on the device.
+- Clients ignore kinds they do not know (a later version may add some). A server without this endpoint (before
+  version 5) answers `404 not_found`; a client takes that as no notifications, not as a sync error.
+- Like the `/v1/projects` routes, it answers a version-2 request `404 not_found`.
+
 ## Sync endpoints (`/v1/sync/*`, Bearer)
 
 ### Entities
@@ -335,7 +377,7 @@ records of entities listed before it), with the protocol version that introduced
   most 128 KiB of JSON, `style` and `binding` 4 KiB, `text` 10 000 characters.
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
-- Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
+- Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`, `notifications`.
 - A client skips records of entities it does not know. The server rejects unknown entities and entities newer than
   the request's version (`400 validation`), and never sends a client records of an entity newer than its version
   (see [Versioning](#versioning)). So the server is updated before clients that send a new entity.
@@ -523,6 +565,8 @@ endpoint takes a user id that selects whose personal data is read.
 | Projects an account owns | 100 (`400 validation` on `POST /v1/projects`) |
 | Members and pending invitations of a project, together | 50 (`400 validation` on `POST /v1/projects/{id}/invites`) |
 | Project name | 1–100 characters after trimming |
+| Events per `GET /v1/notifications` page | 200 |
+| Events kept | 30 days (see [Notifications](#notifications-v1notifications-bearer)) |
 | `GET /v1/auth/google/start`, `GET /v1/auth/google/callback` | 20 per minute per client IP |
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
@@ -577,7 +621,8 @@ Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the mig
 `0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
 adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, and migration `0007_task_update_moves.sql`
 adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#entities)); migration
-`0008_drawings.sql` adds `drawings` and `drawing_elements` (version 5).
+`0008_drawings.sql` adds `drawings` and `drawing_elements` (version 5); migration `0009_notifications.sql` adds the
+local `notifications` table (version 5).
 
 - Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`, and those added
   later: `board_task_updates`, `board_fields`, `board_field_values`, `drawings`, `drawing_elements`) have five more
@@ -602,6 +647,11 @@ adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#e
   older client, so that client's cursor may have moved past records it never received; re-applying known records
   changes nothing (a merge with a version already merged is a no-op). This full pull is not a *first pull*:
   `first_pull_done` is left as it is.
+- `notifications(seq, kind, project_id, project_name, task_id, task_title, role, actor_name, created_at, read_at,
+  notified_at)`: the [notification](#notifications-v1notifications-bearer) events fetched for this account (account
+  databases only; never synced, so read marks are per device). `sync_state.notifications_cursor` = the greatest
+  `seq` fetched (missing = never fetched). Events of an unknown `kind` are skipped; events older than 30 days, and all
+  but the newest 300, are deleted.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
 - `sync_inbox(server_seq, entity, id, record)`: pulled records waiting to be applied (see below). `server_seq` comes
@@ -800,9 +850,15 @@ One cycle (serialized per database; the engine uses **its own connection** to th
    restored. Then live tasks whose column is deleted or missing move to the end of that workspace's default column.
    Both are ordinary, stamped writes, so every board always keeps a column and a task created on one device in a
    column deleted on another is never hidden.
-6. Seed / import when this was the first successful pull of the personal workspace (see above), then `last_sync_at`
-   — written to the database only when the cycle changed something, so an idle cycle does not move `data_version`
-   and reload the UI every minute (the published status keeps the time in memory).
+6. Seed / import when this was the first successful pull of the personal workspace (see above).
+7. **Notifications**: `GET /v1/notifications?after=<notifications_cursor>` (0 when missing), up to 5 pages per cycle
+   while `has_more`; each page is stored with the new cursor in one transaction. The first fetch of a database (no
+   cursor yet) stores its events as already announced, and those older than a day as read, so a new device does not
+   announce history; it records the cursor even when empty. A later empty page writes nothing. `404` (a server from
+   before version 5) is an empty page; another failure other than a lost session or an outdated app is logged and
+   the events wait for the next cycle.
+8. `last_sync_at` — written to the database only when the cycle changed something, so an idle cycle does not move
+   `data_version` and reload the UI every minute (the published status keeps the time in memory).
 
 When a cycle wrote anything, the app's own connection sees `PRAGMA data_version` change and the existing
 `workdesk://data-changed` event reloads the UI — the same path as changes made by the MCP server.

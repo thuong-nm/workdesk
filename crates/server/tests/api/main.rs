@@ -7,6 +7,7 @@ mod common;
 mod google;
 mod migrations;
 mod misc;
+mod notifications;
 mod projects;
 mod roles;
 mod sync;

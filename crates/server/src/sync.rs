@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
 use crate::merge::{is_valid_field_stamp, merge, stamp, won_everything, Fields, Version, DELETED};
+use crate::notifications::{self, Assignments};
 use crate::projects::{self, Role};
 use crate::protocol::{ClientProtocol, DRAWINGS_SINCE, FIELDS_SINCE, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
@@ -856,6 +857,9 @@ async fn store(
 /// sequence numbers; they become visible at commit, in order, so a concurrent pull of one workspace can never skip
 /// one. Membership is read again after the project's lock, so a member removed (or a project deleted) a moment ago is
 /// refused at once.
+///
+/// A project task stored with a member's person newly in its `assignees` records a `task_assigned` event for that
+/// member (not for the caller), in the same transaction ([`crate::notifications`]).
 pub async fn push(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -917,6 +921,7 @@ pub async fn push(
         }
     }
     let mut stored = load_stored(&mut tx, &wanted).await?;
+    let mut assignments = Assignments::default();
 
     for rec in records {
         let Some((stream, role)) = stream_of(&rec) else {
@@ -1025,6 +1030,12 @@ pub async fn push(
                         resequence_children(&mut tx, project_id, &rec.id).await?;
                     }
                 }
+                if let (Stream::Project(project_id), BOARD_TASKS) = (stream, rec.entity.as_str()) {
+                    let before = current.map(|c| &c.version);
+                    assignments
+                        .task_stored(&mut tx, project_id, auth.user_id, &rec.id, before, &result)
+                        .await?;
+                }
                 if project_workspace {
                     if let Some(Value::String(name)) =
                         result.data.as_ref().and_then(|d| d.get("name"))
@@ -1069,6 +1080,7 @@ pub async fn push(
             }
         }
     }
+    notifications::record(&mut tx, auth.user_id, &assignments.events).await?;
     tx.commit().await?;
     tracing::debug!(
         user_id = %auth.user_id,

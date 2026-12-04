@@ -11,6 +11,7 @@
 //! | `POST /v1/auth/logout`, `GET /v1/auth/me` | Bearer |
 //! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project |
 //! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` (`DELETE`; `PATCH` since version 4) | Bearer, version 3; shared workspaces and roles ([`projects`]) |
+//! | `GET /v1/notifications` | Bearer, version 5 (served from version 3, like `/v1/projects`); what others did that concerns the caller ([`notifications`]) |
 //! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":4}` / `503 {"status":"unavailable",…}` |
 //!
 //! Every response carries `Workdesk-Protocol: 4`; version-3 requests are still served (no roles but owner and
@@ -61,6 +62,7 @@ pub mod error;
 pub mod extract;
 pub mod mail;
 pub mod merge;
+pub mod notifications;
 pub mod oauth;
 pub mod projects;
 pub mod protocol;
@@ -129,6 +131,7 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/projects/{id}/members/{user_id}",
             delete(projects::remove_member).patch(projects::set_role),
         )
+        .route("/v1/notifications", get(notifications::list))
         .route_layer(axum::middleware::from_fn(projects::require_version));
 
     Router::new()
@@ -248,8 +251,8 @@ pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// Deletes sign-in flows and refresh tokens a day after they expired, revokes sessions without a live refresh token
-/// and deletes sessions revoked more than 30 days ago.
+/// Deletes sign-in flows and refresh tokens a day after they expired, revokes sessions without a live refresh token,
+/// deletes sessions revoked more than 30 days ago and notifications older than [`notifications::RETENTION_DAYS`].
 pub async fn purge_expired(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM oauth_flows WHERE expires_at < now() - interval '1 day'")
         .execute(pool)
@@ -265,6 +268,10 @@ pub async fn purge_expired(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     sqlx::query("DELETE FROM sessions WHERE revoked_at < now() - interval '30 days'")
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM notifications WHERE created_at < now() - make_interval(days => $1)")
+        .bind(notifications::RETENTION_DAYS)
         .execute(pool)
         .await?;
     Ok(())

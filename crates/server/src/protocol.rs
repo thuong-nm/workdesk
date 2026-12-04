@@ -16,7 +16,7 @@
 //! | 2 | Entity `notes`. |
 //! | 3 | Projects (`/v1/projects`, `GET /v1/sync/pull?workspace=`) and per-field merge (record `fields`, push outcomes `merged` and `refused`). A version-2 client reaches its personal workspace only, without field stamps. |
 //! | 4 | Project roles: managers and developers (who see only the tasks assigned to them: `hidden` pull records, push refusals `forbidden` and `not_visible`), member people, an invitation's role, its email and `PATCH /v1/projects/{id}/members/{user_id}`. A version-3 client sees `editor` for both roles; as a developer it gets `426` for that project. |
-//! | 5 | Entities `drawings` and `drawing_elements` (personal workspace only). A version-4 client is served without them. |
+//! | 5 | Entities `drawings` and `drawing_elements` (personal workspace only); `GET /v1/notifications` ([`crate::notifications`]). A version-4 client is served without the entities. |
 
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
