@@ -21,6 +21,8 @@ for (const m of read('src/styles/themes.css').matchAll(/\[data-theme='([\w-]+)'\
 const HIGHLIGHTS = ['yellow', 'blue', 'green', 'pink', 'orange', 'pencil', 'red'];
 /** Card washes by column role ("pencil" columns keep plain `surface` cards). */
 const TINTS = ['yellow', 'blue', 'green', 'pink', 'orange', 'red'];
+/** Drawing inks (DESIGN.md → Palette roles in drawings). */
+const PENS = ['blue', 'green', 'red', 'orange'];
 /** [text, background] pairs that occur in the UI. */
 const PAIRS = [
   ['ink', 'canvas'], ['ink', 'surface'], ['ink', 'surface-sunken'],
@@ -32,6 +34,8 @@ const PAIRS = [
   ['danger', 'canvas'], ['danger', 'surface'], ['danger', 'surface-sunken'],
   // A task card takes its column's wash: title in ink, source in ink-muted.
   ...TINTS.flatMap((r) => [['ink', `tint-${r}`], ['ink-muted', `tint-${r}`]]),
+  // Drawings: strokes and text in a coloured ink, on the drawing's paper and on an exported/previewed surface.
+  ...PENS.flatMap((r) => [[`pen-${r}`, 'canvas'], [`pen-${r}`, 'surface']]),
 ];
 const MIN = 4.5;
 

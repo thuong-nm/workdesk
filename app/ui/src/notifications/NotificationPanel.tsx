@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import type { DueTask, Invitation, UpdateInfo } from '@/lib/api';
+import type { DueTask, GeneralKind, GeneralNotification, Invitation, UpdateInfo } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDay, formatDayLong } from '@/lib/dates';
 import { S } from '@/lib/strings';
@@ -15,10 +15,11 @@ import { Icon, type IconName } from '@/components/sketch/Icon';
 import { MarkdownView } from '@/components/editor';
 import { NOTIFICATION_TABS, type Feed, type NotificationTab, type SyncProblem } from './feed';
 import type { ReleaseNote } from './releaseNotes';
-import { useNotifications } from './store';
+import { generalText, useNotifications } from './store';
 
 const TAB_LABEL: Record<NotificationTab, () => string> = {
   all: () => S.notifications.tabAll,
+  general: () => S.notifications.tabGeneral,
   invitations: () => S.notifications.tabInvitations,
   updates: () => S.notifications.tabUpdates,
   due: () => S.notifications.tabDue,
@@ -91,6 +92,57 @@ function SyncRow({ problem, isNew, now }: { problem: SyncProblem; isNew: boolean
   );
 }
 
+// ---- General ---------------------------------------------------------------------------------------------------
+
+const GENERAL_ICON: Record<GeneralKind, IconName> = { taskAssigned: 'checkbox', roleChanged: 'people', removedFromProject: 'people' };
+
+/**
+ * Someone assigned you a task (opens it while it is on a board here), changed your role (opens the project while it
+ * is still here) or removed you from a project (nothing to open).
+ */
+function GeneralRow({ item, isNew, now }: { item: GeneralNotification; isNew: boolean; now: number }) {
+  const openTask = useNotifications((s) => s.openTask);
+  const openProject = useNotifications((s) => s.openProject);
+  const projectHere = useProjects((s) => s.projects.some((p) => p.id === item.projectId));
+  let open: (() => void) | null = null;
+  if (item.kind === 'taskAssigned' && item.taskAvailable) open = () => void openTask(item.projectId, item.taskId);
+  else if (item.kind === 'roleChanged' && projectHere) open = () => void openProject(item.projectId);
+  const when = timeAgo(item.createdAt, now);
+  const content = (
+    <>
+      <Icon name={GENERAL_ICON[item.kind]} className="mt-half size-4 shrink-0 text-ink-muted" />
+      <span className="min-w-0 flex-1">
+        <span className="wd-text-body block break-words text-ink">
+          {isNew && <NewMark />}
+          {generalText(item)}
+        </span>
+        <span className="wd-text-caption block text-ink-muted">{item.kind === 'taskAssigned' ? `${item.projectName} · ${when}` : when}</span>
+      </span>
+    </>
+  );
+  return (
+    <li>
+      {open ? (
+        <button type="button" className={cn(ROW, 'hover:bg-surface-sunken')} onClick={open}>
+          {content}
+        </button>
+      ) : (
+        <div className={ROW}>{content}</div>
+      )}
+    </li>
+  );
+}
+
+function GeneralError() {
+  const error = useNotifications((s) => (s.generalStatus === 'error' ? s.generalError : null));
+  if (!error) return null;
+  return (
+    <p role="alert" className="wd-text-caption px-2 py-2 text-danger">
+      {S.notifications.generalLoadFailed} {error}
+    </p>
+  );
+}
+
 // ---- Invitations -----------------------------------------------------------------------------------------------
 
 function InvitationRow({ invitation, isNew, now, onDecline }: { invitation: Invitation; isNew: boolean; now: number; onDecline: (i: Invitation) => void }) {
@@ -147,10 +199,10 @@ function JoiningRow({ name }: { name: string }) {
 // ---- Due -------------------------------------------------------------------------------------------------------
 
 function DueRow({ task, isNew }: { task: DueTask; isNew: boolean }) {
-  const open = useNotifications((s) => s.openDueTask);
+  const open = useNotifications((s) => s.openTask);
   return (
     <li>
-      <button type="button" className={cn(ROW, 'hover:bg-surface-sunken')} onClick={() => void open(task)}>
+      <button type="button" className={cn(ROW, 'hover:bg-surface-sunken')} onClick={() => void open(task.projectId, task.id)}>
         <Icon name="calendar" className={cn('mt-half size-4 shrink-0', task.when === 'overdue' ? 'text-danger' : 'text-ink-muted')} />
         <span className="min-w-0 flex-1">
           <span className="wd-text-body-strong block truncate text-ink">
@@ -283,7 +335,7 @@ function TabButton({ tab, active, count, unread, panelId, onPick }: {
       aria-label={[TAB_LABEL[tab](), String(count), unread > 0 ? S.notifications.newInTab(unread) : ''].filter(Boolean).join(', ')}
       tabIndex={active ? 0 : -1}
       onClick={onPick}
-      className={cn('wd-text-label flex items-center gap-1 px-1h py-1', active ? 'text-ink' : 'text-ink-muted hover:text-ink')}
+      className={cn('wd-text-label flex items-center gap-1 px-1 py-1', active ? 'text-ink' : 'text-ink-muted hover:text-ink')}
     >
       <span className={cn('rounded-swash px-1', active && 'bg-highlight-yellow text-on-highlight')}>{TAB_LABEL[tab]()}</span>
       <span className={cn('wd-text-pencil-note rounded-blob px-1', unread > 0 ? 'bg-highlight-red text-on-highlight' : 'text-ink-muted')}>{count}</span>
@@ -303,8 +355,8 @@ function tabKeys(e: KeyboardEvent<HTMLElement>, tab: NotificationTab, setTab: (t
 }
 
 /**
- * The bell's popover: tabs All / Invitations / Updates / Due with their counts, "Mark all as read", and what each
- * lists. `anchor` (the bell) toggles it, so a press there is not "outside".
+ * The bell's popover: tabs All / General / Invitations / Updates / Due with their counts, "Mark all as read", and what
+ * each lists. `anchor` (the bell) toggles it, so a press there is not "outside".
  */
 export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: number; anchor: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -315,6 +367,7 @@ export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: numb
   const markAllRead = useNotifications((s) => s.markAllRead);
   const markRead = useNotifications((s) => s.markInvitationRead);
   const dueStatus = useNotifications((s) => s.dueStatus);
+  const generalStatus = useNotifications((s) => s.generalStatus);
   const joining = useProjects((s) => s.joining);
   const decline = useProjects((s) => s.decline);
   const [declining, setDeclining] = useState<Invitation | null>(null);
@@ -349,10 +402,12 @@ export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: numb
   const updateRow = feed.update && <UpdateReadyRow update={feed.update} isNew={feed.updateNew} />;
   const newNoteKeys = new Set(feed.newNotes.map((n) => n.version));
   const dueEmpty = feed.due.length === 0;
+  const generalRows = (items: GeneralNotification[]) =>
+    items.map((n) => <GeneralRow key={n.id} item={n} isNew={feed.isNewGeneral(n)} now={now} />);
 
   let body: ReactNode;
   if (tab === 'all') {
-    const nothing = !feed.sync && !hasInvitations && dueEmpty && !feed.update && feed.newNotes.length === 0;
+    const nothing = !feed.sync && feed.newGeneral.length === 0 && !hasInvitations && dueEmpty && !feed.update && feed.newNotes.length === 0;
     body = nothing ? (
       <>
         <DueError />
@@ -361,6 +416,7 @@ export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: numb
     ) : (
       <>
         {syncRow && <Section title={S.notifications.sync}>{syncRow}</Section>}
+        {feed.newGeneral.length > 0 && <Section title={S.notifications.tabGeneral}>{generalRows(feed.newGeneral)}</Section>}
         {hasInvitations && <Section title={S.notifications.tabInvitations}>{invitations}</Section>}
         <DueError />
         {!dueEmpty && <DueSections feed={feed} />}
@@ -371,6 +427,17 @@ export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: numb
               <ReleaseNoteRow key={n.version} note={n} isNew />
             ))}
           </Section>
+        )}
+      </>
+    );
+  } else if (tab === 'general') {
+    body = (
+      <>
+        <GeneralError />
+        {feed.general.length === 0 ? (
+          generalStatus !== 'error' && <Empty icon="people" title={S.notifications.emptyGeneralTitle} detail={S.notifications.emptyGeneralDetail} />
+        ) : (
+          <Section>{generalRows(feed.general)}</Section>
         )}
       </>
     );

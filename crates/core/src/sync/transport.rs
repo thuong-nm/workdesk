@@ -4,7 +4,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use super::wire::{ProjectList, PullResponse, PushResponse, ServerProject, SyncRecord};
+use super::wire::{
+    NotificationPage, ProjectList, PullResponse, PushResponse, ServerProject, SyncRecord,
+};
 use crate::account::User;
 
 /// A boxed, `Send` future (keeps [`SyncTransport`] usable as a trait object without extra crates).
@@ -95,6 +97,13 @@ pub trait SyncTransport: Send + Sync {
                 message: "This sync transport can't delete projects.".into(),
             })
         })
+    }
+
+    /// `GET /v1/notifications?after=`: this account's events after the `seq` `after`, oldest first. A server without
+    /// the feed answers an empty page (its `404` is not an error). The default has none.
+    fn notifications(&self, after: i64) -> BoxFuture<'_, Result<NotificationPage, TransportError>> {
+        let _ = after;
+        Box::pin(async { Ok(NotificationPage::default()) })
     }
 
     /// The signed-in account as the server last described it, when known (the owner of a project created offline).

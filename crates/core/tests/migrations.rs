@@ -14,7 +14,7 @@ fn fnv(s: &str) -> u64 {
     })
 }
 
-/// The `field_hlcs` migrations 0006 and 0008 give a task that had no field stamps.
+/// The `field_hlcs` migrations 0006 and 0010 give a task that had no field stamps.
 const UNSET_PRIORITY: &str = concat!(
     r#"{"priority":"000000000000000-00000/server","number":"000000000000000-00000/server","#,
     r#""source_detail":"000000000000000-00000/server","created_by":"000000000000000-00000/server","#,
@@ -31,6 +31,8 @@ const RELEASED: &[(&str, u64)] = &[
     ("0005_projects.sql", 2376362002659895855),
     ("0006_project_code_icon_priority.sql", 15033260291826629060),
     ("0007_task_update_moves.sql", 13436963994910412685),
+    ("0008_drawings.sql", 13788111760339206399),
+    ("0009_notifications.sql", 16105420923294180219),
 ];
 
 #[test]
@@ -728,7 +730,8 @@ fn a_database_from_before_column_history_upgrades_and_keeps_its_data() {
     );
 }
 
-fn v7_database(path: &std::path::Path) {
+/// A database as Workdesk 1.4 (schema v9: drawings and notifications) leaves it, with v6's data and pull cursors.
+fn v9_database(path: &std::path::Path) {
     v6_database(path);
     let mut conn = Connection::open(path).unwrap();
     let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
@@ -738,7 +741,7 @@ fn v7_database(path: &std::path::Path) {
         .unwrap();
     workdesk_core::sync::stamp::register_fields_function(&conn).unwrap();
     Migrations::new(
-        MIGRATION_SOURCES[..7]
+        MIGRATION_SOURCES[..9]
             .iter()
             .map(|sql| M::up(sql))
             .collect(),
@@ -753,17 +756,17 @@ fn v7_database(path: &std::path::Path) {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 7);
+    assert_eq!(v, 9);
 }
 
-/// Migration 0008 numbers the tasks of each board in the order they were created (D119) and adds the new keys (source
+/// Migration 0010 numbers the tasks of each board in the order they were created (D119) and adds the new keys (source
 /// detail, creator, update author's person, people's avatars) at the lowest stamp, without stamping anything else;
 /// every pull cursor starts again. A new task then gets the next number and its code.
 #[test]
 fn a_database_from_before_task_codes_upgrades_and_numbers_its_tasks() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workdesk.db");
-    v7_database(&path);
+    v9_database(&path);
     let rows = |conn: &Connection| -> Vec<(String, String, i64, i64)> {
         conn.prepare("SELECT id, hlc, dirty, version FROM board_tasks ORDER BY id")
             .unwrap()

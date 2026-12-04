@@ -38,24 +38,24 @@ pub use stamp::{SuppressGuard, Suppression};
 pub use state::{last_sync_at, pending_changes};
 pub use transport::{BoxFuture, SyncTransport, TransportError};
 pub use wire::{
-    InvitedBy, ProjectList, PullResponse, PushAccepted, PushMerged, PushRefused, PushRejected,
-    PushRequest, PushResponse, Role, ServerInvitation, ServerInvite, ServerMember, ServerProject,
-    SyncRecord,
+    InvitedBy, NotificationPage, ProjectList, PullResponse, PushAccepted, PushMerged, PushRefused,
+    PushRejected, PushRequest, PushResponse, Role, ServerInvitation, ServerInvite, ServerMember,
+    ServerNotification, ServerProject, SyncRecord,
 };
 
 /// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning). Version 2
 /// added the `notes` entity; version 3 projects (`GET /pull?workspace=`) and the per-field merge (record `fields`,
 /// push outcomes `merged` and `refused`); version 4 project roles (managers and developers: `hidden` pull records, the
-/// refusals `forbidden` and `not_visible`, member people). A pull cursor built with an older version is pulled again
-/// from the start once (see [`state::PULL_PROTOCOL`]).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// refusals `forbidden` and `not_visible`, member people); version 5 the `drawings` and `drawing_elements` entities. A
+/// pull cursor built with an older version is pulled again from the start once (see [`state::PULL_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Maximum records per push request and per pull page.
 pub const BATCH_SIZE: usize = 500;
 
 /// Tables synced with the server, in dependency order (a record only references entities listed before it). The
 /// wire `entity` name is the table name.
-pub const SYNCED_TABLES: [&str; 9] = [
+pub const SYNCED_TABLES: [&str; 11] = [
     "workspaces",
     "people",
     "board_columns",
@@ -66,18 +66,23 @@ pub const SYNCED_TABLES: [&str; 9] = [
     "board_task_updates",
     "board_fields",
     "board_field_values",
+    // Since protocol 5 (personal workspace only).
+    "drawings",
+    "drawing_elements",
 ];
 
 /// Tables whose rows travel inside a synced entity: `board_task_assignees` is the `assignees` list of its task.
 pub const EMBEDDED_TABLES: [(&str, &str); 1] = [("board_task_assignees", "board_tasks")];
 
 /// Tables that never leave the device.
-pub const LOCAL_ONLY_TABLES: [&str; 5] = [
+pub const LOCAL_ONLY_TABLES: [&str; 6] = [
     "app_settings",
     "sync_state",
     "sync_purged",
     "sync_inbox",
     "projects",
+    // Fetched from the server's notification feed, not synced (read marks are per device).
+    "notifications",
 ];
 
 /// Rows deleted for good, waiting to be pushed as purge records.

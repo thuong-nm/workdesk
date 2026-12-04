@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Quản trị — Workdesk</title>
+  <meta name="theme-color" content="#fbf7ee">
+  <link rel="icon" href="/favicon.ico?v=__V__" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/icon-32.png?v=__V__">
+  <link rel="preload" href="/assets/fonts/patrick-hand-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/nunito-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css?v=__V__">
+  <link rel="stylesheet" href="/assets/admin.css?v=__V__">
+  <script src="/assets/admin.js?v=__V__" defer></script>
+</head>
+<body class="admin">
+<a class="skip" href="#main">Bỏ qua, tới nội dung</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Trang chủ Workdesk"><img src="/assets/img/icon-256.png?v=__V__" alt="" width="34" height="34"><span>Workdesk</span></a>
+    <span class="admin-tag">quản trị</span>
+    <div class="admin-account" data-account hidden>
+      <span class="admin-who" data-who></span>
+      <button class="btn btn-sm" type="button" data-open-password>Đổi mật khẩu</button>
+      <button class="btn btn-sm" type="button" data-logout>Đăng xuất</button>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="wrap admin-main">
+  <p class="admin-loading muted" data-loading>Đang tải…</p>
+  <noscript><p>Trang quản trị cần JavaScript.</p></noscript>
+
+  <section class="admin-login" data-view="login" hidden>
+    <form class="admin-card" data-login-form novalidate>
+      <h1>Đăng nhập</h1>
+      <label class="admin-field">
+        <span>Tên đăng nhập</span>
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <label class="admin-field">
+        <span>Mật khẩu</span>
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="admin-error" data-login-error role="alert" hidden></p>
+      <button class="btn btn-primary" type="submit">Đăng nhập</button>
+    </form>
+  </section>
+
+  <section class="admin-dashboard" data-view="dashboard" hidden>
+    <div class="admin-bar">
+      <h1>Tổng quan</h1>
+      <div class="admin-range" role="group" aria-label="Khoảng thời gian">
+        <button type="button" data-days="7" aria-pressed="false">7 ngày</button>
+        <button type="button" data-days="30" aria-pressed="true">30 ngày</button>
+        <button type="button" data-days="90" aria-pressed="false">90 ngày</button>
+      </div>
+      <button class="btn btn-sm" type="button" data-refresh>Tải lại</button>
+    </div>
+    <p class="admin-meta muted" data-meta></p>
+    <p class="admin-error" data-dashboard-error role="alert" hidden></p>
+
+    <h2>Website</h2>
+    <p class="admin-note muted">Đếm ẩn danh: không cookie, không lưu IP. Trình duyệt bật Do Not Track hoặc Global
+      Privacy Control và các bot không được đếm. “Khách” là số người khác nhau trong từng ngày, cộng dồn qua các ngày
+      (một người ghé ba ngày tính ba lần).</p>
+    <div class="admin-tiles" data-tiles="site"></div>
+    <div class="admin-charts">
+      <figure class="admin-chart" data-chart="views"></figure>
+      <figure class="admin-chart" data-chart="visitors"></figure>
+      <figure class="admin-chart" data-chart="downloads"></figure>
+    </div>
+    <div class="admin-cols">
+      <div class="admin-panel">
+        <h3>Lượt xem theo trang</h3>
+        <div class="admin-table-wrap"><table class="admin-table" data-table="pages"></table></div>
+      </div>
+      <div class="admin-panel">
+        <h3>Lượt bấm tải theo hệ điều hành</h3>
+        <div class="admin-table-wrap"><table class="admin-table" data-table="os"></table></div>
+      </div>
+    </div>
+
+    <h2>Lượt tải trên GitHub</h2>
+    <p class="admin-note muted">Số lần mỗi file của bản phát hành được tải về, tính từ ngày phát hành (GitHub chỉ cho tổng,
+      không theo ngày). File Windows và Linux dùng chung cho cài mới và cập nhật tự động, nên số đó gồm cả lượt cập nhật.
+      “Kiểm tra cập nhật” là số lần tải <code>latest.json</code>: app tải file này mỗi lần kiểm tra bản mới.</p>
+    <p class="admin-meta muted" data-github-meta></p>
+    <div class="admin-table-wrap"><table class="admin-table" data-table="github"></table></div>
+
+    <h2>Người dùng</h2>
+    <p class="admin-note muted">Tài khoản đã đăng nhập để đồng bộ. Người dùng app không đăng nhập không được tính ở đây.
+      “Hoạt động” là có thiết bị nào của tài khoản gọi tới máy chủ đồng bộ.</p>
+    <div class="admin-tiles" data-tiles="users"></div>
+    <div class="admin-charts">
+      <figure class="admin-chart" data-chart="signups"></figure>
+    </div>
+    <div class="admin-panel">
+      <div class="admin-panel-head">
+        <h3 data-users-title>Danh sách tài khoản</h3>
+        <label class="admin-search">
+          <span class="visually-hidden">Tìm theo email hoặc tên</span>
+          <input type="search" placeholder="Tìm email hoặc tên" data-user-search autocomplete="off">
+        </label>
+      </div>
+      <div class="admin-table-wrap"><table class="admin-table" data-table="users"></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog class="admin-dialog" data-password-dialog aria-labelledby="password-title">
+  <form class="admin-card" data-password-form novalidate>
+    <h2 id="password-title">Đổi mật khẩu</h2>
+    <label class="admin-field">
+      <span>Mật khẩu hiện tại</span>
+      <input name="current" type="password" autocomplete="current-password" required>
+    </label>
+    <label class="admin-field">
+      <span>Mật khẩu mới (ít nhất 8 ký tự)</span>
+      <input name="new" type="password" autocomplete="new-password" minlength="8" required>
+    </label>
+    <label class="admin-field">
+      <span>Nhập lại mật khẩu mới</span>
+      <input name="confirm" type="password" autocomplete="new-password" minlength="8" required>
+    </label>
+    <p class="admin-error" data-password-error role="alert" hidden></p>
+    <div class="admin-actions">
+      <button class="btn btn-sm" type="button" data-close-password>Huỷ</button>
+      <button class="btn btn-sm btn-primary" type="submit">Đổi mật khẩu</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="admin-toast" data-toast role="status" hidden></div>
+</body>
+</html>

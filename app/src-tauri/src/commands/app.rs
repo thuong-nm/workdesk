@@ -25,7 +25,7 @@ pub async fn settings_set(state: State<'_, AppState>, key: String, value: String
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct McpLaunch {
-    /// Absolute path of the program Claude should start.
+    /// Absolute path of the program an AI app should start.
     pub command: String,
     pub args: Vec<String>,
 }
@@ -39,9 +39,9 @@ pub struct AppInfo {
     pub platform: &'static str,
 }
 
-/// How Claude starts the MCP server: this app's own executable with `--mcp`. Inside an AppImage the
+/// How an AI app starts the MCP server: this app's own executable with `--mcp`. Inside an AppImage the
 /// executable lives in a temporary mount, so the stable path is the AppImage file itself (`$APPIMAGE`). The
-/// Microsoft Store copy lives in a folder named after its version, so Claude starts it through the package's
+/// Microsoft Store copy lives in a folder named after its version, so an AI app starts it through the package's
 /// execution alias (`alias`, DECISIONS D86).
 pub fn mcp_launch(
     alias: Option<std::path::PathBuf>,

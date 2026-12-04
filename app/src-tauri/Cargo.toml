@@ -25,10 +25,18 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-tauri = { version = "2", features = [] }
+# `tray-icon`: Workdesk keeps running in the system tray when its window is closed (DECISIONS D116).
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
-# Open / save dialogs (notes import and export).
+# System notifications (assigned tasks, invitations, the daily due reminder) and "start with the computer" (D116).
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+# The local day and hour of the daily due reminder.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Open / save dialogs (notes import and export, drawings export).
 tauri-plugin-dialog = "~2.9"
+# Drawings export: the UI sends a PNG as base64 text (same version as workdesk-core's).
+base64 = "0.23"
 tauri-plugin-updater = "2"
 # `workdesk://project/<id>` links (DECISIONS D101): registered by the installers (and at start on Linux, for the
 # AppImage); on Windows and Linux a link starts a second process, which single-instance hands to the running one.

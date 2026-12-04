@@ -1,5 +1,5 @@
 //! The JSON shapes tools return. Every reference to a column, type or person carries both its id and its
-//! name, so Claude can show names and pass ids back.
+//! name, so the AI app can show names and pass ids back.
 
 use std::collections::BTreeMap;
 
@@ -9,6 +9,7 @@ use workdesk_core::board::{
     Column, DueTask, DueWhen, Field, FieldKind, Person, Task, TaskType, TaskUpdate,
     UPDATE_KIND_MOVE,
 };
+use workdesk_core::drawings::{self, Bounds, Drawing, Element, ElementKind};
 use workdesk_core::notes::Note;
 use workdesk_core::projects::{Invitation, Member, Project};
 
@@ -134,7 +135,7 @@ fn type_of(t: &Task) -> Option<TypeOut> {
     })
 }
 
-/// A custom field value as Claude reads it: a select option by its name, a multi-select by its option names; the
+/// A custom field value as the AI app reads it: a select option by its name, a multi-select by its option names; the
 /// other kinds as stored (text, number, true/false, "YYYY-MM-DD").
 fn display_value(field: &Field, value: &Value) -> Value {
     let name = |id: &Value| {
@@ -258,7 +259,7 @@ pub(crate) struct TaskFull {
     /// The task as its source has it, in markdown; absent when there is none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_detail: String,
-    /// Who created it ("Claude" for tasks created here); absent when unknown.
+    /// Who created it (for tasks created here, the AI app's name: [`crate::client::author`]); absent when unknown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub created_by: String,
     /// 1-based place in its column (1 = top), when known.
@@ -346,7 +347,8 @@ pub(crate) struct UpdateOut {
     /// When it happened (UTC).
     pub at: String,
     pub text: String,
-    /// Who wrote it, or who moved the task for a column change ("Claude" for what was done here; may be empty).
+    /// Who wrote it, or who moved the task for a column change (for what was done here, the AI app's name:
+    /// [`crate::client::author`]; may be empty).
     pub author: String,
     /// Set when the entry is a column change the app recorded (D94): the columns' names as they were then.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -519,6 +521,102 @@ impl From<&Note> for NoteFull {
     }
 }
 
+/// A drawing, without its elements (drawings_get describes them).
+#[derive(Debug, Serialize)]
+pub(crate) struct DrawingOut {
+    pub id: String,
+    pub title: String,
+    pub pinned: bool,
+    /// How many shapes, connectors, texts and freehand strokes it holds.
+    pub element_count: usize,
+    pub in_trash: bool,
+    /// When its title or content last changed (or it was trashed / restored).
+    pub updated_at: String,
+}
+
+impl From<&Drawing> for DrawingOut {
+    fn from(d: &Drawing) -> Self {
+        DrawingOut {
+            id: d.id.clone(),
+            title: d.title.clone(),
+            pinned: d.pinned,
+            element_count: d.element_count,
+            in_trash: d.deleted,
+            updated_at: iso_utc(d.updated_at),
+        }
+    }
+}
+
+/// A box on a drawing, in whole px (y grows downward; x, y is the top-left corner).
+#[derive(Debug, Serialize)]
+pub(crate) struct BoundsOut {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+}
+
+impl From<&Bounds> for BoundsOut {
+    fn from(b: &Bounds) -> Self {
+        BoundsOut {
+            x: b.x.round() as i64,
+            y: b.y.round() as i64,
+            w: b.w.round() as i64,
+            h: b.h.round() as i64,
+        }
+    }
+}
+
+/// One element of a drawing, without a stroke's points.
+#[derive(Debug, Serialize)]
+pub(crate) struct ElementOut {
+    pub id: String,
+    /// "shape", "connector", "text" or "stroke".
+    pub kind: &'static str,
+    /// A shape's outline or a stroke's tool.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub shape: String,
+    pub text: String,
+    /// The box of a shape or a text, the extent of a stroke (absent for a connector: it follows what it joins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<BoundsOut>,
+    /// Colours (palette roles) and the other drawing properties.
+    pub style: Value,
+    /// A connector's ends and route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<Value>,
+}
+
+/// A shape's or a text's `{x, y, w, h}` as stored (a rotated one turns about its centre).
+fn stored_box(geometry: &Value) -> Option<BoundsOut> {
+    let number = |key: &str| Some(geometry.get(key)?.as_f64()?.round() as i64);
+    Some(BoundsOut {
+        x: number("x")?,
+        y: number("y")?,
+        w: number("w")?,
+        h: number("h")?,
+    })
+}
+
+impl From<&Element> for ElementOut {
+    fn from(e: &Element) -> Self {
+        let bounds = match e.kind {
+            ElementKind::Shape | ElementKind::Text => stored_box(&e.geometry),
+            ElementKind::Stroke => drawings::element_bounds(e).map(|b| BoundsOut::from(&b)),
+            ElementKind::Connector => None,
+        };
+        ElementOut {
+            id: e.id.clone(),
+            kind: e.kind.as_str(),
+            shape: e.shape.clone(),
+            text: e.text.clone(),
+            bounds,
+            style: e.style.clone(),
+            binding: (e.kind == ElementKind::Connector).then(|| e.binding.clone()),
+        }
+    }
+}
+
 /// The first `max` characters of `text` with whitespace collapsed, and whether anything was cut.
 pub(crate) fn preview(text: &str, max: usize) -> (String, bool) {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -562,7 +660,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 const MS_PER_DAY: i64 = 86_400_000;
 
-/// Reads a moment Claude gives as ISO 8601 — a date (`2026-03-14`: midday UTC, so it falls on that day in nearly every
+/// Reads a moment the AI app gives as ISO 8601 — a date (`2026-03-14`: midday UTC, so it falls on that day in nearly every
 /// time zone) or a date and time (`2026-03-14T09:30`, seconds and fractions optional, `T` or a space; UTC unless it
 /// ends with `Z` or an offset like `+07:00`) — as ms since the Unix epoch.
 pub(crate) fn parse_when(text: &str) -> Result<i64, ToolError> {

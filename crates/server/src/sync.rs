@@ -38,9 +38,10 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiQuery, AuthUser};
 use crate::merge::{is_valid_field_stamp, merge, stamp, won_everything, Fields, Version, DELETED};
+use crate::notifications::{self, Assignments};
 use crate::numbers;
 use crate::projects::{self, Role};
-use crate::protocol::{ClientProtocol, FIELDS_SINCE, PROJECTS_SINCE, ROLES_SINCE};
+use crate::protocol::{ClientProtocol, DRAWINGS_SINCE, FIELDS_SINCE, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
 
 /// A synced entity: the client's table name and the protocol version that introduced it.
@@ -53,7 +54,7 @@ pub struct Entity {
 }
 
 /// Entity allow-list, in dependency order (a record may only reference records of entities listed before it).
-pub const ENTITIES: [Entity; 9] = [
+pub const ENTITIES: [Entity; 11] = [
     Entity {
         name: "workspaces",
         since: 1,
@@ -93,6 +94,15 @@ pub const ENTITIES: [Entity; 9] = [
         name: "board_field_values",
         since: 3,
     },
+    // A drawing, then its elements (each its own record, so two devices drawing on one drawing keep both sides).
+    Entity {
+        name: "drawings",
+        since: DRAWINGS_SINCE,
+    },
+    Entity {
+        name: "drawing_elements",
+        since: DRAWINGS_SINCE,
+    },
 ];
 
 /// Whether a request in protocol `version` may push and pull `entity`: it is allow-listed and not newer than
@@ -114,8 +124,10 @@ pub fn known_entities(version: u32) -> Vec<&'static str> {
 
 /// The entity whose single record per workspace has the workspace's id as its `id`.
 pub const WORKSPACES: &str = "workspaces";
-/// The entity that belongs to the personal workspace only.
+/// The entity that belongs to the personal workspace only (notes).
 pub const NOTES: &str = "notes";
+/// The entities that belong to the personal workspace only.
+pub const PERSONAL_ONLY: [&str; 3] = [NOTES, "drawings", "drawing_elements"];
 /// Maximum records per push.
 pub const MAX_PUSH_RECORDS: usize = 500;
 /// Default and maximum page size of a pull.
@@ -392,10 +404,14 @@ fn parse_record(record: Value, personal: &str, version: u32) -> Result<PushRecor
             },
         ));
     }
-    if entity == NOTES && workspace_id != personal {
+    if PERSONAL_ONLY.contains(&entity) && workspace_id != personal {
         return Err(err(
             "entity",
-            "is notes, which belongs to the personal workspace only.",
+            match entity {
+                NOTES => "is notes, which belongs to the personal workspace only.",
+                "drawings" => "is drawings, which belongs to the personal workspace only.",
+                _ => "is drawing_elements, which belongs to the personal workspace only.",
+            },
         ));
     }
     if !matches!(map.get("data"), Some(Value::Object(_) | Value::Null)) {
@@ -906,6 +922,9 @@ pub(crate) async fn store_version(
 /// sequence numbers; they become visible at commit, in order, so a concurrent pull of one workspace can never skip
 /// one. Membership is read again after the project's lock, so a member removed (or a project deleted) a moment ago is
 /// refused at once.
+///
+/// A project task stored with a member's person newly in its `assignees` records a `task_assigned` event for that
+/// member (not for the caller), in the same transaction ([`crate::notifications`]).
 pub async fn push(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -967,6 +986,7 @@ pub async fn push(
         }
     }
     let mut stored = load_stored(&mut tx, &wanted).await?;
+    let mut assignments = Assignments::default();
 
     for rec in records {
         let Some((stream, role)) = stream_of(&rec) else {
@@ -1100,6 +1120,12 @@ pub async fn push(
                         resequence_children(&mut tx, project_id, &rec.id).await?;
                     }
                 }
+                if let (Stream::Project(project_id), BOARD_TASKS) = (stream, rec.entity.as_str()) {
+                    let before = current.map(|c| &c.version);
+                    assignments
+                        .task_stored(&mut tx, project_id, auth.user_id, &rec.id, before, &result)
+                        .await?;
+                }
                 if project_workspace {
                     if let Some(Value::String(name)) =
                         result.data.as_ref().and_then(|d| d.get("name"))
@@ -1144,6 +1170,7 @@ pub async fn push(
             }
         }
     }
+    notifications::record(&mut tx, auth.user_id, &assignments.events).await?;
     tx.commit().await?;
     tracing::debug!(
         user_id = %auth.user_id,
@@ -1546,6 +1573,10 @@ mod tests {
             message(json!({"entity": "notes", "workspace_id": PROJECT})),
             "records[0].entity is notes, which belongs to the personal workspace only."
         );
+        assert_eq!(
+            message(json!({"entity": "drawing_elements", "workspace_id": PROJECT})),
+            "records[0].entity is drawing_elements, which belongs to the personal workspace only."
+        );
     }
 
     #[test]
@@ -1562,7 +1593,9 @@ mod tests {
                 "notes",
                 "board_task_updates",
                 "board_fields",
-                "board_field_values"
+                "board_field_values",
+                "drawings",
+                "drawing_elements"
             ]
         );
         // Every entity is known to the current version; versions never decrease along the dependency order.
@@ -1579,7 +1612,11 @@ mod tests {
             ]
         );
         assert_eq!(known_entities(2), names[..6]);
-        assert_eq!(known_entities(3), names);
+        assert_eq!(known_entities(3), names[..9]);
+        assert_eq!(known_entities(4), names[..9]);
+        assert_eq!(known_entities(5), names);
+        assert!(entity_known("drawings", 5) && entity_known("drawing_elements", 5));
+        assert!(!entity_known("drawings", 4) && !entity_known("drawing_elements", 4));
         assert_eq!(known_entities(MIN_PROTOCOL_VERSION), names[..6]);
         assert!(entity_known("board_task_updates", 3));
         assert!(!entity_known("board_task_updates", 2));

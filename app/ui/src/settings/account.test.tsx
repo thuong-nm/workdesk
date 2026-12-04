@@ -90,7 +90,7 @@ describe('Settings → Account, signed out', () => {
     mockApi.accountSignInGoogle.mockResolvedValue({
       kind: 'askImport',
       user: fx.user,
-      localSummary: { tasks: 12, notes: 4, columns: 5, types: 3, people: 1 },
+      localSummary: { tasks: 12, notes: 4, drawings: 0, columns: 5, types: 3, people: 1 },
     });
     render(<AccountSection />);
     fireEvent.click(await findGoogleButton());

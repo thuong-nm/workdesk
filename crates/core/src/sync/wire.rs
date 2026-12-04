@@ -225,6 +225,41 @@ pub struct ProjectList {
     pub invitations: Vec<ServerInvitation>,
 }
 
+/// One event of `GET /v1/notifications`: something another member did that concerns this account. Fields a kind does
+/// not use are `null` on the wire (empty here).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerNotification {
+    pub seq: i64,
+    /// `task_assigned`, `role_changed` or `removed_from_project`; a client ignores a kind it does not know.
+    pub kind: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub project_id: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub project_name: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub task_id: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub task_title: String,
+    /// `role_changed`: the new role (`owner`, `manager`, `developer`).
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub role: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub actor_name: String,
+    /// Milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// `GET /v1/notifications` response: events after the requested `seq`, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NotificationPage {
+    #[serde(default)]
+    pub notifications: Vec<ServerNotification>,
+    /// More events follow this page.
+    #[serde(default)]
+    pub has_more: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

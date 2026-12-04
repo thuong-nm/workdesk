@@ -1,4 +1,4 @@
--- Workdesk schema v8: task numbers (task codes such as "WEB-00011"), a task's source detail, who created a task and
+-- Workdesk schema v10: task numbers (task codes such as "WEB-00011"), a task's source detail, who created a task and
 -- who wrote or caused an update, and people's avatars (DECISIONS D119–D123).
 -- RELEASED MIGRATIONS ARE IMMUTABLE: never edit this file, add a new one instead.
 --
@@ -9,7 +9,7 @@
 --                                  creates (the board's highest + 1); on a synced board the server keeps or replaces
 --                                  that number so it is unique on the board, and numbers the tasks of older clients.
 --   board_tasks.source_detail      Markdown: the task as its source has it (a ticket's text…); '' = none.
---   board_tasks.created_by         display name of who created it ('' = unknown, e.g. before 1.4).
+--   board_tasks.created_by         display name of who created it ('' = unknown, e.g. before 1.5).
 --   board_tasks.created_by_person  that person's id on the task's board ('' = none: the personal board, Claude…).
 --   board_task_updates.author_person  the author's person id on the board ('' = none), next to `author` (the name).
 --   people.avatar                  '' or a data:image/(png|jpeg|webp);base64 URL. Written by the server on a

@@ -9,6 +9,7 @@ import { RoughUnderline } from '@/components/sketch/rough';
 import { AboutSection } from './AboutSection';
 import { AccountSection } from './AccountSection';
 import { AppearanceSection } from './AppearanceSection';
+import { BackgroundSection } from './BackgroundSection';
 import { LanguageSection } from './LanguageSection';
 import { McpSection } from './McpSection';
 
@@ -19,8 +20,8 @@ interface SettingsTab {
 }
 
 /**
- * Account, Appearance (theme, language), one tab per module with settings (Board → Types), Claude (MCP), About.
- * Built while rendering so the titles are in the language in use.
+ * Account, Appearance (theme, language), Background & notifications, one tab per module with settings (Board →
+ * Types), MCP, About. Built while rendering so the titles are in the language in use.
  */
 const settingsTabs = (): SettingsTab[] => [
   { id: 'account', title: S.settings.account, sections: [{ id: 'account', title: S.settings.account, Component: AccountSection }] },
@@ -32,8 +33,13 @@ const settingsTabs = (): SettingsTab[] => [
       { id: 'language', title: S.settings.language, Component: LanguageSection },
     ],
   },
+  {
+    id: 'background',
+    title: S.settings.background,
+    sections: [{ id: 'background', title: S.settings.background, Component: BackgroundSection }],
+  },
   ...MODULES.filter((m) => m.settings?.length).map((m) => ({ id: m.id, title: m.name, sections: m.settings ?? [] })),
-  { id: 'claude', title: S.settings.claude, sections: [{ id: 'mcp', title: S.settings.mcp, Component: McpSection }] },
+  { id: 'claude', title: S.settings.mcpTab, sections: [{ id: 'mcp', title: S.settings.mcp, Component: McpSection }] },
   { id: 'about', title: S.settings.about, sections: [{ id: 'about', title: S.settings.about, Component: AboutSection }] },
 ];
 

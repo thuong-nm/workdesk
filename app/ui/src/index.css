@@ -353,7 +353,8 @@
 
   /* The notification bell's popover: about 380px wide, never taller than the window. */
   .notification-panel {
-    width: min(calc(var(--wd-space-72) + var(--wd-space-24)), calc(100vw - var(--wd-space-24)));
+    /* Wide enough for the five tabs on one line. */
+    width: min(var(--wd-space-dialog), calc(100vw - var(--wd-space-24)));
     max-height: calc(100vh - var(--wd-space-24));
   }
   /* Release notes in the panel: compact prose, about five lines until "Show more". */

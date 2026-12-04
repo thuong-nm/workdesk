@@ -14,6 +14,7 @@
   <link rel="preload" href="/assets/fonts/nunito-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/site.css?v=__V__">
   <script src="/assets/site.js?v=__V__" defer></script>
+  <script src="/assets/count.js?v=__V__" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -40,8 +41,9 @@
       <p><b>In short:</b> Workdesk works without an account, and then nothing you write leaves your computer. If you
         sign in to sync, the sync server keeps your account details and a copy of your board and notes so your other
         computers can get them, and nothing else. If you share a project, its members see that project's board and each
-        other's name and email address. There are no ads, no analytics and no tracking, and nothing is sold or shared
-        beyond the projects you share yourself.</p>
+        other's name and email address. This website counts page visits and download clicks anonymously (no cookies,
+        nothing that identifies you). There are no ads, no third-party analytics and no tracking, and nothing is sold
+        or shared beyond the projects you share yourself.</p>
     </div>
 
     <p>This policy covers the Workdesk desktop app, the public sync server at
@@ -175,10 +177,17 @@
     </ul>
 
     <h2>This website</h2>
-    <p>This site uses no cookies, no analytics and no third-party fonts or scripts. Two things happen in your browser
+    <p>This site uses no cookies and no third-party analytics, fonts or scripts. Two things happen in your browser
       when you open the home page: it asks this server whether the sync server is up (<code>/healthz</code>), and it
       asks GitHub's public API (<code>api.github.com</code>) for the latest release so the download buttons point at
       the right files. That second request goes to GitHub, which sees your IP address.</p>
+    <p><b>Anonymous counts.</b> So that we know how many people visit and download Workdesk, each page tells this
+      server that it was opened (which page), and a download button tells it which system's file was clicked. The
+      server keeps only totals per day: how many views each page had, how many different visitors there were, and
+      how many clicks each download got. To tell visitors apart within a day, it mixes your IP address and browser
+      name with a random value that changes every day and keeps the result in memory only, until the end of that
+      day; your IP address and browser name are never stored. If your browser sends “Do Not Track” or “Global Privacy
+      Control”, nothing is sent at all.</p>
 
     <h2>Children</h2>
     <p>Workdesk is not directed at children under 13, and we do not knowingly hold data about them.</p>

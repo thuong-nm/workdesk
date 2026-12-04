@@ -1,7 +1,9 @@
 //! Workdesk desktop app: a thin Tauri layer. Commands call `workdesk-core` (no SQL here); `profiles` owns the active
 //! database, the account session and the sync scheduler; a watcher tells the UI when another connection (the MCP
-//! server, or a sync that pulled changes) changed the database; the updater keeps installed copies current.
+//! server, or a sync that pulled changes) changed the database; the updater keeps installed copies current;
+//! `background` keeps Workdesk in the tray and shows system notifications.
 
+mod background;
 mod commands;
 mod error;
 mod keychain;
@@ -26,9 +28,15 @@ fn open_profiles(app: &tauri::AppHandle) -> Profiles {
     let emit: profiles::Emit = Arc::new(move |event: AppEvent| {
         let name = event.name();
         let sent = match event {
-            AppEvent::ProfileChanged => handle.emit(name, ()),
+            AppEvent::ProfileChanged => {
+                background::on_profile_changed(&handle);
+                handle.emit(name, ())
+            }
             AppEvent::SyncStatus(status) => handle.emit(name, status),
-            AppEvent::ProjectsChanged(state) => handle.emit(name, state),
+            AppEvent::ProjectsChanged(state) => {
+                background::on_projects_changed(&handle, &state.invitations);
+                handle.emit(name, state)
+            }
         };
         if let Err(e) = sent {
             tracing::warn!("can't send {name}: {e}");
@@ -86,18 +94,31 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        // Open / save dialogs for importing and exporting notes as .md files.
+        // Open / save dialogs: importing and exporting notes as .md files, exporting drawings as .svg / .png.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // System notifications and starting with the computer, hidden in the tray (DECISIONS D116).
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(background::START_HIDDEN_ARG)
+                .build(),
+        )
         .manage(UpdaterState::default())
         .manage(links::PendingLink::default())
+        // Before the profiles: their events reach it.
+        .manage(background::Background::default())
+        .on_window_event(background::on_window_event)
         .setup(|app| {
             // Local only: the keychain and the database. Sync (if signed in) starts in the background.
             app.manage(AppState::new(open_profiles(app.handle())));
+            background::setup(app.handle());
             watcher::spawn(app.handle().clone());
             setup_links(app.handle());
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Workdesk");
+                // The window starts hidden (tauri.conf.json): started with the computer, it stays in the tray.
+                background::show_at_start(app.handle(), &w);
             }
             Ok(())
         })
@@ -168,7 +189,24 @@ pub fn run() {
             commands::notes::notes_empty_trash,
             commands::notes::notes_export,
             commands::notes::notes_import,
+            commands::drawings::drawings_list,
+            commands::drawings::drawings_get,
+            commands::drawings::drawings_open,
+            commands::drawings::drawings_create,
+            commands::drawings::drawings_update,
+            commands::drawings::drawings_delete,
+            commands::drawings::drawings_restore,
+            commands::drawings::drawings_purge,
+            commands::drawings::drawings_list_trash,
+            commands::drawings::drawings_empty_trash,
+            commands::drawings::drawings_apply,
+            commands::drawings::drawings_export,
             commands::notifications::notifications_due,
+            commands::notifications::notifications_general,
+            commands::notifications::notifications_mark_read,
+            commands::background::background_get,
+            commands::background::background_set,
+            commands::background::app_set_locale,
             commands::app::search,
             commands::app::settings_get,
             commands::app::settings_set,
@@ -189,6 +227,17 @@ pub fn run() {
             commands::updater::update_download,
             commands::updater::update_install,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Workdesk");
+        .build(tauri::generate_context!())
+        .expect("error while building Workdesk")
+        .run(|_app, _event| {
+            // macOS: a click on the Dock icon brings back the window hidden in the background.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = _event
+            {
+                links::focus(_app);
+            }
+        });
 }

@@ -1,0 +1,201 @@
+/* The admin page (/admin): site.css's paper, ink and hand-drawn borders on a dense, read-only dashboard. Light only,
+   like the rest of the site. */
+
+/* `hidden` wins over every display rule below (the views, the account bar, messages). */
+.admin [hidden] { display: none !important; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.admin-tag {
+  font: 400 19px/1 var(--hand);
+  background: var(--hl-yellow);
+  border-radius: var(--swash);
+  padding: 5px 10px 4px;
+}
+.admin-account { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.admin-account[hidden] { display: none; }
+.admin-who { font: 400 19px/1 var(--hand); color: var(--ink-muted); }
+
+.admin-main { padding: 8px 0 80px; }
+.admin-main h1 { font-size: 40px; line-height: 1.1; }
+.admin-main h2 { font-size: 30px; line-height: 1.2; margin: 48px 0 6px; }
+.admin-main h3 { font-size: 21px; line-height: 1.2; margin: 0 0 8px; }
+.admin-loading { padding: 40px 0; }
+
+/* ---------- cards, forms ---------- */
+.admin-card {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--card-2);
+  box-shadow: var(--shadow);
+  padding: 22px 24px;
+}
+.admin-login { display: flex; justify-content: center; padding: 48px 0; }
+.admin-login .admin-card { width: min(400px, 100%); display: grid; gap: 14px; }
+.admin-login h1 { font-size: 34px; }
+.admin-field { display: grid; gap: 4px; font-size: 15px; color: var(--ink-muted); }
+.admin-field input, .admin-search input {
+  font: 400 17px/1.3 var(--sans);
+  color: var(--ink);
+  background: var(--canvas);
+  border: 2px solid var(--ink);
+  border-radius: var(--sketch-2);
+  padding: 8px 12px;
+  min-height: 44px;
+  width: 100%;
+}
+.admin-field input:focus-visible, .admin-search input:focus-visible { outline: 2px dashed var(--ink); outline-offset: 2px; }
+.admin-error {
+  margin: 0;
+  color: var(--danger);
+  background: var(--surface);
+  border-left: 4px solid var(--danger);
+  padding: 6px 10px;
+  font-size: 15px;
+}
+.admin-error[hidden] { display: none; }
+.admin-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+button.btn { font-family: var(--hand); }
+button.btn:disabled { opacity: 0.6; cursor: progress; transform: none; box-shadow: var(--shadow); }
+
+.admin-dialog {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  width: min(420px, 100% - 32px);
+  max-width: none;
+}
+.admin-dialog::backdrop { background: var(--ink); opacity: 0.35; }
+.admin-dialog .admin-card { display: grid; gap: 14px; }
+.admin-dialog h2 { font-size: 28px; margin: 0; }
+
+.admin-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--on-ink);
+  border-radius: var(--swash);
+  padding: 10px 18px;
+  font-size: 15px;
+  max-width: calc(100% - 32px);
+  z-index: 20;
+}
+.admin-toast[hidden] { display: none; }
+
+/* ---------- header row, range ---------- */
+.admin-bar { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.admin-bar h1 { margin-right: auto; }
+.admin-range { display: inline-flex; border: 2px solid var(--ink); border-radius: var(--sketch-1); overflow: hidden; background: var(--surface); }
+.admin-range button {
+  font: 400 18px/1 var(--hand);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--ink);
+  padding: 8px 14px 7px;
+  min-height: 38px;
+  cursor: pointer;
+}
+.admin-range button:first-child { border-left: 0; }
+.admin-range button[aria-pressed='true'] { background: var(--hl-yellow); }
+.admin-range button:hover { background: var(--sunken); }
+.admin-range button[aria-pressed='true']:hover { background: var(--hl-yellow); }
+.admin-meta { font-size: 14px; margin: 8px 0 0; }
+.admin-note { font-size: 14px; max-width: 760px; margin: 0 0 14px; }
+
+/* ---------- tiles ---------- */
+.admin-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin: 0 0 18px; }
+.admin-tile {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--card-1);
+  padding: 12px 16px 10px;
+  min-width: 0;
+}
+.admin-tile:nth-child(2n) { border-radius: var(--card-3); }
+.admin-tile-label { font-size: 14px; color: var(--ink-muted); margin: 0; }
+.admin-tile-value { font: 400 36px/1.1 var(--hand); margin: 2px 0 0; overflow-wrap: anywhere; }
+.admin-tile-sub { font-size: 13px; color: var(--ink-muted); margin: 0; }
+
+/* ---------- charts ---------- */
+.admin-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin: 0 0 18px; }
+.admin-chart {
+  position: relative;
+  margin: 0;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--card-4);
+  padding: 12px 14px 8px;
+  min-width: 0;
+}
+.admin-chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.admin-chart-title { font: 400 20px/1.2 var(--hand); margin: 0; }
+.admin-chart-total { font-size: 14px; color: var(--ink-muted); }
+/* Drawn at the figure's own width (admin.js), so text stays at its CSS size. */
+.admin-chart svg { display: block; width: 100%; height: auto; margin-top: 6px; overflow: visible; }
+.admin-chart .grid { stroke: var(--hl-pencil); stroke-width: 1; }
+.admin-chart .baseline { stroke: var(--ink-faint); stroke-width: 1; }
+.admin-chart .bar { fill: var(--ink-muted); }
+.admin-chart .bar.is-active { fill: var(--ink); }
+.admin-chart .hit { fill: transparent; cursor: default; }
+.admin-chart .hit.is-active { fill: var(--hl-yellow); opacity: 0.55; }
+.admin-chart .tick { fill: var(--ink-muted); font: 400 11px var(--sans); }
+.admin-chart .empty { fill: var(--ink-muted); font: 400 13px var(--sans); }
+.admin-chart details { margin-top: 4px; font-size: 13px; }
+.admin-chart summary { cursor: pointer; color: var(--ink-muted); width: max-content; }
+.admin-chart details .admin-table-wrap { max-height: 240px; overflow: auto; margin-top: 6px; }
+.admin-tip {
+  position: absolute;
+  top: 34px;
+  pointer-events: none;
+  background: var(--ink);
+  color: var(--on-ink);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+.admin-tip[hidden] { display: none; }
+
+/* ---------- tables ---------- */
+.admin-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.admin-panel {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--card-2);
+  padding: 14px 16px;
+  min-width: 0;
+}
+.admin-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.admin-panel-head h3 { margin: 0; }
+.admin-search { flex: 1 1 220px; max-width: 320px; }
+.admin-search input { min-height: 38px; padding: 6px 10px; font-size: 15px; }
+.admin-table-wrap { overflow-x: auto; max-width: 100%; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.admin-table th, .admin-table td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1.5px solid var(--hl-pencil); vertical-align: top; }
+.admin-table th { font: 400 17px/1.2 var(--hand); border-bottom: 2px solid var(--ink); white-space: nowrap; }
+.admin-table td.num, .admin-table th.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; padding-left: 12px; white-space: nowrap; }
+.admin-table tfoot td { font-weight: 600; border-bottom: 0; border-top: 2px solid var(--ink); }
+.admin-table .wrap-anywhere { overflow-wrap: anywhere; min-width: 160px; }
+.admin-table .nowrap { white-space: nowrap; }
+.admin-table .muted { color: var(--ink-muted); }
+.admin-table caption { caption-side: bottom; text-align: left; font-size: 13px; color: var(--ink-muted); padding-top: 6px; }
+.admin-tag-pre { font-size: 12px; background: var(--hl-orange); border-radius: var(--swash); padding: 1px 6px; margin-left: 6px; }
+.admin-dashboard > .admin-table-wrap { background: var(--surface); border: 2px solid var(--ink); border-radius: var(--card-3); padding: 8px 16px; }
+
+@media (max-width: 560px) {
+  .admin-main h1 { font-size: 32px; }
+  .admin-main h2 { font-size: 26px; margin-top: 36px; }
+  .admin-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .admin-tile-value { font-size: 28px; }
+  .admin-charts, .admin-cols { grid-template-columns: minmax(0, 1fr); }
+  .admin-tag { display: none; }
+}

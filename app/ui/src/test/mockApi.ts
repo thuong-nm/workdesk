@@ -3,6 +3,7 @@
 import { vi, type Mock } from 'vitest';
 import type {
   Api,
+  BackgroundChanges,
   Field,
   FieldChanges,
   FieldValue,
@@ -11,6 +12,7 @@ import type {
   Note,
   NoteFilter,
   NotePatch,
+  NotificationOpen,
   Position,
   Project,
   ProjectChanges,
@@ -36,6 +38,8 @@ export let syncStatusHandler: ((status: SyncStatus) => void) | null = null;
 export let projectsChangedHandler: ((state: ProjectsState) => void) | null = null;
 /** The App's `workdesk://open-project` listener (a link waits in Rust). */
 export let openProjectHandler: (() => void) | null = null;
+/** The App's `workdesk://notification-open` listener (a system notification was clicked). */
+export let notificationOpenHandler: ((open: NotificationOpen) => void) | null = null;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 let updateSeq = 0;
@@ -53,6 +57,7 @@ export function resetMockApi() {
   syncStatusHandler = null;
   projectsChangedHandler = null;
   openProjectHandler = null;
+  notificationOpenHandler = null;
   const fns: Partial<Record<keyof Api, (...args: never[]) => unknown>> = {
     boardListColumns: async () => clone(fx.columns),
     boardListTasks: async (filter: TaskFilter) =>
@@ -78,6 +83,11 @@ export function resetMockApi() {
     boardEmptyTrash: async () => 0,
     boardSetColumnDone: async (column: string, done: boolean) => ({ ...clone(fx.columns.find((c) => c.id === column)!), done }),
     notificationsDue: async () => [],
+    notificationsGeneral: async () => [],
+    notificationsMarkRead: async () => null,
+    backgroundGet: async () => clone(fx.background),
+    backgroundSet: async (settings: BackgroundChanges) => ({ ...clone(fx.background), ...settings }),
+    appSetLocale: async () => null,
     boardGetTask: async (id: string) => clone(fx.tasks.find((t) => t.id === id)!),
     boardCreateTask: async () => ({ ...clone(fx.tasks[1]), id: 'new' }),
     boardUpdateTask: async (id: string, patch: TaskPatch) => {
@@ -161,9 +171,14 @@ export function resetMockApi() {
         updatedAt: Date.now(),
         deleted: false,
       })),
+    // Drawings: none by default (tests of the module set their own).
+    drawingsList: async () => [],
+    drawingsListTrash: async () => [],
+    drawingsEmptyTrash: async () => 0,
     canPickFiles: () => true,
     pickMarkdownFiles: async () => [],
     pickSavePath: async () => null,
+    pickDrawingSavePath: async () => null,
     settingsGet: async () => null,
     settingsSet: async () => null,
     appInfo: async () => clone(fx.appInfo),
@@ -248,6 +263,12 @@ export function resetMockApi() {
         openProjectHandler = null;
       };
     },
+    onNotificationOpen: async (handler: (open: NotificationOpen) => void) => {
+      notificationOpenHandler = handler;
+      return () => {
+        notificationOpenHandler = null;
+      };
+    },
   };
   const names: (keyof Api)[] = [
     'boardListColumns', 'boardCreateColumn', 'boardRenameColumn', 'boardSetColumnColor', 'boardMoveColumn', 'boardDeleteColumn',
@@ -260,6 +281,8 @@ export function resetMockApi() {
     'boardListTaskUpdates', 'boardAddTaskUpdate', 'boardUpdateTaskUpdate', 'boardDeleteTaskUpdate', 'boardRestoreTaskUpdate',
     'notesList', 'notesGet', 'notesCreate', 'notesUpdate', 'notesDelete', 'notesRestore', 'notesPurge', 'notesListTrash',
     'notesEmptyTrash', 'notesExport', 'notesImport', 'canPickFiles', 'pickMarkdownFiles', 'pickSavePath',
+    'drawingsList', 'drawingsGet', 'drawingsOpen', 'drawingsCreate', 'drawingsUpdate', 'drawingsDelete', 'drawingsRestore',
+    'drawingsPurge', 'drawingsListTrash', 'drawingsEmptyTrash', 'drawingsApply', 'drawingsExport', 'pickDrawingSavePath',
     'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
     'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
@@ -268,7 +291,8 @@ export function resetMockApi() {
     'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename', 'projectsUpdate',
     'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',
     'projectsJoin', 'projectsDecline', 'onProjectsChanged', 'projectsSetMemberRole', 'appTakeOpenRequest', 'onOpenProject',
-    'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue',
+    'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue', 'notificationsGeneral', 'notificationsMarkRead',
+    'backgroundGet', 'backgroundSet', 'appSetLocale', 'onNotificationOpen',
   ];
   for (const n of names) {
     (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));

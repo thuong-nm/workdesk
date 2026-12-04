@@ -1,4 +1,20 @@
-import type { AccountStatus, AppInfo, Column, Field, Invitation, Note, Person, Project, ProjectMember, SyncStatus, Task, TaskType, TaskUpdate } from '@/lib/api';
+import type {
+  AccountStatus,
+  AppInfo,
+  BackgroundSettings,
+  Column,
+  Field,
+  GeneralNotification,
+  Invitation,
+  Note,
+  Person,
+  Project,
+  ProjectMember,
+  SyncStatus,
+  Task,
+  TaskType,
+  TaskUpdate,
+} from '@/lib/api';
 
 export const columns: Column[] = [
   { id: 'c1', name: 'Pending', color: 'pencil', sortKey: 'a', taskCount: 2, done: false, createdAt: 1, updatedAt: 1 },
@@ -278,3 +294,42 @@ export const invitation: Invitation = {
 /** The boards of the signed-in account, `current` on the one with that id. */
 export const accountBoards = (current = personalBoard.id): Project[] =>
   [personalBoard, ownedProject, sharedProject].map((p) => ({ ...p, current: p.id === current }));
+
+/** Task k3 of "Website relaunch" assigned to the signed-in user, unread. */
+export const assigned: GeneralNotification = {
+  id: '41',
+  kind: 'taskAssigned',
+  projectId: 'w-web',
+  projectName: 'Website relaunch',
+  taskId: 'k3',
+  taskTitle: 'Kéo thả thẻ',
+  taskAvailable: true,
+  role: '',
+  actorName: 'Nguyễn Văn An',
+  createdAt: Date.now() - 5 * 60_000,
+  read: false,
+};
+
+export const roleChanged: GeneralNotification = {
+  ...assigned,
+  id: '40',
+  kind: 'roleChanged',
+  projectId: 'w-design',
+  projectName: 'Nhóm thiết kế',
+  taskId: '',
+  taskTitle: '',
+  taskAvailable: false,
+  role: 'manager',
+  actorName: 'Phạm Thu Hà',
+  createdAt: Date.now() - 2 * 3_600_000,
+};
+
+/** The defaults of a fresh install. */
+export const background: BackgroundSettings = {
+  runInBackground: true,
+  autostart: false,
+  autostartAvailable: true,
+  notifyGeneral: true,
+  notifyInvitations: true,
+  notifyDue: true,
+};

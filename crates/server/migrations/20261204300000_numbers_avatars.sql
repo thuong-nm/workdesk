@@ -1,4 +1,4 @@
--- Workdesk sync server — task numbers and avatars (still protocol 4: new `data` keys and server behaviour only,
+-- Workdesk sync server — task numbers and avatars (no protocol bump: new `data` keys and server behaviour only,
 -- docs/sync-protocol.md → Projects → Task numbers, Avatars).
 --
 -- Additive only (see src/db.rs): the previous binary keeps running on this schema and ignores what is new. After a

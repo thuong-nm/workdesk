@@ -1,14 +1,17 @@
-//! Workdesk MCP server: lets Claude read and change the user's Workdesk (the Board and Notes) over stdio.
+//! Workdesk MCP server: lets an AI app (Claude, Cursor, VS Code, …) read and change the user's Workdesk (the Board,
+//! Notes and Drawings) over stdio.
 //!
 //! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
-//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`) with its own `ToolRouter`, and
+//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`, `drawings.rs`) with its own `ToolRouter`, and
 //! [`WorkdeskServer::new`] adds the routers together.
 //!
-//! The desktop app runs this server when started as `workdesk --mcp` (that is the command Claude is
+//! The desktop app runs this server when started as `workdesk --mcp` (that is the command AI apps are
 //! configured with); the `workdesk-mcp` binary is the same server for development. Both call [`run_stdio`].
 //! stdout carries the MCP protocol only; logs go to stderr.
 
 mod board;
+mod client;
+mod drawings;
 mod notes;
 mod output;
 mod position;
@@ -18,13 +21,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{tool_handler, ServerHandler, ServiceExt};
+use rmcp::model::{
+    CallToolResult, ContentBlock, Implementation, InitializeRequestParams, InitializeResult,
+    ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{tool_handler, ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Serialize;
 use workdesk_core::profile::DataDir;
 use workdesk_core::{Error, Store};
 
-/// What Claude reads first: what Workdesk is and how the tools fit together.
+/// What the AI app reads first: what Workdesk is and how the tools fit together.
 pub const INSTRUCTIONS: &str = "Workdesk is the user's offline personal workspace; these tools read and \
 change its Board and its Notes. The Board (board_* tools) is a kanban board of columns (default: Pending, \
 Inprocess, Waiting confirm, Done, Blocking) holding tasks. Each task has a title, a markdown description, an \
@@ -42,7 +49,15 @@ tools) are Markdown documents, each with a one-line title (like a file name) and
 are listed first. notes_list searches them (every word must appear in the title or body, ignoring case and \
 accents); a note can be named by its id or its exact title, so prefer ids from notes_list. To add to a note use \
 notes_update with `append`; `body` replaces the whole note. Deleting a note moves it to the trash \
-(notes_list_trash, notes_restore). The Workdesk app shows changes made here within a few seconds.";
+(notes_list_trash, notes_restore). Drawings (drawings_* tools) are sketches and diagrams on an infinite \
+sheet: shapes with text inside, arrows (connectors) that stay attached to the shapes they join, free texts and \
+freehand strokes. Read one with drawings_get before changing it: it lists every element with its id, place and \
+size, in px with x growing to the right and y growing downward. drawings_diagram draws a whole diagram from nodes \
+and edges and lays it out itself; drawings_draw adds elements at coordinates; drawings_edit and drawings_erase \
+change or remove elements by id. Colours in drawings are palette roles, never hex: ink, pencil, blue, green, red, \
+orange for lines and text; pencil, blue, yellow, green, pink, orange, red or none for fills. Deleting a drawing \
+moves it to the trash (drawings_list_trash, drawings_restore). The Workdesk app shows changes made here within a \
+few seconds.";
 
 /// The Workdesk MCP server. Cheap to clone (the store is shared).
 #[derive(Clone)]
@@ -61,6 +76,7 @@ impl WorkdeskServer {
         let db = Db {
             pinned: db_path,
             store: Mutex::new(None),
+            author: Mutex::new(client::author_for(None)),
         };
         match db.with(|_| Ok(())) {
             Ok(()) => tracing::info!(path = %db.path_display(), "opened the Workdesk database"),
@@ -68,7 +84,7 @@ impl WorkdeskServer {
         }
         Self {
             db: Arc::new(db),
-            tool_router: Self::board_router() + Self::notes_router(),
+            tool_router: Self::board_router() + Self::notes_router() + Self::drawings_router(),
         }
     }
 
@@ -90,6 +106,19 @@ impl WorkdeskServer {
             Err(e) => error_result(format!("The tool failed unexpectedly: {e}")),
         }
     }
+
+    /// [`Self::run`] for a tool that answers in plain text (drawings_get): the text itself rather than JSON.
+    pub(crate) async fn run_text<F>(&self, f: F) -> CallToolResult
+    where
+        F: FnOnce(&mut Store) -> Result<String, ToolError> + Send + 'static,
+    {
+        let db = self.db.clone();
+        match tokio::task::spawn_blocking(move || db.with(f)).await {
+            Ok(Ok(text)) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(Err(e)) => error_result(e.0),
+            Err(e) => error_result(format!("The tool failed unexpectedly: {e}")),
+        }
+    }
 }
 
 fn error_result(message: String) -> CallToolResult {
@@ -104,10 +133,23 @@ impl ServerHandler for WorkdeskServer {
                 Implementation::new("workdesk", env!("CARGO_PKG_VERSION"))
                     .with_title("Workdesk")
                     .with_description(
-                        "The user's offline personal workspace (kanban board and notes)",
+                        "The user's offline personal workspace (kanban board, notes and drawings)",
                     ),
             )
             .with_instructions(INSTRUCTIONS)
+    }
+
+    /// The default handshake, which also learns who writes through this connection: what the AI app does here is
+    /// credited to its name, like its updates (D111, D122).
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        context.peer.set_peer_info(request.clone());
+        self.db
+            .set_author(client::author_for(Some(&request.client_info)));
+        self.negotiate_initialize(&request)
     }
 }
 
@@ -117,9 +159,16 @@ struct Db {
     pinned: Option<PathBuf>,
     /// The open connection and the path it was opened at. rusqlite's `Connection` is `Send` but not `Sync`.
     store: Mutex<Option<(PathBuf, Store)>>,
+    /// The AI app's name ([`client::author_for`]), set at the handshake: a task's creator, an update's author and a
+    /// column change made here are credited to it (D122).
+    author: Mutex<String>,
 }
 
 impl Db {
+    fn set_author(&self, name: String) {
+        *self.author.lock().unwrap_or_else(|p| p.into_inner()) = name;
+    }
+
     fn path_display(&self) -> String {
         let guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
         match (&*guard, &self.pinned) {
@@ -170,15 +219,12 @@ impl Db {
             *guard = Some((path, store));
         }
         let (_, store) = guard.as_mut().expect("store was just opened");
+        store.set_author(&self.author.lock().unwrap_or_else(|p| p.into_inner()));
         f(store)
     }
 
     fn open(path: &Path) -> Result<Store, ToolError> {
-        // What Claude writes is Claude's: a task's creator, an update's author, a column change (D122).
-        Store::open(path).map(|mut store| {
-            store.set_author("Claude");
-            store
-        }).map_err(|e| {
+        Store::open(path).map_err(|e| {
             let reason = match &e {
                 Error::Io(io) => io.to_string(),
                 other => other.to_string(),
@@ -192,7 +238,7 @@ impl Db {
     }
 }
 
-/// A tool failure, phrased for Claude: what went wrong and how to fix it.
+/// A tool failure, phrased for the AI app's model: what went wrong and how to fix it.
 #[derive(Debug)]
 pub(crate) struct ToolError(pub(crate) String);
 
@@ -214,6 +260,15 @@ impl From<Error> for ToolError {
                 " To find it, call notes_list with a `query` of a few words from its title or body, then use \
                  the id; deleted notes are listed by notes_list_trash.",
             ),
+            Error::NotFound {
+                kind: "drawing", ..
+            } => message.push_str(
+                " To find it, call drawings_list with a `query` of a few words from its title or text, then use \
+                 the id; deleted drawings are listed by drawings_list_trash.",
+            ),
+            Error::NotFound {
+                kind: "element", ..
+            } => message.push_str(" drawings_get lists the drawing's elements with their ids."),
             Error::NotFound { kind: "person", .. } => message.push_str(
                 " People exist once they have been assigned to a task; board_list_people lists them.",
             ),
@@ -297,6 +352,7 @@ mod tests {
         let db = Db {
             pinned: Some(pinned.clone()),
             store: Mutex::new(None),
+            author: Mutex::new(client::author_for(None)),
         };
         for _ in 0..2 {
             db.with(|_| Ok(())).unwrap();

@@ -47,8 +47,8 @@ pub use tokio_util::sync::CancellationToken;
 pub use types::{AuthSession, AuthState, Tokens, User};
 
 use crate::sync::{
-    BoxFuture, ProjectList, PullResponse, PushResponse, Role, ServerInvite, ServerProject,
-    SyncRecord, SyncTransport, TransportError, PROTOCOL_VERSION,
+    BoxFuture, NotificationPage, ProjectList, PullResponse, PushResponse, Role, ServerInvite,
+    ServerProject, SyncRecord, SyncTransport, TransportError, PROTOCOL_VERSION,
 };
 use types::{ProvidersEnvelope, UserEnvelope};
 
@@ -793,6 +793,21 @@ impl ApiClient {
         decode(resp).await
     }
 
+    /// `GET /v1/notifications?after=&limit=`: this account's events after the `seq` `after`, oldest first. A server
+    /// from before the feed answers `404`, which reads as no events.
+    pub async fn list_notifications(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<NotificationPage, ApiError> {
+        let path = format!("/v1/notifications?after={after}&limit={limit}");
+        match self.authed(Method::GET, &path, None).await {
+            Ok(resp) => decode(resp).await,
+            Err(ApiError::NotFound) => Ok(NotificationPage::default()),
+            Err(e) => Err(e),
+        }
+    }
+
     // --------------------------------------------------------------------------------------------- projects
 
     /// `GET /v1/projects`: the projects this account is a member of and the invitations to it.
@@ -1011,6 +1026,14 @@ impl SyncTransport for ApiClient {
     fn delete_project<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), TransportError>> {
         Box::pin(async move {
             ApiClient::delete_project(self, id)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    fn notifications(&self, after: i64) -> BoxFuture<'_, Result<NotificationPage, TransportError>> {
+        Box::pin(async move {
+            self.list_notifications(after, crate::notifications::FETCH_PAGE)
                 .await
                 .map_err(Into::into)
         })

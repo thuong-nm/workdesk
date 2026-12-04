@@ -288,7 +288,12 @@ impl UpdaterState {
             return Err(UpdateError("Download the update first.".into()));
         };
         tracing::info!(version = %d.version, "installing update");
-        update.install(&d.bytes).map_err(friendly)?;
+        // The person asked for this restart: the new copy shows its window even if this one started in the tray.
+        crate::background::show_window_after_restart(app, true);
+        if let Err(e) = update.install(&d.bytes) {
+            crate::background::show_window_after_restart(app, false);
+            return Err(friendly(e));
+        }
         app.restart()
     }
 }

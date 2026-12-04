@@ -12,10 +12,10 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::Connection;
 use workdesk_core::account::User;
 use workdesk_core::sync::{
-    covers, fields, merge_records, BoxFuture, Hlc, InvitedBy, ProjectList, PullResponse,
-    PushAccepted, PushMerged, PushRefused, PushRejected, PushRequest, PushResponse, Role,
-    ServerInvitation, ServerInvite, ServerMember, ServerProject, SyncEngine, SyncRecord,
-    SyncTransport, TransportError, SYNCED_TABLES,
+    covers, fields, merge_records, BoxFuture, Hlc, InvitedBy, NotificationPage, ProjectList,
+    PullResponse, PushAccepted, PushMerged, PushRefused, PushRejected, PushRequest, PushResponse,
+    Role, ServerInvitation, ServerInvite, ServerMember, ServerNotification, ServerProject,
+    SyncEngine, SyncRecord, SyncTransport, TransportError, SYNCED_TABLES,
 };
 use workdesk_core::Store;
 
@@ -80,6 +80,12 @@ pub struct ServerState {
     pub push_bytes: Vec<usize>,
     /// Every record pushed (as sent), in order.
     pub pushed: Vec<SyncRecord>,
+    /// The notification feed (`GET /v1/notifications`), by user id, oldest first.
+    pub notifications: BTreeMap<String, Vec<ServerNotification>>,
+    /// Largest notification page the server returns (200 by default).
+    pub notification_page: Option<usize>,
+    /// The `after` of every notification fetch.
+    pub notification_log: Vec<i64>,
 }
 
 /// The server refuses request bodies over 5 MiB (`413 payload_too_large`).
@@ -278,9 +284,12 @@ impl FakeServer {
                     "records[{i}].id must be its workspace id."
                 )));
             }
-            if r.entity == "notes" && st.projects.contains_key(&r.workspace_id) {
+            if ["notes", "drawings", "drawing_elements"].contains(&r.entity.as_str())
+                && st.projects.contains_key(&r.workspace_id)
+            {
                 return Err(validation(format!(
-                    "records[{i}].entity: notes belong to the personal workspace."
+                    "records[{i}].entity: {} belong to the personal workspace.",
+                    r.entity
                 )));
             }
             if !Hlc::is_valid(&r.hlc) {
@@ -728,8 +737,71 @@ impl SyncTransport for FakeServer {
         delayed(delay, out)
     }
 
+    fn notifications(&self, after: i64) -> BoxFuture<'_, Result<NotificationPage, TransportError>> {
+        let delay = self.state().delay;
+        let checked = {
+            let st = self.state();
+            match (&st.fail_with, st.signed_out, st.offline) {
+                (Some(e), _, _) => Err(e.clone()),
+                (None, true, _) => Err(TransportError::SignedOut),
+                (None, false, true) => Err(TransportError::Offline("connection refused".into())),
+                (None, false, false) => Ok(()),
+            }
+        };
+        let out = checked.map(|()| {
+            let mut st = self.state();
+            st.notification_log.push(after);
+            let limit = st.notification_page.unwrap_or(200);
+            let mut events: Vec<ServerNotification> = st
+                .notifications
+                .get(&self.user.id)
+                .into_iter()
+                .flatten()
+                .filter(|n| n.seq > after)
+                .cloned()
+                .collect();
+            let has_more = events.len() > limit;
+            events.truncate(limit);
+            NotificationPage {
+                notifications: events,
+                has_more,
+            }
+        });
+        delayed(delay, out)
+    }
+
     fn user(&self) -> Option<User> {
         Some(self.user.clone())
+    }
+}
+
+impl FakeServer {
+    /// Records a `task_assigned` event for this account (the server's `seq` moves on); returns its `seq`.
+    pub fn notify_assigned(
+        &self,
+        project_id: &str,
+        task_id: &str,
+        title: &str,
+        actor: &str,
+    ) -> i64 {
+        let mut st = self.state();
+        st.seq += 1;
+        let seq = st.seq;
+        st.notifications
+            .entry(self.user.id.clone())
+            .or_default()
+            .push(ServerNotification {
+                seq,
+                kind: "task_assigned".into(),
+                project_id: project_id.into(),
+                project_name: "Project".into(),
+                task_id: task_id.into(),
+                task_title: title.into(),
+                role: String::new(),
+                actor_name: actor.into(),
+                created_at: workdesk_core::now_ms(),
+            });
+        seq
     }
 }
 

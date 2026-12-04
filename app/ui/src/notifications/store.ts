@@ -1,9 +1,9 @@
-// The notification bell's own state: the panel, the tasks coming due and the read marks. The rest of what it lists
-// lives in other stores and is only read here: invitations (stores/projects.ts), the downloaded update
-// (stores/updater.ts), the sync state (stores/account.ts). What counts as new is in ./feed.ts.
+// The notification bell's own state: the panel, the general notifications, the tasks coming due and the read marks.
+// The rest of what it lists lives in other stores and is only read here: invitations (stores/projects.ts), the
+// downloaded update (stores/updater.ts), the sync state (stores/account.ts). What counts as new is in ./feed.ts.
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { api, errorMessage, type AccountStatus, type DueTask, type Invitation } from '@/lib/api';
+import { api, errorMessage, type AccountStatus, type DueTask, type GeneralNotification, type Invitation } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { useNow } from '@/lib/syncStatus';
 import { useAccount } from '@/stores/account';
@@ -23,6 +23,10 @@ interface NotificationsState {
   tab: NotificationTab;
   /** Tabs shown since the panel opened: what they list counts as read when it closes (invitations excepted). */
   viewed: NotificationTab[];
+  /** What other members did that concerns you (`notifications_general`); read state is in the database. */
+  general: GeneralNotification[];
+  generalStatus: Status;
+  generalError: string | null;
   /** Overdue, today's and tomorrow's tasks of every board (`notifications_due`). */
   due: DueTask[];
   dueStatus: Status;
@@ -40,9 +44,12 @@ interface NotificationsState {
   errorSince: number | null;
 
   openPanel: (tab?: NotificationTab) => void;
-  /** Closes the panel; the due tasks and updates it showed count as read from now on. */
+  /** Closes the panel; the general notifications, due tasks and updates it showed count as read from now on. */
   closePanel: () => void;
   setTab: (tab: NotificationTab) => void;
+  loadGeneral: () => Promise<void>;
+  /** In this list at once, then in the database; `null` = all of them. */
+  markGeneralRead: (ids: string[] | null) => Promise<void>;
   loadDue: () => Promise<void>;
   loadVersion: () => Promise<void>;
   setProfile: (status: AccountStatus | null) => void;
@@ -51,8 +58,10 @@ interface NotificationsState {
   markAllRead: () => void;
   /** Answered (joined or declined): it never counts as new again, should it come back the same. */
   markInvitationRead: (invitation: Invitation) => void;
-  /** Opens a due task on its board (switching boards when needed) in the task panel. */
-  openDueTask: (task: DueTask) => Promise<void>;
+  /** Closes the panel and shows that project's board (switching boards when needed); false when it can't. */
+  openProject: (projectId: string) => Promise<boolean>;
+  /** Closes the panel and opens the task on its board (switching boards when needed) in the task panel. */
+  openTask: (projectId: string, taskId: string) => Promise<void>;
 }
 
 /** "YYYY-MM-DD" of a local day. */
@@ -76,6 +85,7 @@ function feedInputNow(n: NotificationsState, now = Date.now()): FeedInput {
   return {
     profile: n.profile,
     read: n.read,
+    general: n.general,
     invitations: useProjects.getState().invitations,
     due: n.due,
     notes: RELEASE_NOTES,
@@ -102,7 +112,16 @@ function boardReady(timeoutMs = 15_000): Promise<boolean> {
   });
 }
 
+/** What a general notification says, e.g. "An assigned you “Fix login”" (the panel's row and the toast). */
+export function generalText(n: GeneralNotification): string {
+  const who = n.actorName || S.notifications.someone;
+  if (n.kind === 'taskAssigned') return S.notifications.assignedYou(who, n.taskTitle);
+  if (n.kind === 'roleChanged') return S.notifications.madeYou(who, n.role ? S.projects.roles[n.role] : '', n.projectName);
+  return S.notifications.removedYou(who, n.projectName);
+}
+
 let dueRequest = 0;
+let generalRequest = 0;
 
 export const useNotifications = create<NotificationsState>((set, get) => {
   const setRead = (read: ProfileRead) => {
@@ -127,11 +146,18 @@ export const useNotifications = create<NotificationsState>((set, get) => {
     if (now.every((k) => read.due.includes(k))) return;
     setRead({ ...read, due: keep(now, read.due) });
   };
+  const markGeneralListedRead = () => {
+    const ids = get().general.filter((n) => !n.read).map((n) => n.id);
+    if (ids.length > 0) void get().markGeneralRead(ids);
+  };
 
   return {
     open: false,
     tab: 'all',
     viewed: [],
+    general: [],
+    generalStatus: 'idle',
+    generalError: null,
     due: [],
     dueStatus: 'idle',
     dueError: null,
@@ -144,6 +170,7 @@ export const useNotifications = create<NotificationsState>((set, get) => {
 
     openPanel: (tab = 'all') => {
       set({ open: true, tab, viewed: [tab] });
+      void get().loadGeneral();
       void get().loadDue();
     },
 
@@ -151,6 +178,7 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       const { open, viewed } = get();
       if (!open) return;
       const saw = (t: NotificationTab) => viewed.includes(t) || viewed.includes('all');
+      if (saw('general')) markGeneralListedRead();
       if (saw('due')) markDueRead();
       if (saw('updates')) {
         markNotesSeen();
@@ -160,6 +188,31 @@ export const useNotifications = create<NotificationsState>((set, get) => {
     },
 
     setTab: (tab) => set((s) => ({ tab, viewed: s.viewed.includes(tab) ? s.viewed : [...s.viewed, tab] })),
+
+    loadGeneral: async () => {
+      const req = ++generalRequest;
+      if (get().generalStatus !== 'ready') set({ generalStatus: 'loading', generalError: null });
+      try {
+        const general = await api.notificationsGeneral();
+        if (req === generalRequest) set({ general, generalStatus: 'ready', generalError: null });
+      } catch (e) {
+        // Keep what was listed; say so only when there is nothing to show.
+        if (req === generalRequest && get().generalStatus !== 'ready') set({ generalStatus: 'error', generalError: errorMessage(e) });
+      }
+    },
+
+    markGeneralRead: async (ids) => {
+      const marked = ids && new Set(ids);
+      // A list read before this would bring them back unread: drop it, and read the list again after.
+      generalRequest++;
+      set((s) => ({ general: s.general.map((n) => (n.read || (marked && !marked.has(n.id)) ? n : { ...n, read: true })) }));
+      try {
+        await api.notificationsMarkRead(ids);
+      } catch {
+        // Not kept: the list read next shows them unread again.
+      }
+      await get().loadGeneral();
+    },
 
     loadDue: async () => {
       const req = ++dueRequest;
@@ -209,6 +262,7 @@ export const useNotifications = create<NotificationsState>((set, get) => {
     markAllRead: () => {
       const input = feedInputNow(get());
       const { read } = get();
+      if (input.general.some((n) => !n.read)) void get().markGeneralRead(null);
       setRead({
         invitations: keep(input.invitations.map(invitationKey), read.invitations),
         due: keep(input.due.map(dueKey), read.due),
@@ -224,16 +278,21 @@ export const useNotifications = create<NotificationsState>((set, get) => {
       if (!read.invitations.includes(key)) setRead({ ...read, invitations: keep([key], read.invitations) });
     },
 
-    openDueTask: async (task) => {
+    openProject: async (projectId) => {
       get().closePanel();
       const projects = useProjects.getState();
-      if (currentProject(projects)?.id !== task.projectId && !(await projects.switchTo(task.projectId))) return;
+      if (currentProject(projects)?.id !== projectId && !(await projects.switchTo(projectId))) return false;
       useApp.getState().setView({ kind: 'module', id: 'board' });
+      return true;
+    },
+
+    openTask: async (projectId, taskId) => {
+      if (!(await get().openProject(projectId))) return;
       if (!(await boardReady())) {
         toast({ title: S.notifications.openTaskFailed, description: useBoard.getState().error ?? undefined, variant: 'error' });
         return;
       }
-      useBoard.getState().select(task.id);
+      useBoard.getState().select(taskId);
     },
   };
 });
@@ -242,6 +301,7 @@ export const useNotifications = create<NotificationsState>((set, get) => {
 export function useNotificationFeed(now: number): Feed {
   const profile = useNotifications((s) => s.profile);
   const read = useNotifications((s) => s.read);
+  const general = useNotifications((s) => s.general);
   const due = useNotifications((s) => s.due);
   const version = useNotifications((s) => s.version);
   const notesSeen = useNotifications((s) => s.notesSeen);
@@ -255,8 +315,8 @@ export function useNotificationFeed(now: number): Feed {
   const update = phase === 'ready' || phase === 'installing' ? info : null;
   const problem = useMemo(() => syncProblem(signedIn, sync, errorSince, now), [signedIn, sync, errorSince, now]);
   return useMemo(
-    () => buildFeed({ profile, read, invitations, due, notes: RELEASE_NOTES, version, notesSeen, update, updateSeen, sync: problem }),
-    [profile, read, invitations, due, version, notesSeen, update, updateSeen, problem],
+    () => buildFeed({ profile, read, general, invitations, due, notes: RELEASE_NOTES, version, notesSeen, update, updateSeen, sync: problem }),
+    [profile, read, general, invitations, due, version, notesSeen, update, updateSeen, problem],
   );
 }
 
@@ -266,20 +326,24 @@ export function useNotificationFeedNow(): { feed: Feed; now: number } {
   return { feed: useNotificationFeed(now), now };
 }
 
-/** Invitations toasted together when they arrive this close to each other. */
-const INVITATION_BATCH_MS = 800;
+/** Invitations (or general notifications) toasted together when they arrive this close to each other. */
+const BATCH_MS = 800;
 const DUE_DEBOUNCE_MS = 400;
+/** How far the server's clock may be ahead of this one before a new general notification looks old. */
+const GENERAL_CLOCK_MARGIN_MS = 5 * 60_000;
 
 /**
  * Keeps the bell current; App calls it once and runs the returned cleanup on unmount. Due tasks are read again when the
  * board changes here, another board becomes current, the window comes back into focus and at midnight
- * (`workdesk://data-changed` calls `loadDue` from App). New invitations get a toast, never on the first load.
+ * (`workdesk://data-changed` calls `loadDue` and `loadGeneral` from App). New invitations and new unread general
+ * notifications get a toast, never on the first load.
  */
 export function startNotifications(): () => void {
   const st = useNotifications.getState;
   void st().loadVersion();
   st().setProfile(useAccount.getState().status);
   st().noteSync();
+  void st().loadGeneral();
   void st().loadDue();
 
   const offAccount = useAccount.subscribe((s, prev) => {
@@ -332,7 +396,50 @@ export function startNotifications(): () => void {
     if (added.length === 0) return;
     fresh.push(...added);
     clearTimeout(batchTimer);
-    batchTimer = setTimeout(announce, INVITATION_BATCH_MS);
+    batchTimer = setTimeout(announce, BATCH_MS);
+  });
+
+  // General notification ids already known; null until the first list arrived (that one is not news). Events recorded
+  // before that list (less a margin for the server's clock) are not news either: on a new device the first sync
+  // brings them after an empty first list, and the app announces nothing it found waiting (DECISIONS D115).
+  let knownGeneral: Set<string> | null = null;
+  let generalSince = 0;
+  let freshGeneral: GeneralNotification[] = [];
+  let generalTimer: ReturnType<typeof setTimeout> | undefined;
+  const announceGeneral = () => {
+    const { open, general } = st();
+    const unread = new Set(general.filter((n) => !n.read).map((n) => n.id));
+    const news = freshGeneral.filter((n) => unread.has(n.id));
+    freshGeneral = [];
+    if (open || news.length === 0) return;
+    toast({
+      title: news.length === 1 ? generalText(news[0]) : S.notifications.newNotifications(news.length),
+      action: { label: S.notifications.view, onClick: () => st().openPanel('general') },
+    });
+  };
+  const seedGeneral = (general: GeneralNotification[]) => {
+    knownGeneral = new Set(general.map((n) => n.id));
+    generalSince = Date.now() - GENERAL_CLOCK_MARGIN_MS;
+  };
+  if (st().generalStatus === 'ready') seedGeneral(st().general);
+  const offGeneral = useNotifications.subscribe((s, prev) => {
+    if (s.generalStatus !== 'ready') {
+      // A profile switch starts over: its first list is not news either.
+      knownGeneral = null;
+      freshGeneral = [];
+      return;
+    }
+    if (knownGeneral === null) {
+      seedGeneral(s.general);
+      return;
+    }
+    if (s.general === prev.general) return;
+    const added = s.general.filter((n) => !n.read && !knownGeneral!.has(n.id) && n.createdAt >= generalSince);
+    s.general.forEach((n) => knownGeneral!.add(n.id));
+    if (added.length === 0) return;
+    freshGeneral.push(...added);
+    clearTimeout(generalTimer);
+    generalTimer = setTimeout(announceGeneral, BATCH_MS);
   });
 
   const onFocus = () => void st().loadDue();
@@ -356,17 +463,33 @@ export function startNotifications(): () => void {
     offAccount();
     offBoard();
     offProjects();
+    offGeneral();
     window.removeEventListener('focus', onFocus);
     clearTimeout(dueTimer);
     clearTimeout(batchTimer);
+    clearTimeout(generalTimer);
     clearTimeout(midnight);
   };
 }
 
-/** The app switched database: the panel closes, due tasks are read again (read marks follow the account status). */
+/**
+ * The app switched database: the panel closes, general notifications and due tasks are read again (read marks follow
+ * the account status).
+ */
 export function notificationsForProfile() {
   const st = useNotifications.getState;
   dueRequest++;
-  useNotifications.setState({ open: false, viewed: [], due: [], dueStatus: 'idle', dueError: null });
+  generalRequest++;
+  useNotifications.setState({
+    open: false,
+    viewed: [],
+    general: [],
+    generalStatus: 'idle',
+    generalError: null,
+    due: [],
+    dueStatus: 'idle',
+    dueError: null,
+  });
+  void st().loadGeneral();
   void st().loadDue();
 }

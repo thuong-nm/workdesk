@@ -209,7 +209,7 @@ function PictureRow({ user }: { user: NonNullable<AccountStatus['user']> }) {
           <Avatar person={{ name: user.name || user.email, avatar: user.avatar }} className="size-12" />
           <span>
             {S.account.pictureHint}
-            {/* Google's picture is taken at sign-in: an account signed in before 1.4 has none until it signs in again. */}
+            {/* Google's picture is taken at sign-in: an account signed in before 1.5 has none until it signs in again. */}
             {!user.avatar && <> {S.account.pictureAfterSignIn}</>}
           </span>
         </span>

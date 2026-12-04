@@ -4,8 +4,8 @@ Contract between the sync server (`crates/server`) and the desktop client (`crat
 `crates/core::sync`). Both sides follow this document exactly; change it first when the protocol changes. The second
 half (*Client rules*) is binding for `crates/core` and the app even though it is not on the wire.
 
-- **Protocol version: 4.** The client sends `Workdesk-Protocol: 4` on every `/v1/*` request; the server answers with
-  its own version in the same header and still serves versions 3 and 2. See [Versioning](#versioning).
+- **Protocol version: 5.** The client sends `Workdesk-Protocol: 5` on every `/v1/*` request; the server answers with
+  its own version in the same header and still serves versions 4, 3 and 2. See [Versioning](#versioning).
 - Base URL: `<server>/v1` (default server `https://workdesk.thuongnm.info.vn`; local development
   `http://127.0.0.1:8790`). JSON bodies, UTF-8.
 - **Wire field names are `snake_case`** (the Tauri ↔ UI models are camelCase; see `docs/ipc.md`).
@@ -20,7 +20,9 @@ version behind it.
 
 - `Workdesk-Protocol: <n>` request header, a positive integer. A request without it is treated as version 1. The
   two routes a browser opens during the Google sign-in (`GET /v1/auth/google/start` and `/callback`) are not
-  versioned: a browser sends no header.
+  versioned: a browser sends no header. Neither are `/v1/admin/*` (the website's admin page) and
+  `/v1/stats/event` (the website's anonymous counts): the website calls them, not the app, and they are not part of
+  this protocol (see `crates/server/src/admin.rs` and `stats.rs`).
 - The server supports its current version `N` and at least `N − 1` (version 4 keeps serving 2 as well: it costs
   nothing). Any other value → `426 unsupported_protocol` ("Update Workdesk to keep syncing."). Clients show that
   message and stop syncing until updated.
@@ -49,6 +51,7 @@ version behind it.
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
 | 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`); task start and due dates; entities `board_task_updates`, `board_fields` and `board_field_values` (task timelines and custom fields). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
 | 4 | [Roles](#roles) (Workdesk 1.3): `manager` (was `editor`) and `developer`, who pulls only the tasks assigned to it (other records come `hidden`) and is refused other changes (`refused` reasons `forbidden` and `not_visible`); [member people](#member-people); an invitation's `role`, its [email](#invitation-emails) (`locale`, `emailed`) and `PATCH /v1/projects/{id}/members/{user_id}`. No new entity. A version-3 client sees `editor` for both roles and is served as before, except that a developer's version-3 request for its project is `426`. |
+| 5 | Entities `drawings` and `drawing_elements` (Workdesk 1.4, the Drawings module), personal workspace only. A version-4 client is served without them. [Notifications](#notifications-v1notifications-bearer): `GET /v1/notifications`, the events the server records when someone assigns you a task, changes your role or removes you from a project. |
 
 ## Errors
 
@@ -265,15 +268,15 @@ a member who leaves keeps their person (and the tasks assigned to it).
 
 ### Project people
 
-A project's people are its members' people, and only the server writes them (Workdesk 1.4; no protocol bump: the
+A project's people are its members' people, and only the server writes them (Workdesk 1.5; no protocol bump: the
 outcomes below are ones every version handles). Typing a free name to assign a task is a personal workspace's
 feature only.
 
-- A pushed `people` record of a project that the server does not hold (or holds purged) is **refused** with
-  `reason: "forbidden"`, from any member, in version 3 as in version 4; nothing is stored. A version-4 client (1.3)
+- A pushed `people` record of a project that the server does not hold (or holds purged) is **refused** with `reason:
+  "forbidden"`, from any member, in versions 3 to 5 alike; nothing is stored. A version-4 or version-5 client (1.3, 1.4)
   removes the row as it does for a developer (or only marks it clean while a task still points at it); a version-3
-  client (1.2) leaves it dirty, so it is pushed and refused again every cycle (and makes the client refresh its
-  projects at once), visible on that device only. A person the server holds merges as before.
+  client (1.2) leaves it dirty, so it is pushed and refused again every cycle (and makes the client refresh its projects
+  at once), visible on that device only. A person the server holds merges as before.
 - A pushed `board_tasks` record of a project keeps in `assignees` only the ids of the project's **live** `people`
   records (not deleted, not purged), in their order; anything else (a free-text person, an unknown id, a value that
   is not a string; a value that is not a list becomes `[]`) is dropped from the stored result with a server stamp
@@ -290,7 +293,7 @@ feature only.
 ### Task numbers
 
 Every `board_tasks` record has a `number` (an integer ≥ 1), from which clients make task codes such as `GBI-00011`
-(Workdesk 1.4; a new key, no protocol bump). The server decides them, per stream (an account's personal workspace,
+(Workdesk 1.5; a new key, no protocol bump). The server decides them, per stream (an account's personal workspace,
 each project):
 
 - A task's number is unique among all the tasks the stream ever held (trashed and purged ones included) and is never
@@ -318,7 +321,7 @@ each project):
 ### Avatars
 
 An account's avatar is the picture of its Google account, taken at each sign-in, or a picture its owner uploads
-instead (Workdesk 1.4). Both are kept as `data:image/(png|jpeg|webp);base64,…` URLs; the avatar shown is the uploaded
+instead (Workdesk 1.5). Both are kept as `data:image/(png|jpeg|webp);base64,…` URLs; the avatar shown is the uploaded
 one, else Google's. Every answer that holds the signed-in user (`User`: the Tokens of `google/exchange` and `refresh`,
 `GET /v1/auth/me`, `PUT` / `DELETE /v1/me/avatar`) carries it in `avatar` (`""` = none) with `avatar_custom`.
 
@@ -360,6 +363,48 @@ failure is logged (without the address) and changes nothing else. Limits: 3 emai
 hours), 20 per inviting account (then one every 30 minutes), 50 for the whole server (then one every 5 minutes); an
 invitation over a limit is stored all the same, with `emailed: false`.
 
+## Notifications (`/v1/notifications`, Bearer)
+
+Since version 5. The server records an **event** when someone does something that concerns another account, so that
+account's app can tell it. An event is recorded in the transaction of its change, so it exists exactly when the change
+was stored, and never for what an account does to itself.
+
+| `kind` | Recorded for | When |
+|---|---|---|
+| `task_assigned` | each member whose [member person](#member-people) a project task's `assignees` gain | a push stores a project's `board_tasks` record that is not deleted, whose `assignees` after the merge hold that person while the version stored before did not (a new task: none did); never for the account that pushed it |
+| `role_changed` | the member | the owner changes the member's role (`PATCH /v1/projects/{id}/members/{user_id}`) and the role really changes |
+| `removed_from_project` | the member | the owner removes the member (`DELETE /v1/projects/{id}/members/{user_id}`); leaving a project records nothing |
+
+`GET /v1/notifications?after=<seq>&limit=<n>`: `after` defaults to 0 (an integer ≥ 0), `limit` to 200 (1–200);
+anything else is `400 validation` naming the parameter. Returns the caller's events with `seq > after` from the last
+30 days, ordered by `seq` ascending:
+
+```json
+{ "notifications": [ {
+    "seq": 42, "kind": "task_assigned",
+    "project_id": "uuid", "project_name": "Web",
+    "task_id": "t1", "task_title": "Fix login",
+    "role": null,
+    "actor_name": "An",
+    "created_at": 1764830000000
+  } ],
+  "has_more": false }
+```
+
+- `seq` comes from one sequence for all accounts, so an account's numbers have gaps. Events become visible in `seq`
+  order (a transaction inserts its events last, under a lock held until it commits), so a client keeps the greatest
+  `seq` it received as its cursor and asks with `after=<cursor>` until `has_more` is false; it never skips one.
+- An event shows what was true when it was recorded: `project_name` (the project's name on the server), `actor_name`
+  (who did it: the account's name, or its email address when it has none) and `task_title` (the task's `title` after
+  the merge). `role` is the new role: `owner`, `manager` or `developer`. A field the kind does not use is `null`
+  (`task_id` and `task_title` outside `task_assigned`, `role` outside `role_changed`). An event outlives its project:
+  a removed member still lists it, and so does everyone after the project is deleted.
+- Events are kept **30 days**: older ones are no longer listed, and the server deletes them. The server keeps no read
+  state; what a client has shown or marked read stays on the device.
+- Clients ignore kinds they do not know (a later version may add some). A server without this endpoint (before
+  version 5) answers `404 not_found`; a client takes that as no notifications, not as a sync error.
+- Like the `/v1/projects` routes, it answers a version-2 request `404 not_found`.
+
 ## Sync endpoints (`/v1/sync/*`, Bearer)
 
 ### Entities
@@ -370,14 +415,16 @@ records of entities listed before it), with the protocol version that introduced
 | # | entity | since | `data` fields (besides the envelope) |
 |---|---|---|---|
 | 1 | `workspaces` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.1 also `code` (a project's short code, `""` = none) and `icon` (`""`, `"emoji:<emoji>"` or a `data:image/…;base64,…` URL) |
-| 2 | `people` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.4 also `avatar` (`""` or a `data:image/(png\|jpeg\|webp);base64,…` URL; written by the server on a member's person, never by clients) |
+| 2 | `people` | 1 | `name`, `created_at`, `updated_at`; since Workdesk 1.5 also `avatar` (`""` or a `data:image/(png\|jpeg\|webp);base64,…` URL; written by the server on a member's person, never by clients) |
 | 3 | `board_columns` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at`; since version 3 also `done` (integer 0/1: tasks in this column are finished, so they get no due-date reminders) |
 | 4 | `board_task_types` | 1 | `name`, `color`, `sort_key`, `created_at`, `updated_at` |
-| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`); since Workdesk 1.4 also `number` (the task's number on its board, an integer ≥ 1, or `null` = none yet), `source_detail` (Markdown), `created_by` (a display name, or `""`) and `created_by_person` (that person's id on the board, or `""`) |
+| 5 | `board_tasks` | 1 | `column_id`, `title`, `type_id` (string or `null`), `source`, `description`, `sort_key`, `assignees` (array of person ids, in order), `created_at`, `updated_at`; since version 3 also `start_date`, `due_date` (a calendar date `"YYYY-MM-DD"` or `null`); since Workdesk 1.1 also `priority` (`"urgent"`, `"high"`, `"medium"`, `"low"` or `null`); since Workdesk 1.5 also `number` (the task's number on its board, an integer ≥ 1, or `null` = none yet), `source_detail` (Markdown), `created_by` (a display name, or `""`) and `created_by_person` (that person's id on the board, or `""`) |
 | 6 | `notes` | 2 | `title`, `body` (Markdown text, up to about 1 MiB), `pinned` (integer 0/1), `created_at`, `updated_at` |
-| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise); since Workdesk 1.4 also `author_person` (the author's person id on the board, or `""`) |
+| 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise); since Workdesk 1.5 also `author_person` (the author's person id on the board, or `""`) |
 | 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
 | 9 | `board_field_values` | 3 | `task_id`, `field_id` (a `board_fields` id of the same workspace), `value` (see below), `created_at`, `updated_at` |
+| 10 | `drawings` | 5 | `title`, `pinned` (integer 0/1), `created_at`, `updated_at` |
+| 11 | `drawing_elements` | 5 | `drawing_id` (a `drawings` id of the same workspace), `kind` (`stroke`, `shape`, `connector` or `text`; never changed after creation), `shape` (a shape's outline or a stroke's tool, `""` otherwise), `sort_key`, `group_id` (`""` = none), `geometry`, `style` and `binding` (JSON objects, see below), `text`, `created_at`, `updated_at` |
 
 - A task's **updates** (its timeline) are records of their own, not a list inside the task: two members adding an
   update at the same time both keep theirs, and editing one update never touches the others.
@@ -417,20 +464,33 @@ records of entities listed before it), with the protocol version that introduced
   `board_task_updates` record with `kind` `"move"`, `from_column` and `to_column`, author `""` and the text
   `Moved from “A” to “B”.`, so a client that does not know the keys shows it as a plain update. Clients that know them
   show it apart (the task's status history) and never edit or delete it on its own; it goes with its task.
-- **Task numbers, source detail, authors and pictures** (Workdesk 1.4, migration `0008_task_codes_authors_avatars.sql`,
+- **Drawings** (protocol 5, DECISIONS D103–D110) belong to the personal workspace only, like `notes`. Each element
+  of a drawing is a record of its own and its properties are separate keys, so a move made on one device
+  (`geometry`) and a text edit made on another (`text`) are both kept. `geometry` is `{"x","y","w","h","angle"}` for
+  shapes and text, `{"points": [[x, y, pressure], …]}` for strokes and connectors; `style` holds palette roles
+  (`stroke`: `ink`, `pencil`, `blue`, `green`, `red`, `orange`; `fill`: a highlighter role or `none`) and properties
+  the app owns (width, dash, sloppiness, font, seed …); `binding` is `{}` except on connectors:
+  `{"from": end, "to": end, "route": "straight" | "elbow"}`, an end being `{"element": id, "side": …}` or
+  `{"point": [x, y]}` — the path is computed when drawn, never stored. An element's id is made by the client that
+  creates it (UUID v4). Erasing an element sets `deleted` (an undo clears it); purging a drawing purges its elements
+  in the same transaction, each a purge record of its own, and a client that applies a pulled purge of a drawing
+  removes its elements without pushing anything. An element record whose drawing is missing waits in the inbox like
+  a task update whose task is missing. Client limits (checked before storing, never at push time): `geometry` at
+  most 128 KiB of JSON, `style` and `binding` 4 KiB, `text` 10 000 characters.
+- **Task numbers, source detail, authors and pictures** (Workdesk 1.5, migration `0010_task_codes_authors_avatars.sql`,
   same rules as the keys above, so no protocol bump). A client numbers the task it creates (its board's highest
   number + 1, trashed tasks included) and the server keeps or replaces that number (Projects → Task numbers); the
   client numbers its existing tasks in creation order at the lowest stamp when it upgrades, so the server's numbers
   win. A task's code is its board's `code` and its number (`WEB-00011`; `#00011` when the board has none); it is not
   stored. `created_by` / `created_by_person` and an update's `author` / `author_person` name who did it: the signed-in
-  account (and, on a project, its member's person), `"Claude"` from the MCP server; a column change now has its author
-  too. A member's person's `avatar` is the account's picture, written by the server (Projects → Avatars).
-- **A project's tasks go to its members** (Workdesk 1.4): a client creates no person on a project and names only its
+  account (and, on a project, its member's person), the AI app's name from the MCP server (`"Claude"`, `"Cursor"`…); a
+  column change now has its author too. A member's person's `avatar` is the account's picture, written by the server (Projects → Avatars).
+- **A project's tasks go to its members** (Workdesk 1.5): a client creates no person on a project and names only its
   members' people in a task's `assignees` (plus those the task already had); the server enforces it for every version
   (Projects → Project people).
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
-- Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
+- Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`, `notifications`.
 - A client skips records of entities it does not know. The server rejects unknown entities and entities newer than
   the request's version (`400 validation`), and never sends a client records of an entity newer than its version
   (see [Versioning](#versioning)). So the server is updated before clients that send a new entity.
@@ -461,8 +521,8 @@ The server treats `data` as an opaque JSON object: it only checks that it is an 
 by key (top level only, see [Fields and conflicts](#fields-and-conflicts)); a value that is itself an object or
 array is one field. JSONB cannot hold U+0000: clients send NUL characters inside strings as U+FFFD and the server
 replaces any that remain. NUL in an envelope field is `400 validation`. For entity `workspaces` the `id` must equal
-the record's `workspace_id`. Entity `notes` belongs to the personal workspace only: a `notes` record with a project's
-`workspace_id` is `400 validation` (`records[i].entity`).
+the record's `workspace_id`. Entities `notes`, `drawings` and `drawing_elements` belong to the personal workspace
+only: such a record with a project's `workspace_id` is `400 validation` (`records[i].entity`).
 
 `fields` is sent by version-3 clients and returned to version-3 requests only: a version-2 request never sends it
 and never receives it.
@@ -625,6 +685,8 @@ endpoint takes a user id that selects whose personal data is read.
 | Uploaded avatar | 32 KB decoded, PNG / JPEG / WebP (`400 validation` on `PUT /v1/me/avatar`) |
 | Google picture kept | 64 KB, PNG / JPEG / WebP, fetched within 5 s (else the previous one stays) |
 | A task's proposed `number` | an integer from 1 to 999,999,999 (else the server gives the next one) |
+| Events per `GET /v1/notifications` page | 200 |
+| Events kept | 30 days (see [Notifications](#notifications-v1notifications-bearer)) |
 | `GET /v1/auth/google/start`, `GET /v1/auth/google/callback` | 20 per minute per client IP |
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
@@ -678,11 +740,14 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
 `0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
 adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, migration `0007_task_update_moves.sql`
-adds `board_task_updates.kind`, `from_column` and `to_column`, and migration `0008_task_codes_authors_avatars.sql` adds
-`people.avatar`, `board_tasks.number` (with an index on the workspace and number), `source_detail`, `created_by`,
-`created_by_person` and `board_task_updates.author_person` (see [Entities](#entities)).
+adds `board_task_updates.kind`, `from_column` and `to_column`, migration `0008_drawings.sql` adds `drawings` and
+`drawing_elements` (version 5), migration `0009_notifications.sql` adds the local `notifications` table (version 5),
+and migration `0010_task_codes_authors_avatars.sql` adds `people.avatar`, `board_tasks.number` (with an index on the
+workspace and number), `source_detail`, `created_by`, `created_by_person` and `board_task_updates.author_person` (see
+[Entities](#entities)).
 
-- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
+- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`, and those added
+  later: `board_task_updates`, `board_fields`, `board_field_values`, `drawings`, `drawing_elements`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,
   `device_id TEXT`, and `field_hlcs TEXT`: a JSON object of [field stamps](#fields-and-conflicts) by wire key
   (`data` keys and `deleted`; a task's `assignees` included). `''` or a key it lacks = the row's own stamp
@@ -704,6 +769,12 @@ adds `board_task_updates.kind`, `from_column` and `to_column`, and migration `00
   older client, so that client's cursor may have moved past records it never received; re-applying known records
   changes nothing (a merge with a version already merged is a no-op). This full pull is not a *first pull*:
   `first_pull_done` is left as it is.
+- `notifications(seq, kind, project_id, project_name, task_id, task_title, role, actor_name, created_at, read_at,
+  notified_at)`: the [notification](#notifications-v1notifications-bearer) events fetched for this account (account
+  databases only; never synced, so read marks are per device). `sync_state.notifications_cursor` = the greatest
+  `seq` fetched (missing = never fetched); `sync_state.notifications_since` = the local time (ms) of the first fetch,
+  which tells history from news. Events of an unknown `kind` are skipped; events older than 30 days, and all
+  but the newest 300, are deleted.
 - `sync_purged(entity, id, workspace_id, hlc, version, device_id)`: rows deleted for good locally, waiting to be
   pushed as `data: null` records.
 - `sync_inbox(server_seq, entity, id, record)`: pulled records waiting to be applied (see below). `server_seq` comes
@@ -774,6 +845,9 @@ right after the first successful pull (so the account's existing names are known
   and the engine hands that set to the copy, which skips those ids — as well as ids waiting in `sync_purged`. The
   first complete pull always starts from seq 0 and its whole inbox is applied in one transaction right before the
   copy, so the set holds every purge of the account;
+- drawings are copied like notes, with their own ids (trash included), and each copied drawing brings all its
+  elements (erased ones too, still erased). A drawing the account already has keeps its own elements; one it deleted
+  for good is left out with its elements; a live drawing counts as data for the question above;
 - the copy is ordinary writes in one transaction (stamped and pushed by the triggers); the local database is not
   changed.
 
@@ -899,9 +973,17 @@ One cycle (serialized per database; the engine uses **its own connection** to th
    restored. Then live tasks whose column is deleted or missing move to the end of that workspace's default column.
    Both are ordinary, stamped writes, so every board always keeps a column and a task created on one device in a
    column deleted on another is never hidden.
-6. Seed / import when this was the first successful pull of the personal workspace (see above), then `last_sync_at`
-   — written to the database only when the cycle changed something, so an idle cycle does not move `data_version`
-   and reload the UI every minute (the published status keeps the time in memory).
+6. Seed / import when this was the first successful pull of the personal workspace (see above).
+7. **Notifications**: `GET /v1/notifications?after=<notifications_cursor>` (0 when missing), up to 5 pages per cycle
+   while `has_more`; each page is stored with the new cursor in one transaction. The first fetch of a database
+   records its time as `notifications_since`; an event created at or before it is history, stored as already
+   announced, and read when it is more than a day older than that time. So a new device announces nothing it found
+   waiting, however many pages or cycles the history takes. The first fetch records the cursor even when empty; a
+   later empty page writes nothing. `404` (a server from
+   before version 5) is an empty page; another failure other than a lost session or an outdated app is logged and
+   the events wait for the next cycle.
+8. `last_sync_at` — written to the database only when the cycle changed something, so an idle cycle does not move
+   `data_version` and reload the UI every minute (the published status keeps the time in memory).
 
 When a cycle wrote anything, the app's own connection sees `PRAGMA data_version` change and the existing
 `workdesk://data-changed` event reloads the UI — the same path as changes made by the MCP server.

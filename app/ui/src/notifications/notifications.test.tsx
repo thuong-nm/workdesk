@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { DueTask, Invitation, SyncStatus } from '@/lib/api';
+import type { DueTask, GeneralNotification, Invitation, SyncStatus } from '@/lib/api';
 
 vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 
@@ -315,23 +315,233 @@ describe('sync problems', () => {
 });
 
 describe('feed', () => {
+  const input = {
+    profile: null,
+    read: EMPTY_READ,
+    general: [] as GeneralNotification[],
+    invitations: [fx.invitation],
+    due: [due({})],
+    notes: [],
+    version: '0.1.0',
+    notesSeen: '0.1.0',
+    update: null,
+    updateSeen: null,
+    sync: null,
+  };
+
   it('counts nothing as new until it knows whose read marks apply', () => {
-    const input = {
-      profile: null,
-      read: EMPTY_READ,
-      invitations: [fx.invitation],
-      due: [due({})],
-      notes: [],
-      version: '0.1.0',
-      notesSeen: '0.1.0',
-      update: null,
-      updateSeen: null,
-      sync: null,
-    };
     expect(buildFeed(input).unread.all).toBe(0);
-    expect(buildFeed({ ...input, profile: 'local' }).unread).toEqual({ all: 2, invitations: 1, updates: 0, due: 1 });
+    expect(buildFeed({ ...input, profile: 'local' }).unread).toEqual({ all: 2, general: 0, invitations: 1, updates: 0, due: 1 });
     // A due date that moved notifies again.
     const read = { ...EMPTY_READ, due: ['k1|2026-12-01'] };
     expect(buildFeed({ ...input, profile: 'local', read }).unread.due).toBe(1);
+  });
+
+  it('counts the unread general notifications (read in the database, so whatever the profile); read ones stay listed', () => {
+    const feed = buildFeed({ ...input, invitations: [], due: [], general: [fx.assigned, { ...fx.roleChanged, read: true }] });
+    expect(feed.unread).toEqual({ all: 1, general: 1, invitations: 0, updates: 0, due: 0 });
+    expect(feed.counts).toEqual({ all: 1, general: 1, invitations: 0, updates: 0, due: 0 });
+    expect(feed.general.map((n) => n.id)).toEqual(['41', '40']);
+    expect(feed.newGeneral.map((n) => n.id)).toEqual(['41']);
+    expect(feed.isNewGeneral(fx.assigned)).toBe(true);
+  });
+});
+
+describe('general', () => {
+  /** Read, three days old, from a project this account is no longer in. */
+  const removed: GeneralNotification = {
+    ...fx.roleChanged,
+    id: '39',
+    kind: 'removedFromProject',
+    projectId: 'w-old',
+    projectName: 'Dự án cũ',
+    role: '',
+    createdAt: Date.now() - 3 * 86_400_000,
+    read: true,
+  };
+  /** Read, and the task is no longer on a board here. */
+  const gone: GeneralNotification = { ...fx.assigned, id: '38', taskTitle: 'Việc đã xoá', taskAvailable: false, createdAt: Date.now() - 4 * 86_400_000, read: true };
+  const readAll = (list: GeneralNotification[]) => list.map((n) => ({ ...n, read: true }));
+
+  it('lists what others did; the unread ones count in the tab and the badge, and All lists only those', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned, fx.roleChanged, removed, gone]);
+    await renderApp();
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications, 2 new'));
+
+    await openBell();
+    expect(within(panel()).getAllByRole('tab').map((t) => t.getAttribute('aria-label')!.split(',')[0])).toEqual([
+      'All',
+      'General',
+      'Invitations',
+      'Updates',
+      'Due',
+    ]);
+    expect(tab(/^General/)).toHaveAccessibleName('General, 2, 2 new');
+    const section = within(panel()).getByRole('heading', { level: 3, name: 'General' }).closest('section')!;
+    expect(within(section).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(panel()).queryByText(/removed you from/)).toBeNull();
+
+    fireEvent.click(tab(/^General/));
+    const items = within(panel()).getAllByRole('listitem');
+    expect(items.map((li) => li.textContent)).toEqual([
+      'NewNguyễn Văn An assigned you “Kéo thả thẻ”Website relaunch · 5 minutes ago',
+      'NewPhạm Thu Hà made you Manager in “Nhóm thiết kế”2 hours ago',
+      'Phạm Thu Hà removed you from “Dự án cũ”3 days ago',
+      'Nguyễn Văn An assigned you “Việc đã xoá”Website relaunch · 4 days ago',
+    ]);
+    // A task on a board here and a project still here open; the rest has nothing to open.
+    expect(within(items[0]).getByRole('button')).toBeInTheDocument();
+    expect(within(items[1]).getByRole('button')).toBeInTheDocument();
+    expect(within(items[2]).queryByRole('button')).toBeNull();
+    expect(within(items[3]).queryByRole('button')).toBeNull();
+  });
+
+  it('closing the panel after General (or All) was shown marks what it listed read, in the database', async () => {
+    signedIn();
+    const list = [fx.assigned, fx.roleChanged, removed];
+    mockApi.notificationsGeneral.mockResolvedValue(list);
+    await renderApp();
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications, 2 new'));
+    // Another tab alone does not read them.
+    act(() => useNotifications.getState().openPanel('invitations'));
+    act(() => useNotifications.getState().closePanel());
+    expect(mockApi.notificationsMarkRead).not.toHaveBeenCalled();
+
+    await openBell();
+    fireEvent.click(tab(/^General/));
+    mockApi.notificationsGeneral.mockResolvedValue(readAll(list));
+    const calls = mockApi.notificationsGeneral.mock.calls.length;
+    fireEvent.keyDown(panel(), { key: 'Escape' });
+    // At once, then read again from the database.
+    expect(bell()).toHaveAccessibleName('Notifications');
+    expect(mockApi.notificationsMarkRead).toHaveBeenCalledWith(['41', '40']);
+    await waitFor(() => expect(mockApi.notificationsGeneral.mock.calls.length).toBeGreaterThan(calls));
+    expect(bell()).toHaveAccessibleName('Notifications');
+  });
+
+  it('"Mark all as read" marks every one read, and they stay listed', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned, fx.roleChanged]);
+    await renderApp();
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications, 2 new'));
+    await openBell();
+    mockApi.notificationsGeneral.mockResolvedValue(readAll([fx.assigned, fx.roleChanged]));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Mark all as read' }));
+    expect(mockApi.notificationsMarkRead).toHaveBeenCalledWith(null);
+    expect(bell()).toHaveAccessibleName('Notifications');
+    fireEvent.click(tab(/^General/));
+    expect(within(panel()).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(panel()).queryByText('New')).toBeNull();
+  });
+
+  it('a toast for new unread ones (batched, never for the first list), whose View opens the tab', async () => {
+    signedIn();
+    // Unread, but already there at start: not news (it would have joined the toast below).
+    mockApi.notificationsGeneral.mockResolvedValue([fx.roleChanged]);
+    await renderApp();
+    await waitFor(() => expect(useNotifications.getState().generalStatus).toBe('ready'));
+    await waitFor(() => expect(mocks.dataChangedHandler).toBeTypeOf('function'));
+
+    const assigned = { ...fx.assigned, createdAt: Date.now() };
+    mockApi.notificationsGeneral.mockResolvedValue([assigned, fx.roleChanged]);
+    act(() => mocks.dataChangedHandler!());
+    await waitFor(() => expect(toastTitles()).toEqual(['Nguyễn Văn An assigned you “Kéo thả thẻ”']));
+
+    const more = [
+      { ...assigned, id: '43' },
+      { ...assigned, id: '42' },
+    ];
+    mockApi.notificationsGeneral.mockResolvedValue([...more, assigned, fx.roleChanged]);
+    act(() => mocks.dataChangedHandler!());
+    await waitFor(() => expect(toastTitles()).toContain('2 new notifications'));
+    const t = useToasts.getState().toasts.at(-1)!;
+    act(() => t.action!.onClick());
+    expect(tab(/^General/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('no toast for what was recorded before the first list (a new device catching up)', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([]);
+    await renderApp();
+    await waitFor(() => expect(useNotifications.getState().generalStatus).toBe('ready'));
+    await waitFor(() => expect(mocks.dataChangedHandler).toBeTypeOf('function'));
+
+    // The first sync brings an event from two hours ago: listed as new, not announced.
+    const waiting = { ...fx.assigned, createdAt: Date.now() - 2 * 60 * 60_000 };
+    mockApi.notificationsGeneral.mockResolvedValue([waiting]);
+    act(() => mocks.dataChangedHandler!());
+    await waitFor(() => expect(useNotifications.getState().general).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(toastTitles()).toEqual([]);
+  });
+
+  it('no toast while the panel is open', async () => {
+    signedIn();
+    await renderApp();
+    await waitFor(() => expect(useNotifications.getState().generalStatus).toBe('ready'));
+    await waitFor(() => expect(mocks.dataChangedHandler).toBeTypeOf('function'));
+    await openBell();
+    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned]);
+    act(() => mocks.dataChangedHandler!());
+    expect(await within(panel()).findByText('Nguyễn Văn An assigned you “Kéo thả thẻ”')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 900));
+    expect(toastTitles()).toEqual([]);
+  });
+
+  it('opens the assigned task on its own board, and the board of the project whose role changed', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned, fx.roleChanged]);
+    await renderApp();
+    await openBell();
+    fireEvent.click(tab(/^General/));
+    fireEvent.click(within(panel()).getByRole('button', { name: /assigned you/ }));
+    await waitFor(() => expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-web'));
+    const details = await screen.findByRole('complementary', { name: 'Task details' });
+    expect(within(details).getByDisplayValue('Kéo thả thẻ')).toBeInTheDocument();
+    expect(useBoard.getState().selectedId).toBe('k3');
+    expect(screen.queryByRole('dialog', { name: 'Notifications' })).toBeNull();
+    // The panel showed them: read now.
+    expect(mockApi.notificationsMarkRead).toHaveBeenCalledWith(['41', '40']);
+
+    act(() => useApp.getState().setView({ kind: 'trash' }));
+    await openBell();
+    fireEvent.click(tab(/^General/));
+    fireEvent.click(within(panel()).getByRole('button', { name: /made you Manager/ }));
+    await waitFor(() => expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-design'));
+    expect(useApp.getState().view).toEqual({ kind: 'module', id: 'board' });
+  });
+
+  it('a click on a system notification opens its task, or the bell on its tab', async () => {
+    signedIn();
+    await renderApp();
+    await waitFor(() => expect(mocks.notificationOpenHandler).toBeTypeOf('function'));
+    act(() => mocks.notificationOpenHandler!({ tab: 'invitations' }));
+    expect(tab(/^Invitations/)).toHaveAttribute('aria-selected', 'true');
+    // Already open: it switches tabs.
+    act(() => mocks.notificationOpenHandler!({ tab: 'due', projectId: null, taskId: null }));
+    expect(tab(/^Due/)).toHaveAttribute('aria-selected', 'true');
+
+    act(() => mocks.notificationOpenHandler!({ tab: 'general', projectId: 'w-web', taskId: 'k3' }));
+    await waitFor(() => expect(mockApi.projectsSetCurrent).toHaveBeenCalledWith('w-web'));
+    expect(await screen.findByRole('complementary', { name: 'Task details' })).toBeInTheDocument();
+    expect(useBoard.getState().selectedId).toBe('k3');
+    expect(screen.queryByRole('dialog', { name: 'Notifications' })).toBeNull();
+  });
+
+  it('reads them again from the other database on a profile switch', async () => {
+    signedIn();
+    mockApi.notificationsGeneral.mockResolvedValue([fx.assigned]);
+    await renderApp();
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications, 1 new'));
+    await waitFor(() => expect(mocks.profileChangedHandler).toBeTypeOf('function'));
+    mockApi.accountStatus.mockResolvedValue(fx.signedOut);
+    mockApi.projectsList.mockResolvedValue([fx.localBoard]);
+    mockApi.notificationsGeneral.mockResolvedValue([]);
+    const calls = mockApi.notificationsGeneral.mock.calls.length;
+    act(() => mocks.profileChangedHandler!());
+    await waitFor(() => expect(mockApi.notificationsGeneral.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications'));
+    expect(toastTitles()).toEqual([]);
   });
 });

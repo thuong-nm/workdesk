@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { api } from '@/lib/api';
 import { applyLocale, LOCALES, matchLocale, type Locale } from '@/lib/i18n';
 
 /**
@@ -38,10 +39,15 @@ const systemLanguages = (): readonly string[] =>
 export const localeFor = (pref: LocalePref, languages: readonly string[]): Locale =>
   pref === 'system' ? matchLocale(languages) : pref;
 
-/** The text behind `S`, and `<html lang>` (screen readers; the system font picked for Chinese characters). */
+/**
+ * The text behind `S`, `<html lang>` (screen readers; the system font picked for Chinese characters), and the language
+ * of the system notifications Rust shows.
+ */
 function apply(locale: Locale) {
   applyLocale(locale);
   document.documentElement.lang = locale;
+  // Fails in the browser preview before its mock backend is installed: nothing to tell then.
+  api.appSetLocale(locale).catch(() => {});
 }
 
 interface LocaleState {

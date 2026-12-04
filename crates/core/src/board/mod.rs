@@ -146,7 +146,7 @@ pub struct Task {
     /// The task's code: its board's code and number, `WEB-00011`, or `#00011` on a board without a code; `""` without
     /// a number ([`task_code`]).
     pub code: String,
-    /// Display name of who created it; `""` = unknown (before 1.4, the local profile).
+    /// Display name of who created it; `""` = unknown (before 1.5, the local profile).
     pub created_by: String,
     /// That person's id on the board (a project member's person); `""` = none.
     pub created_by_person: String,
@@ -286,7 +286,7 @@ pub struct TaskUpdate {
     /// A column change: the name of the column it went to, as it was then; `""` otherwise.
     pub to_column: String,
     /// The author's person id on the board (a project member's person; D122); `""` = none (the personal board, the
-    /// local profile, Claude, or before 1.4).
+    /// local profile, an AI app through MCP, or before 1.5).
     pub author_person: String,
 }
 

@@ -498,7 +498,7 @@ async fn version_1_is_no_longer_served() {
     let mut unknown = n1.clone();
     unknown["entity"] = json!("not_an_entity");
 
-    for protocol in ["1", "", "0", "5"] {
+    for protocol in ["1", "", "0", "6"] {
         let push = api.push_in(protocol, &s.access, vec![task.clone()]).await;
         assert_error(&push, 426, "unsupported_protocol");
         let pull = api
@@ -2097,4 +2097,80 @@ async fn rows_without_field_stamps_have_every_field_at_the_record_stamp() {
         after["data"],
         json!({ "title": "T2", "desc": "rolled back" })
     );
+}
+
+/// Drawings (protocol 5): a version-5 client pushes and pulls them, an element's properties merge key by key, and a
+/// version-4 client neither sees them nor may push them.
+#[tokio::test]
+async fn drawings_sync_in_version_5_only() {
+    let Some(api) = setup().await else { return };
+    let s = api.new_user().await;
+    let mut records = board(&s);
+    let n = records.len();
+    records.push(record(
+        &s,
+        "drawings",
+        "d1",
+        &hlc(1_731_340_800_010, 0),
+        "dev-a",
+        json!({ "title": "Kiến trúc", "pinned": 0, "created_at": 1, "updated_at": 1 }),
+    ));
+    records.push(record(
+        &s,
+        "drawing_elements",
+        "e1",
+        &hlc(1_731_340_800_011, 0),
+        "dev-a",
+        json!({
+            "drawing_id": "d1", "kind": "shape", "shape": "rect", "sort_key": "V", "group_id": "",
+            "geometry": { "x": 0, "y": 0, "w": 160, "h": 60 }, "style": { "stroke": "ink", "seed": 3 },
+            "text": "API", "binding": {}, "created_at": 1, "updated_at": 1
+        }),
+    ));
+    let pushed = api.push_in("5", &s.access, records.clone()).await;
+    assert_eq!(pushed.status, StatusCode::OK, "{}", pushed.text);
+    assert_eq!(seqs(&pushed.body).len(), n + 2);
+
+    // Another device moves the element while this one renames it: both keys win.
+    let moved = record(
+        &s,
+        "drawing_elements",
+        "e1",
+        &hlc(1_731_340_800_020, 0),
+        "dev-b",
+        json!({ "geometry": { "x": 40, "y": 0, "w": 160, "h": 60 }, "updated_at": 2 }),
+    );
+    let renamed = record(
+        &s,
+        "drawing_elements",
+        "e1",
+        &hlc(1_731_340_800_021, 0),
+        "dev-a",
+        json!({ "text": "API gateway", "updated_at": 3 }),
+    );
+    for r in [moved, renamed] {
+        let resp = api.push_in("5", &s.access, vec![r]).await;
+        assert_eq!(resp.status, StatusCode::OK, "{}", resp.text);
+    }
+    let pulled = api.pull_in("5", &s.access, 0, None).await;
+    let element = pulled["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .find(|r| r["entity"] == "drawing_elements")
+        .expect("the element")
+        .clone();
+    assert_eq!(element["data"]["geometry"]["x"], 40);
+    assert_eq!(element["data"]["text"], "API gateway");
+    assert_eq!(element["data"]["kind"], "shape");
+
+    // Version 4 knows no drawings: none are pulled, and pushing one is invalid.
+    let old = api.pull_in("4", &s.access, 0, None).await;
+    assert!(old["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .all(|r| r["entity"] != "drawings" && r["entity"] != "drawing_elements"));
+    let refused = api.push_in("4", &s.access, vec![records[n].clone()]).await;
+    assert_error(&refused, 400, "validation");
 }

@@ -17,6 +17,146 @@ Entry format:
 
 ---
 
+## 2026-12-04 — What an AI app did through MCP was signed "Claude" again (merge of main into feat/task-details)
+
+- **Symptom:** found while merging. `feat/task-details` credits MCP writes through the store's author, set to
+  `"Claude"` when the MCP server opens the database; main (D111) signs updates with the connecting app's name. Merged
+  as is, the store's author wins in `board::add_task_update`, so Cursor's updates would read "Claude" and main's stdio
+  test `updates_are_signed_with_the_app_name` would fail. No textual conflict pointed at it.
+- **Root cause:** two branches each decided who signs MCP writes, in different places (`Store::set_author` in
+  `crates/mcp/src/lib.rs` vs `client::author(&peer)` per tool).
+- **Fix:** the MCP server overrides `ServerHandler::initialize` to keep `client::author_for(clientInfo)` in `Db`,
+  and `Db::with` sets it as the store's author before each call, so a task's creator, an update's author and a column
+  change all carry the app's name (D122 amended).
+- **Verified by:** `cargo test -p workdesk-mcp` (stdio tests: `created_by` is the handshake's app, `"Cursor"` /
+  `"Acme Agent"` / `"AI"` for tasks and updates; the Claude Code handshake still signs "Claude").
+- **Lesson:** after a merge, grep for the other branch's rules (here: who an MCP write is credited to), not only the
+  files git flagged.
+
+## 2026-12-04 — Two branches both added core migration 0008 (merge of main into feat/task-details)
+
+- **Symptom:** found while merging; no conflict in the file list because the names differ
+  (`0008_drawings.sql` released in 1.4.0, `0008_task_codes_authors_avatars.sql` on the branch). Only `store.rs`'s list
+  conflicted. Shipping the branch's file as 0008 would have left a 1.4 database (already at version 9) without its
+  columns. The server migration `20261204000001_numbers_avatars` also sorted before two migrations production had
+  already run. `tests/migrations.rs` had not pinned 0008 and 0009 after the 1.4.0 release either.
+- **Root cause:** migration numbers are chosen per branch; the first branch to release takes the number.
+- **Fix:** the branch's migration is `0010_task_codes_authors_avatars.sql` (after 0008 and 0009), its upgrade test
+  starts from a schema-v9 (1.4) database, the released 0008 and 0009 are pinned, and the server migration is
+  `20261204300000_numbers_avatars.sql`.
+- **Verified by:** `cargo test -p workdesk-core` (`released_migrations_are_unchanged`,
+  `a_database_from_before_task_codes_upgrades_and_numbers_its_tasks`, `migrations_are_valid`); the server's migration
+  was compiled, not run against PostgreSQL.
+- **Lesson:** when a branch merges after a release, renumber its migrations past the released ones and pin what was
+  released, before anything else.
+
+## 2026-12-04 — An unchanged element made its drawing look edited (fix after 79a84b8)
+
+- **Symptom:** found in review. Sending an element again with the same properties (a drag that ends where it
+  started) wrote no element row, but moved the drawing's `updated_at`: it jumped up the "recently changed" list and
+  a sync write was queued.
+- **Root cause:** `drawings::elements::write_changes` bumped the drawing whenever `upserts` was non-empty, although
+  the upsert's `ON CONFLICT … DO UPDATE … WHERE <something differs>` correctly wrote nothing.
+- **Fix:** `write_changes` adds up the rows each upsert and erasure changed (`execute` returns 0 for a filtered
+  conflict) and moves `updated_at` only when that is above 0.
+- **Verified by:** `drawings::tests::apply_writes_whole_elements_and_reads_them_back_in_stacking_order` now checks
+  the drawing's `hlc`, `version` and `updated_at`; it fails with the old condition and passes with the new one.
+- **Lesson:** when a write can be a no-op, decide follow-up writes from the rows actually changed, not from what was
+  asked.
+
+## 2026-12-04 — Any MCP client with "cursor" in its name signed as Cursor (fix after a5d1539)
+
+- **Symptom:** found in review. A client named `precursor-agent` (or anything containing "windsurf") would sign its
+  task updates "Cursor" (or "Windsurf") instead of its own name.
+- **Root cause:** `crates/mcp/src/client.rs` matched those two with `Match::Contains`; only "zed" was guarded.
+- **Fix:** both are `Match::Prefix` (Cursor sends `cursor-vscode`); `Match::Contains` is gone.
+- **Verified by:** the unit test `other_apps_sign_with_their_title_else_their_name` and the stdio test of authors.
+- **Lesson:** match a client id on its start or exactly; a substring match lets unrelated names in.
+
+## 2026-12-04 — Background preferences: a failed save still changed behaviour; start-up waited on the profile lock (fix after eb56eab)
+
+- **Symptom:** found in review. `background_set` changed the in-memory switch before saving it, so a failed save left
+  Workdesk acting on a value the UI had put back. `load_preferences` ran `block_on(profiles.device_setting(…))`,
+  which takes the profile lock, during `setup`, so a stopping sync or a sign-in could hold up the first window.
+- **Root cause:** state was updated optimistically, and start-up reused the async, locked accessor made for commands.
+- **Fix:** `background::set_preference` saves first and sets the flag only on success;
+  `Profiles::device_settings_now` / `set_device_setting_now` read and write the local database on their own
+  connection, without the lock.
+- **Verified by:** clippy, the app crate's tests, a start on a scratch `WORKDESK_DB`. A failing save was not
+  reproduced.
+- **Lesson:** change in-memory state only after the write that backs it succeeded; nothing on the start-up path may
+  wait on a lock that background work holds.
+
+## 2026-12-04 — Started with the computer, Workdesk could be unreachable or stay hidden after an update (fix after eb56eab)
+
+- **Symptom:** found in review. With `--background` and no tray (Linux without AppIndicator), the window was never
+  shown and nothing could bring it back. After an update installed from a copy started with the computer, the
+  restarted app stayed hidden in the tray, as if the update had closed it.
+- **Root cause:** `show_at_start` only checked the argument, not whether a tray exists. A restart passes the old
+  arguments on: `app.restart()` on Linux/macOS, and on Windows the updater hands them to the NSIS installer
+  (`/ARGS`), which relaunches the app. A first fix with an environment variable set after `install` could never work
+  on Windows, where `install` exits the process.
+- **Fix:** `background::show_at_start` shows and minimises the window when there is no tray. Before installing,
+  `updater::install_and_restart` sets `background.showAtNextStart` in the local database (cleared again if the
+  install fails); `load_preferences` reads it, shows the window once and clears it.
+- **Verified by:** clippy; on a scratch `WORKDESK_DB`, a `--background` start with the marker set cleared it. The
+  window, the tray and a real update restart were not seen (WSL), and not tried on Windows or macOS.
+- **Lesson:** a flag meant for one start must survive however the next process is launched; on Windows an update
+  goes through the installer, so only state on disk reaches the new copy.
+
+## 2026-12-04 — A long notification history was announced as news (fix after 39c1cfe)
+
+- **Symptom:** found in review. On a new device, only the first page of the server's notification feed was treated
+  as history; events on later pages, or fetched in the next cycle (5 pages per cycle), became system notifications
+  and in-app toasts all at once.
+- **Root cause:** "history" meant "fetched while there was no cursor yet", which is true only for the first page.
+  The UI likewise toasted everything it had not listed before.
+- **Fix:** `notifications::store_page` records the first fetch's time (`sync_state.notifications_since`); events
+  created up to then are history (announced; read when more than a day older). The UI store toasts only events
+  created after its first list (minus 5 minutes of clock margin).
+- **Verified by:** `sync_notifications::a_long_history_is_never_announced_even_over_several_cycles` (13 events, page
+  size 2), the core unit tests, and the UI test "no toast for what was recorded before the first list".
+- **Lesson:** "first" must be defined by something that stays true across pages and cycles (a time), not by the
+  state of a cursor that the first page already moves.
+
+## 2026-12-04 — The admin page showed its sign-in form above the dashboard (fixed before the first commit)
+
+- **Symptom:** in headless Chrome, after signing in on `/admin`, the "Đăng nhập" card stayed on top of the dashboard.
+- **Root cause:** `site/assets/admin.css` gave `.admin-login` `display: flex`; an author rule beats the user-agent
+  `[hidden] { display: none }`, so setting `hidden` from `admin.js` hid nothing.
+- **Fix:** `.admin [hidden] { display: none !important; }` at the top of `admin.css`.
+- **Verified by:** the same headless Chrome run (login, dashboard, logout) at 1280 and 390 px wide, screenshots
+  checked.
+- **Lesson:** any element toggled with `hidden` that also gets a `display` rule needs a `[hidden]` override; look at a
+  screenshot after each state change, not only at the DOM.
+
+## 2026-12-04 — A new free text vanished as soon as it was created (Drawings module, before c718f1f)
+
+- **Symptom:** in the browser preview, clicking with the Text tool opened no lasting text box: the typed words were
+  never drawn and no element was written (headless Chrome screenshots of the drawing sheet).
+- **Root cause:** two things ended the typing at once. Choosing the tool back (Select) after drawing cleared the
+  element being edited, and it ran after the editor had opened. And the text was started on `pointerdown`: the
+  browser's default action of that press then moved the focus to the sheet (a focusable `div`), so the textarea's
+  blur ended an empty edit, which drops a new text.
+- **Fix:** `editor/Canvas.tsx`: the Text tool starts the text on `pointerup` (gesture `text`), and `startText`
+  changes the tool before it opens the editor.
+- **Verified by:** the screenshot run again shows the text, written and selected; UI typecheck, lint and the vitest
+  suite pass. Not tried in the desktop app's webview.
+- **Lesson:** don't open something that needs the focus from a `pointerdown` / `mousedown` handler: the press's
+  default focus change runs after the handler. Open it on release, or prevent the default.
+
+## 2026-12-04 — New colour tokens were missing in a running dev server (Drawings module, before c718f1f)
+
+- **Symptom:** the properties panel showed 2 of the 6 stroke swatches; `bg-pen-*` classes had no CSS in the Vite
+  dev server, though `pnpm ui:build` produced them.
+- **Root cause:** `tailwind.config.ts` `require`s `tokens.generated.cjs`. A dev server started before the tokens were
+  regenerated keeps the old module in Node's require cache; touching the config does not reload it.
+- **Fix:** nothing in the code. A dev server must be restarted after `pnpm tokens`; the screenshots of this change
+  added the four rules by hand because the running server belonged to another session.
+- **Verified by:** `grep bg-pen- app/ui/dist/assets/*.css` after the build lists all four.
+- **Lesson:** after regenerating design tokens, restart `pnpm dev` (or check against a production build) before
+  judging colours on screen.
+
 ## 2026-12-03 — The Store manifest's protocol used an attribute makeappx refuses (fix after a4b0c1e)
 
 - **Symptom:** MSIX run 47147790221 (started by hand on the branch, before any release) failed in makeappx: "The

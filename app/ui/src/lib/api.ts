@@ -4,6 +4,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { openUrl as openerOpenUrl } from '@tauri-apps/plugin-opener';
+import type { Locale } from './i18n';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Types (docs/ipc.md → Types). JSON is camelCase.
@@ -216,7 +217,87 @@ export interface NoteFilter {
   text?: string;
   limit?: number;
 }
-export type SearchKind = 'task' | 'note';
+/** A drawing (Drawings module): an infinite sheet of elements. */
+export interface Drawing {
+  id: string;
+  /** One line ("Untitled drawing" when created without one). */
+  title: string;
+  pinned: boolean;
+  createdAt: number;
+  /** When its title or its elements last changed (pinning doesn't count); when it was trashed or restored. */
+  updatedAt: number;
+  /** In the trash. */
+  deleted: boolean;
+  /** How many live (not erased) elements it has. */
+  elementCount: number;
+}
+/** What an element is; it never changes after the element is created. */
+export type ElementKind = 'stroke' | 'shape' | 'connector' | 'text';
+/** One stroke, shape, connector or text of a drawing. */
+export interface DrawingElement {
+  /** Made by the UI (UUID v4), so it draws at once; undo re-creates an element under the same id. */
+  id: string;
+  kind: ElementKind;
+  /** A shape's outline (`rect`, `diamond`, `ellipse`, …) or a stroke's tool (`pen` | `highlighter`); "" otherwise. */
+  shape: string;
+  /** Stacking order: later keys are drawn on top (base-62 fractional key). */
+  sortKey: string;
+  /** "" = no group. */
+  groupId: string;
+  /** `{x, y, w, h, angle?}` for shapes and text; `{points: [[x, y, pressure?], …]}` for strokes and connectors. */
+  geometry: Record<string, unknown>;
+  /**
+   * Colours are palette roles: `stroke` is 'ink' | 'pencil' | 'blue' | 'green' | 'red' | 'orange', `fill` a `Color`
+   * (drawn as its highlighter) or 'none'. Every other key belongs to the UI.
+   */
+  style: Record<string, unknown>;
+  /** The text inside a shape, on a connector, or of a text element. */
+  text: string;
+  /** Connectors: `{from, to, route?}`, an end being `{element, side?}` or `{point: [x, y]}`; `{}` otherwise. */
+  binding: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+  /** Erased (undo clears it). */
+  deleted: boolean;
+}
+/** A drawing with its live elements, bottom first. */
+export interface DrawingContent {
+  drawing: Drawing;
+  elements: DrawingElement[];
+}
+export interface NewDrawing {
+  /** Empty or missing → "Untitled drawing". */
+  title?: string;
+  pinned?: boolean;
+}
+export interface DrawingPatch {
+  /** An empty title is rejected (`invalid`). */
+  title?: string;
+  /** Pinning alone does not change `updatedAt`. */
+  pinned?: boolean;
+}
+export interface DrawingFilter {
+  /** Every word must appear in the title or in the drawing's text (case- and accent-insensitive). */
+  text?: string;
+  limit?: number;
+}
+/** An element as `drawingsApply` writes it: the whole element. A new id creates it; a known id replaces it. */
+export type ElementInput = Omit<DrawingElement, 'createdAt' | 'updatedAt'>;
+/** One change to a drawing's elements (one undo step), applied all or nothing. */
+export interface ElementChanges {
+  upserts: ElementInput[];
+  /** Ids to erase; the connectors bound to an erased element are erased with it. */
+  erase: string[];
+}
+export interface AppliedChanges {
+  /** The drawing after the change (`updatedAt` and `elementCount` moved). */
+  drawing: Drawing;
+  /** Every element the change erased: the ones asked for and the connectors bound to them. */
+  erased: string[];
+}
+/** How `drawingsExport` sends the file: SVG as text, PNG as base64. */
+export type ExportEncoding = 'utf8' | 'base64';
+export type SearchKind = 'task' | 'note' | 'drawing';
 export interface SearchHit {
   kind: SearchKind;
   id: string;
@@ -241,6 +322,57 @@ export interface DueTask {
   /** On the personal board. */
   personal: boolean;
   role: Role;
+}
+/** What a general notification reports: someone assigned you a task, changed your role, removed you from a project. */
+export type GeneralKind = 'taskAssigned' | 'roleChanged' | 'removedFromProject';
+/**
+ * A notification of the bell's "General" tab (`notifications_general`): something another member did that concerns
+ * you, recorded by the sync server and pulled with the sync. Read state is kept in this database.
+ */
+export interface GeneralNotification {
+  /** The server's sequence number, as a string. */
+  id: string;
+  kind: GeneralKind;
+  projectId: string;
+  /** Its current name while the project is here, otherwise the name when it happened. */
+  projectName: string;
+  /** "" unless `taskAssigned`. */
+  taskId: string;
+  /** Its current title while the task is here. */
+  taskTitle: string;
+  /** The task is on a board here (not in the trash): it can be opened. */
+  taskAvailable: boolean;
+  /** `roleChanged`: the new role; "" otherwise. */
+  role: '' | Role;
+  actorName: string;
+  /** ms epoch. */
+  createdAt: number;
+  read: boolean;
+}
+/** Running in the tray and system notifications: settings of this computer, not of a profile. */
+export interface BackgroundSettings {
+  /** Closing the window keeps Workdesk running in the system tray (default true). */
+  runInBackground: boolean;
+  /** Start hidden when the user signs in to the computer (default false). */
+  autostart: boolean;
+  /** false where this build can't start with the computer (the Microsoft Store package). */
+  autostartAvailable: boolean;
+  /** System notifications for the General tab (default true). */
+  notifyGeneral: boolean;
+  /** System notifications for new project invitations (default true). */
+  notifyInvitations: boolean;
+  /** One system notification a day about due tasks (default true). */
+  notifyDue: boolean;
+}
+export type BackgroundChanges = Partial<Omit<BackgroundSettings, 'autostartAvailable'>>;
+/**
+ * Payload of `workdesk://notification-open`: a system notification was clicked (Rust has brought the window to the
+ * front). With `projectId` and `taskId` it was about that task; otherwise it opens the bell on `tab`.
+ */
+export interface NotificationOpen {
+  tab: 'general' | 'invitations' | 'due';
+  projectId?: string | null;
+  taskId?: string | null;
 }
 export interface AppInfo {
   version: string;
@@ -303,6 +435,8 @@ export interface SyncStatus {
 export interface LocalSummary {
   tasks: number;
   notes: number;
+  /** Live drawings (not counting the trash). */
+  drawings: number;
   columns: number;
   types: number;
   people: number;
@@ -441,6 +575,7 @@ export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
 export const SYNC_STATUS_EVENT = 'workdesk://sync-status';
 export const PROJECTS_CHANGED_EVENT = 'workdesk://projects-changed';
 export const OPEN_PROJECT_EVENT = 'workdesk://open-project';
+export const NOTIFICATION_OPEN_EVENT = 'workdesk://notification-open';
 /** Server address offered when nothing else is known (`account_status` normally returns it). */
 export const DEFAULT_SERVER_URL = 'https://workdesk.thuongnm.info.vn';
 
@@ -491,6 +626,11 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 /** What the open / save dialogs offer for notes. */
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
+/** What the save dialog offers for an exported drawing: the one format being exported. */
+const DRAWING_FILTERS = {
+  svg: [{ name: 'SVG image', extensions: ['svg'] }],
+  png: [{ name: 'PNG image', extensions: ['png'] }],
+};
 
 async function dialog<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -646,12 +786,40 @@ export const api = {
   /** One note per file (title = file name without `.md`); all or nothing (`invalid` names the bad file). */
   notesImport: (paths: string[]) => call<Note[]>('notes_import', { paths }),
 
+  // Drawings
+  /** Live drawings: pinned first, then most recently changed. */
+  drawingsList: (filter: DrawingFilter) => call<Drawing[]>('drawings_list', { filter }),
+  /** A trashed drawing comes back with `drawing.deleted: true`. */
+  drawingsGet: (drawing: string) => call<DrawingContent>('drawings_get', { drawing }),
+  /** `drawingsGet` for the editor: first purges the elements erased more than 7 days ago. */
+  drawingsOpen: (drawing: string) => call<DrawingContent>('drawings_open', { drawing }),
+  drawingsCreate: (input: NewDrawing) => call<Drawing>('drawings_create', { input }),
+  drawingsUpdate: (drawing: string, patch: DrawingPatch) => call<Drawing>('drawings_update', { drawing, patch }),
+  /** Moves the drawing to the trash (its elements stay as they are). */
+  drawingsDelete: (drawing: string) => call<Drawing>('drawings_delete', { drawing }),
+  drawingsRestore: (drawing: string) => call<Drawing>('drawings_restore', { drawing }),
+  /** Only from the trash; its elements go with it. */
+  drawingsPurge: (drawing: string) => call<null>('drawings_purge', { drawing }),
+  /** Most recently trashed first. */
+  drawingsListTrash: () => call<Drawing[]>('drawings_list_trash'),
+  drawingsEmptyTrash: () => call<number>('drawings_empty_trash'),
+  /** One change (one undo step), all or nothing; `invalid` for a drawing in the trash. */
+  drawingsApply: (drawing: string, changes: ElementChanges) =>
+    call<AppliedChanges>('drawings_apply', { drawing, changes }),
+  /** Writes an exported drawing to `path` (.svg: SVG text, `utf8`; .png: PNG bytes, `base64`), replacing the file. */
+  drawingsExport: (path: string, data: string, encoding: ExportEncoding) =>
+    call<null>('drawings_export', { path, data, encoding }),
+
   // Notifications
   /**
    * Tasks due on or before `until`, on every board of the open database; dates "YYYY-MM-DD" in local time. Leaves
    * out trashed tasks, done columns and tasks without a due date. Overdue first, then today, then upcoming.
    */
   notificationsDue: (today: string, until: string) => call<DueTask[]>('notifications_due', { today, until }),
+  /** The General tab: newest first, at most 200; [] in the local profile. */
+  notificationsGeneral: () => call<GeneralNotification[]>('notifications_general'),
+  /** Marks those general notifications read; `null` = all of them. */
+  notificationsMarkRead: (ids: string[] | null) => call<null>('notifications_mark_read', { ids }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */
@@ -661,13 +829,21 @@ export const api = {
     dialog(async () => (await dialogOpen({ multiple: true, directory: false, filters: MARKDOWN_FILTERS })) ?? []),
   /** Asks where to save a Markdown file; `null` when cancelled. */
   pickSavePath: (defaultName: string) => dialog(() => dialogSave({ defaultPath: defaultName, filters: MARKDOWN_FILTERS })),
+  /** Asks where to save an exported drawing in `format`; `null` when cancelled. */
+  pickDrawingSavePath: (defaultName: string, format: 'svg' | 'png') =>
+    dialog(() => dialogSave({ defaultPath: defaultName, filters: DRAWING_FILTERS[format] })),
 
   // Search, settings, app
-  search: (text: string, limit?: number, kinds: SearchKind[] = ['task', 'note']) =>
+  search: (text: string, limit?: number, kinds: SearchKind[] = ['task', 'note', 'drawing']) =>
     call<SearchHit[]>('search', { query: { text, kinds, limit } }),
   settingsGet: (key: string) => call<string | null>('settings_get', { key }),
   settingsSet: (key: string, value: string) => call<null>('settings_set', { key, value }),
   appInfo: () => call<AppInfo>('app_info'),
+  /** The language of the system notifications Rust shows. */
+  appSetLocale: (locale: Locale) => call<null>('app_set_locale', { locale }),
+  backgroundGet: () => call<BackgroundSettings>('background_get'),
+  /** Changes what is given; resolves with every setting as it is now. */
+  backgroundSet: (settings: BackgroundChanges) => call<BackgroundSettings>('background_set', { settings }),
 
   // Updater
   updateSupport: () => call<UpdateSupport>('update_support'),
@@ -716,6 +892,9 @@ export const api = {
   appTakeOpenRequest: () => call<string | null>('app_take_open_request'),
   /** `workdesk://open-project`: a link waits (`appTakeOpenRequest`). Returns an unsubscribe. */
   onOpenProject: async (handler: () => void): Promise<() => void> => listen(OPEN_PROJECT_EVENT, () => handler()),
+  /** `workdesk://notification-open`: a system notification was clicked. Returns an unsubscribe. */
+  onNotificationOpen: async (handler: (open: NotificationOpen) => void): Promise<() => void> =>
+    listen<NotificationOpen>(NOTIFICATION_OPEN_EVENT, (e) => handler(nfc(e.payload))),
   /** Opens a URL in the system browser. */
   openUrl: async (url: string) => {
     try {

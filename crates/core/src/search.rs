@@ -17,10 +17,13 @@ pub enum ObjectKind {
     Task,
     /// A note (title + markdown body).
     Note,
+    /// A drawing (title + the text of its live elements, a line each).
+    Drawing,
 }
 
 impl ObjectKind {
-    pub const ALL: &'static [ObjectKind] = &[ObjectKind::Task, ObjectKind::Note];
+    pub const ALL: &'static [ObjectKind] =
+        &[ObjectKind::Task, ObjectKind::Note, ObjectKind::Drawing];
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -32,8 +35,8 @@ pub struct SearchQuery {
     pub kinds: Vec<ObjectKind>,
     /// Default 50.
     pub limit: Option<usize>,
-    /// The board whose tasks are searched: a project's id or name; `None` = the current project. Notes always come
-    /// from the personal workspace.
+    /// The board whose tasks are searched: a project's id or name; `None` = the current project. Notes and drawings
+    /// always come from the personal workspace.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -44,7 +47,7 @@ pub struct SearchHit {
     pub kind: ObjectKind,
     pub id: String,
     pub title: String,
-    /// Where the object lives (a task's column name; `None` for a note).
+    /// Where the object lives (a task's column name; `None` for a note or a drawing).
     pub container: Option<String>,
     /// A short excerpt of the body around the first match, if the body matched.
     pub snippet: Option<String>,
@@ -64,7 +67,7 @@ pub fn search(store: &Store, query: &SearchQuery) -> Result<Vec<SearchHit>> {
     for kind in kinds {
         let ws = match kind {
             ObjectKind::Task => board.as_str(),
-            ObjectKind::Note => personal,
+            ObjectKind::Note | ObjectKind::Drawing => personal,
         };
         hits.extend(search_kind(store.conn(), ws, *kind, &query.text)?);
     }
@@ -94,6 +97,7 @@ fn search_kind(
     match kind {
         ObjectKind::Task => search_tasks(conn, ws, text),
         ObjectKind::Note => search_notes(conn, ws, text),
+        ObjectKind::Drawing => search_drawings(conn, ws, text),
     }
 }
 
@@ -179,6 +183,55 @@ fn search_notes(conn: &Connection, ws: &str, text: &str) -> Result<Vec<(u8, Sear
                 rank,
                 SearchHit {
                     kind: ObjectKind::Note,
+                    id,
+                    title,
+                    container: None,
+                    snippet,
+                },
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// (rank, hit) of live drawings, pinned first, then most recently changed; the body is the text of the drawing's live
+/// elements, bottom first, a line each.
+fn search_drawings(conn: &Connection, ws: &str, text: &str) -> Result<Vec<(u8, SearchHit)>> {
+    let terms = terms(text);
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, title, body, wd_fold(title), wd_fold(body) FROM (
+            SELECT d.id AS id, d.title AS title, d.pinned AS pinned, d.updated_at AS changed,
+                coalesce((
+                    SELECT group_concat(text, char(10)) FROM (
+                        SELECT e.text AS text FROM drawing_elements e
+                        WHERE e.drawing_id = d.id AND e.deleted = 0 AND e.text <> ''
+                        ORDER BY e.sort_key, e.id
+                    )
+                ), '') AS body
+            FROM drawings d WHERE d.workspace_id = ?1 AND d.deleted = 0
+         )
+         ORDER BY pinned DESC, changed DESC, id",
+    )?;
+    let rows = stmt.query_map([ws], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, title, body, ftitle, fbody) = row?;
+        if let Some((rank, snippet)) = matches(&terms, &ftitle, &body, &fbody) {
+            out.push((
+                rank,
+                SearchHit {
+                    kind: ObjectKind::Drawing,
                     id,
                     title,
                     container: None,

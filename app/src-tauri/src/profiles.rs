@@ -901,6 +901,31 @@ impl Profiles {
         Ok(f(&mut store)?)
     }
 
+    /// Settings of this computer rather than of a profile (running in the background, system notifications), kept in
+    /// the local database's `app_settings` whatever profile is active. Read at start-up on a connection of its own,
+    /// without the profile lock: a sign-in or a stopping sync may hold that, and the window must not wait for them.
+    pub fn device_settings_now(&self, keys: &[&str]) -> CmdResult<Vec<Option<String>>> {
+        let local = self.data()?.local_db_path().to_path_buf();
+        let store = Store::open(&local)?;
+        keys.iter()
+            .map(|key| Ok(workdesk_core::settings::get(&store, key)?))
+            .collect()
+    }
+
+    /// Stores one of the [`Self::device_settings_now`] the same way, on a connection of its own (at start-up, and just
+    /// before an update restarts Workdesk).
+    pub fn set_device_setting_now(&self, key: &str, value: &str) -> CmdResult<()> {
+        let local = self.data()?.local_db_path().to_path_buf();
+        let mut store = Store::open(&local)?;
+        Ok(workdesk_core::settings::set(&mut store, key, value)?)
+    }
+
+    /// Stores one of the [`Self::device_settings_now`].
+    pub async fn set_device_setting(&self, key: &str, value: &str) -> CmdResult<()> {
+        let _inner = self.inner.lock().await;
+        self.with_local(|s| workdesk_core::settings::set(s, key, value))
+    }
+
     fn device_id(&self, inner: &mut Inner) -> String {
         if let Some(id) = &inner.device_id {
             return id.clone();

@@ -4,8 +4,8 @@
 //! Columns, types and people are matched **by name** (trimmed, case-insensitive: [`crate::text::name_key`])
 //! against the account's live rows, custom fields by name and kind; a match reuses the account's row, anything else is
 //! copied with its own id. Custom field values go to the account's field (options matched by name).
-//! Tasks, their updates and notes keep their ids (trash included), so a repeated copy never duplicates anything — and
-//! a task, update or note the account deleted for good (a purge pulled by the same sync cycle, or one waiting in
+//! Tasks, their updates, notes, drawings and their elements keep their ids (trash included), so a repeated copy never
+//! duplicates anything — and a task, update, note or drawing the account deleted for good (a purge pulled by the same sync cycle, or one waiting in
 //! `sync_purged`) is never copied back (nor the updates of such a task): the copy would carry a newer HLC than the purge and resurrect it everywhere. The copy is made of
 //! ordinary writes in one transaction, stamped (and so pushed) by the triggers; the local database is only read.
 
@@ -35,16 +35,22 @@ pub struct LocalSummary {
     pub people: u64,
     /// Live notes (not counting the trash).
     pub notes: u64,
+    /// Live drawings (not counting the trash).
+    pub drawings: u64,
     /// The live columns or types are not the default set (by name).
     #[serde(skip)]
     pub custom_board: bool,
 }
 
 impl LocalSummary {
-    /// The contract's "has data" rule: at least one task (trash included), person or live note, or columns / types
-    /// other than the default set.
+    /// The contract's "has data" rule: at least one task (trash included), person, live note or live drawing, or
+    /// columns / types other than the default set.
     pub fn has_data(&self) -> bool {
-        self.tasks > 0 || self.people > 0 || self.notes > 0 || self.custom_board
+        self.tasks > 0
+            || self.people > 0
+            || self.notes > 0
+            || self.drawings > 0
+            || self.custom_board
     }
 }
 
@@ -80,6 +86,12 @@ pub struct ImportReport {
     pub fields_merged: usize,
     /// Custom field values copied (to tasks the account has; a value it already has is left alone).
     pub values_copied: usize,
+    pub drawings_copied: usize,
+    /// Drawings whose id the account already has (left alone, with their elements).
+    pub drawings_skipped: usize,
+    /// Drawings the account deleted for good (left out with their elements, so they don't come back).
+    pub drawings_purged: usize,
+    pub elements_copied: usize,
 }
 
 fn count(conn: &Connection, sql: &str, ws: &str) -> Result<u64> {
@@ -141,6 +153,11 @@ pub fn local_summary(local: &Store) -> Result<LocalSummary> {
         notes: count(
             conn,
             "SELECT count(*) FROM notes WHERE workspace_id = ?1 AND deleted = 0",
+            ws,
+        )?,
+        drawings: count(
+            conn,
+            "SELECT count(*) FROM drawings WHERE workspace_id = ?1 AND deleted = 0",
             ws,
         )?,
         custom_board,
@@ -217,6 +234,32 @@ struct LocalUpdate {
     to_column: String,
 }
 
+struct LocalDrawing {
+    id: String,
+    title: String,
+    pinned: i64,
+    created_at: i64,
+    updated_at: i64,
+    deleted: i64,
+}
+
+/// A drawing element as stored (every column but the workspace and the sync columns).
+struct LocalElement {
+    id: String,
+    drawing_id: String,
+    created_at: i64,
+    updated_at: i64,
+    deleted: i64,
+    kind: String,
+    shape: String,
+    sort_key: String,
+    group_id: String,
+    geometry: String,
+    style: String,
+    text: String,
+    binding: String,
+}
+
 struct LocalData {
     columns: Vec<NamedRow>,
     types: Vec<NamedRow>,
@@ -228,6 +271,9 @@ struct LocalData {
     fields: Vec<crate::board::Field>,
     /// The non-empty values of the active fields, by task.
     values: Vec<(String, Vec<CarriedValue>)>,
+    drawings: Vec<LocalDrawing>,
+    /// Every element of those drawings, erased ones included (an undo may still bring them back).
+    elements: Vec<LocalElement>,
 }
 
 fn read_named(conn: &Connection, table: &str, ws: &str, has_color: bool) -> Result<Vec<NamedRow>> {
@@ -344,6 +390,48 @@ fn read_local(local: &Store) -> Result<LocalData> {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+    let drawings = {
+        let mut stmt = conn.prepare(
+            "SELECT id, title, pinned, created_at, updated_at, deleted
+             FROM drawings WHERE workspace_id = ?1 ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map([ws], |r| {
+            Ok(LocalDrawing {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                pinned: r.get(2)?,
+                created_at: r.get(3)?,
+                updated_at: r.get(4)?,
+                deleted: r.get(5)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let elements = {
+        let mut stmt = conn.prepare(
+            "SELECT id, drawing_id, created_at, updated_at, deleted, kind, shape, sort_key, group_id, geometry,
+                 style, text, binding
+             FROM drawing_elements WHERE workspace_id = ?1 ORDER BY drawing_id, sort_key, id",
+        )?;
+        let rows = stmt.query_map([ws], |r| {
+            Ok(LocalElement {
+                id: r.get(0)?,
+                drawing_id: r.get(1)?,
+                created_at: r.get(2)?,
+                updated_at: r.get(3)?,
+                deleted: r.get(4)?,
+                kind: r.get(5)?,
+                shape: r.get(6)?,
+                sort_key: r.get(7)?,
+                group_id: r.get(8)?,
+                geometry: r.get(9)?,
+                style: r.get(10)?,
+                text: r.get(11)?,
+                binding: r.get(12)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     let mut values = Vec::new();
     for t in &tasks {
         let carried = crate::board::values_to_carry(conn, &t.id)?;
@@ -360,6 +448,8 @@ fn read_local(local: &Store) -> Result<LocalData> {
         tasks,
         notes,
         updates,
+        drawings,
+        elements,
     })
 }
 
@@ -633,6 +723,65 @@ fn copy_into(
             ],
         )?;
         r.notes_copied += 1;
+    }
+    // Drawings, then their elements: an element is copied only with its drawing (a drawing the account already has
+    // keeps its own elements; one it deleted for good stays deleted, elements included).
+    let mut copied_drawings: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for d in &src.drawings {
+        if exists(conn, "drawings", &d.id)? {
+            r.drawings_skipped += 1;
+            continue;
+        }
+        if purged.drawings.contains(&d.id) || purged_here(conn, "drawings", &d.id)? {
+            r.drawings_purged += 1;
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO drawings (id, workspace_id, created_at, updated_at, deleted, title, pinned)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                d.id,
+                ws,
+                d.created_at,
+                d.updated_at,
+                d.deleted,
+                d.title,
+                d.pinned
+            ],
+        )?;
+        copied_drawings.insert(&d.id);
+        r.drawings_copied += 1;
+    }
+    for e in &src.elements {
+        if !copied_drawings.contains(e.drawing_id.as_str())
+            || exists(conn, "drawing_elements", &e.id)?
+            || purged.elements.contains(&e.id)
+            || purged_here(conn, "drawing_elements", &e.id)?
+        {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO drawing_elements (id, workspace_id, drawing_id, created_at, updated_at, deleted, kind,
+                 shape, sort_key, group_id, geometry, style, text, binding)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                e.id,
+                ws,
+                e.drawing_id,
+                e.created_at,
+                e.updated_at,
+                e.deleted,
+                e.kind,
+                e.shape,
+                e.sort_key,
+                e.group_id,
+                e.geometry,
+                e.style,
+                e.text,
+                e.binding
+            ],
+        )?;
+        r.elements_copied += 1;
     }
     for u in &src.updates {
         if exists(conn, "board_task_updates", &u.id)? {

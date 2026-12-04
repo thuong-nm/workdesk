@@ -91,6 +91,27 @@ development and tests.
 its commands use, so its own writes never trigger it) and emits `workdesk://data-changed`; the UI reloads. Worst
 case ≈ 0.4 s plus a reload, within the 1 s target, with no file watcher.
 
+**D111 — Any MCP app, and updates signed with its name (after 1.3.0).** The server never depended on Claude: it
+speaks plain MCP over stdio, so any app that starts a local MCP server can use `workdesk --mcp` (Claude Code and
+Desktop, Grok Build — Cursor until 2026-11 —, VS Code with Copilot, Gemini CLI, Codex, Windsurf, Zed, Cline, …). Only
+the signature of `board_add_task_update` was Claude's: every update was signed "Claude". It is now taken from the
+`clientInfo` the app sends in `initialize` (`crates/mcp/src/client.rs`): a short table turns the technical names
+apps were seen to send (their source or server logs, 2026-12) into the name people know — every Claude app stays
+"Claude", as before; `cursor-vscode` → "Cursor"; `Visual Studio Code` → "VS Code"; `codex-mcp-client` → "Codex"; … —
+and any other app signs with its `title`, else its `name` (one line, at most 40 characters), else "AI". Considered
+letting the model pass an `author` parameter: rejected, because a model names itself inconsistently and the app that
+connected is what the user configured. The name is the app's, not the model's (MCP doesn't say which model runs;
+Cursor with a GPT model signs "Cursor"). Existing updates keep "Claude". The author is still a free string, so there is
+no migration and no sync protocol change.
+
+**D112 — Settings → MCP, local apps only.** The Settings tab is "MCP" in every language (it was "Claude"; the tab id
+stays `claude`). It keeps the Claude Code command and the Claude Desktop JSON, and adds Grok Build (Cursor) (the same
+`mcpServers` JSON, `~/.cursor/mcp.json`), VS Code (`servers` with `"type": "stdio"`), and for any other app the
+command and the arguments on their own; README lists the files of Gemini CLI, Codex (TOML) and Windsurf too. Text
+the model reads (tool descriptions) no longer says "Claude". Out of scope: AI chats in a browser (claude.ai, ChatGPT,
+Gemini on the web) reach only remote MCP servers over HTTPS with OAuth; serving the board that way would mean an HTTP
+transport and a way to reach a database that lives on the user's computer, a server-side feature of its own.
+
 ## Updates
 
 **D16 — Updater like Rocketly, minus what doesn't apply.** Kept: minisign signatures, `requireSignedVersion`,
@@ -712,7 +733,149 @@ in and opens it afterwards.
 (the code paths and their tests stay as they are), while dropping it would only have cut off very old copies (0.1.x)
 and rewritten many tests.
 
-## After 1.3.0: task codes, source detail, pictures, members-only assignees and who did what
+## After 1.3.0: drawings (protocol 5)
+
+**D103 — Drawings are a module of their own, written for Workdesk.** Asked by the user ("vẽ", then "như draw.io",
+then "như excalidraw"), who chose a self-written editor to keep the app light over embedding Excalidraw (MIT, but
+about 2.5 MB of JavaScript plus fonts to host, its own toolbars and hex colours) or draw.io (a whole web app). tldraw
+was ruled out by its licence. A third module beside Board and Notes ("Drawings"; "Bản vẽ", "绘图"): a list of
+drawings and an infinite sheet laid out like Excalidraw (tool bar at the top, properties on the left), with
+draw.io-style shapes (cylinder, document, actor …) beside Excalidraw's rectangle, diamond and ellipse. Elements are
+SVG; shapes and arrows are drawn by rough.js (already a dependency) and freehand strokes by `perfect-freehand`
+(MIT, a few KB), the only new dependency. Only the personal profile has drawings, like notes; sharing them in a
+project is a team feature and waits for a request.
+
+**D104 — One sync record per element, its properties in separate columns.** A drawing (`drawings`) holds a title
+and a pin; each stroke, shape, arrow or text is a `drawing_elements` row whose `geometry`, `style`, `text`,
+`binding`, `sort_key` and `group_id` are separate columns, so the per-field merge (`field_hlcs`) keeps a move made on
+one device and a text edit made on another. Storing a drawing as one JSON document would have lost one side of every
+concurrent edit. Element ids are made by the client (UUID v4): the UI draws at once without waiting for the store,
+and undo re-creates an element under the same id. `kind` (stroke, shape, connector, text) never changes after
+creation.
+
+**D105 — Arrows store what they connect, not their path.** A connector's `binding` names the element and side each
+end is attached to (or a free point) and its route (straight or elbow); the path is computed when it is drawn, so
+moving a shape writes that shape only. Deleting a shape deletes the connectors bound to it in the same operation (one
+undo step); a connector whose end is gone because of another device is hidden.
+
+**D106 — Drawings need sync protocol 5.** Two new entities, `drawings` and `drawing_elements`, in the personal
+workspace only (like `notes`); the server is deployed before an app that sends them (D58), and keeps serving 2–4.
+
+**D107 — Size limits and erased elements.** Checked by core before anything is stored, like D59: a title of at most
+500 characters, `geometry` at most 128 KiB, `text` at most 10 000 characters, at most 10 000 live elements per
+drawing. Erasing an element sets its `deleted` (undo clears it), so erasing and undoing sync like any edit; elements
+erased more than 7 days ago are purged when their drawing is opened, so the table does not grow forever. Purging a
+drawing purges its elements in the same transaction, each a purge record of its own.
+
+**D108 — Colours in drawings are palette roles, plus `ink`.** Strokes and text use `ink`, `pencil`, `blue`, `green`,
+`red` or `orange`; fills use the highlighter of a role (DESIGN.md → Palette roles in drawings), so a drawing follows
+the theme. The coloured inks are new tokens (`pen-*`, ≥ 4.5:1 on canvas and surface in both themes) because the
+highlighters are too light for strokes and `status-red` is too light for text. Exports (SVG, PNG) use the paper
+values.
+
+**D109 — Text is laid out by the UI, not by the browser's HTML.** Text inside shapes and on arrows is wrapped with
+`measureText` into SVG `<text>` / `<tspan>` lines instead of an HTML `foreignObject`, so an exported SVG or PNG looks
+like the screen.
+
+**D110 — Claude reads drawings as text and draws diagrams from nodes and edges.** `drawings_get` describes a drawing
+(each shape with its text and position, each arrow as "A → B: label", freehand strokes by count and extent);
+`drawings_diagram` takes nodes and edges and lays them out in layers (a small Sugiyama-style layout in core, no new
+crate), to the right of what the drawing already holds; text widths are estimated in Rust and the UI wraps the text
+when it draws. There is no tool that deletes a drawing for good (D60).
+
+**D117 — Claude names drawing elements like tasks, and gets plain text back.** `drawings_get` answers with a text
+description, not JSON: it is meant to be read, and a drawing's raw geometry (stroke points) would only spend tokens.
+In `drawings_edit`, `drawings_erase` and the ends of `drawings_draw` arrows an element is given by id or by its exact
+text (case-insensitive, only when unique), extending D2 to elements; ambiguous text is an `Ambiguous` error. No tool
+brings an erased element back: the app's undo does that.
+
+**D118 — What Claude draws looks like what the app draws by default.** `drawings_diagram` and `drawings_draw` return
+the new elements' ids (in input order) and the box they cover, so Claude can place or edit more next to them. A
+diagram goes 160 px to the right of the content already there, level with its top; its edges are elbow connectors,
+`drawings_draw` arrows straight ones. New elements get the app's defaults (ink, sloppiness 1, medium width and
+handwriting) with a solid fill when one is asked for, and keys above the current top. Core cannot measure the fonts,
+so a shape's size comes from an estimate (8 px per character, 24 px per line, wide characters double, at least
+140 × 56); the app wraps the text when it draws it.
+
+## After 1.3.0: the admin page
+
+(D103–D110 and D117–D118 are the Drawings module's, decided on its own branch; D111–D112 are under Architecture.)
+
+**D113 — An admin page on the website, with its own password accounts.** Asked by the user: one page,
+`https://workdesk.thuongnm.info.vn/admin`, to see how many people visit, download and use Workdesk; read-only (no
+editing or deleting accounts: that stays the manual procedure of DEPLOY.md). The page is a static file of the website
+(`site/admin.html`, same CSP, no build step) calling `/v1/admin/*` on the sync server, which nginx already proxies, so
+nothing on the host but the binary and the website changes. The routes are not versioned and not part of the sync
+protocol: the website calls them, not the app. Operators are not Workdesk users (no Google account involved): a
+username and an argon2id-hashed password, created on the host with `workdesk-server --set-admin-password <username>`,
+which reads the password from standard input; `scripts/create-admin.sh` asks for it locally and pipes it over SSH.
+No password is ever in the repository, which is public. A sign-in is an opaque token in an `HttpOnly; SameSite=Strict`
+cookie limited to `/v1/admin` (`Secure` behind https), stored hashed, valid 12 hours; every `POST` takes JSON, which a
+cross-site form cannot send. Sign-in and password changes are limited to 5 a minute per address, an unknown username
+costs the same argon2 check as a wrong password, and neither the username of a refused attempt nor any password is
+logged. Changing the password signs out the account's other sessions; setting it on the host signs out all of them.
+The interface is in Vietnamese: its only readers are the operator. Release downloads come from GitHub's public API
+(`download_count` per file, totals since the release, no daily history), read at most every 15 minutes
+(`STATS_GITHUB_REPO`, `none` to turn it off); `latest.json` is counted apart as "update checks".
+
+**D114 — The website counts visits and download clicks anonymously.** Asked by the user. The privacy policy promised
+"no analytics", so the counting is designed to be describable in one honest paragraph there, which now replaces
+that promise: the pages send one beacon when they open and one per download click (`/v1/stats/event`, same origin,
+`sendBeacon`); the server keeps only totals per UTC day — views per page (`/`, `/privacy`, `/invite` only), visitors,
+clicks per system (Windows, macOS, Linux only) — and stores no address, user agent, cookie or identifier. Visitors
+are told apart within a day by a salted hash of address and user agent kept in memory, the salt random and replaced
+each day, so the number is "different visitors per day", summed over days, and a restart may count a visitor twice.
+Do Not Track and Global Privacy Control are honoured in the page and on the server, robots that say so and requests
+over 60 a minute per address are dropped, and the endpoint always answers `204` so it reveals nothing. A third-party
+analytics service was not considered: it would contradict the policy and add a script origin to the CSP.
+
+## After 1.3.0: general notifications and running in the background
+
+**D115 — A "General" tab in the bell, fed by events the sync server records.** Asked by the user: general
+notifications, such as being assigned a task. Chosen with the user: the bell gets a General tab (All / General /
+Invitations / Updates / Due) for three kinds: a task assigned to you by another member, your role changed by the
+owner, and your removal from a project. This replaces two points of D80's "Not built": operating-system
+notifications (D116), and activity from other members, limited to what concerns you. Who changed what in general and
+@mentions are still not built.
+- **Where the events come from.** Considered: (1) the client spots a task newly assigned to its member person while
+  it applies pulled records; (2) the server records an event when it stores the change. Chose 2, with the user. The
+  client sees only the device that wrote a record, not the account, so (1) could not say who assigned the task, would
+  announce your own assignment made on another of your devices, and would announce history whenever records arrive
+  again (a new device, a full re-pull, a developer seeing a task again). The server knows who pushed. It records an
+  event in the transaction of the change, and never for what an account does to itself.
+- **Protocol.** `GET /v1/notifications?after=<seq>` goes into protocol 5. Version 5 is not released or deployed yet,
+  so there is no new version. Nothing in push or pull changes. A server without the endpoint answers `404`, which a
+  client reads as no events. Events are kept 30 days. They are inserted last in their transaction, under one
+  advisory lock, so they become visible in `seq` order and a client that follows `seq` never skips one.
+- **On the client.** Each sync cycle fetches the new events into a local, never-synced `notifications` table
+  (migration 0009). Read marks are kept per device, like the rest of the bell (D80), but in the database instead of
+  localStorage, so they follow the profile. The first fetch on a device records its time (`notifications_since`);
+  events created up to then are history: never announced, and read when more than a day older than that time. A time,
+  not "the first page", because a long history spans several pages and cycles. The UI likewise toasts only events
+  created after it first listed them (minus 5 minutes for clock skew). A row shows the task's and project's current
+  names when they are still here, and the recorded ones otherwise.
+
+**D116 — Workdesk keeps running in the tray and shows system notifications.** Asked by the user ("chạy ngầm, để có
+notification sẽ show thông báo"). Chosen with the user:
+- **Closing the window hides it into the system tray**, on by default (Settings → Background & notifications), so
+  sync goes on. The first time, a notification says where Workdesk went. The tray menu has Open and Quit. On Linux
+  the tray needs the AppIndicator library. Without it, Workdesk runs without a tray and closing the window minimises
+  it instead. On macOS a click on the Dock icon brings the window back.
+- **Starting with the computer**, off by default, hidden in the tray (`--background`, `tauri-plugin-autostart`);
+  without a tray it starts minimised instead. An update's restart passes `--background` on (on Windows through the
+  installer), so before installing, Workdesk sets `background.showAtNextStart` and the next start shows its window
+  and clears it. The Microsoft Store copy does not offer starting with the computer yet: an MSIX package can't use
+  the registry's Run key and needs a `StartupTask` in its manifest.
+- **System notifications** (`tauri-plugin-notification`), shown by the Rust side so they work while the window is
+  hidden: General events, new invitations, and one daily reminder at 9:00 local time (or at the first check after
+  it) of the tasks overdue or due today. General events and invitations are announced only while the window is not
+  in use, because the app shows its own toast otherwise. The due reminder is always shown, as nothing in the app
+  announces it. Each of the three kinds can be turned off. A click focuses the window and opens the task, or the
+  bell's tab (`workdesk://notification-open`). The text follows the UI's language (`app_set_locale`).
+- These preferences belong to the computer, not to a profile: they are kept in the local database's `app_settings`
+  (`background.*`) whatever profile is active.
+
+## After 1.4.0: task codes, source detail, pictures, members-only assignees and who did what
 
 **D119 — Every task has a number on its board, and a code.** Asked by the user: "GBI-00011", the board's code and the
 task's number, counting up. Numbers are per board (a project's code names it, so `WEB-00011` and `DSN-00011` can both
@@ -748,8 +911,9 @@ board's people, so a task list doesn't repeat it.
 **D122 — Who created a task, wrote an update or moved a task is recorded.** Asked by the user, for the history in the
 panel. A task keeps its creator and an update its author, each as a name and, on a project, the member's person (for
 the picture and so a renamed member still matches); a column change is now signed too. The name is the signed-in
-account's, "Claude" through the MCP server (the store's author), and nobody on the local profile, where there is one
-person anyway. The panel says "Created … by Ada" and puts the name under each status change and update.
+account's, the AI app's name through the MCP server (the store's author, taken at the handshake as for updates,
+D111: "Claude", "Cursor"…), and nobody on the local profile, where there is one person anyway. The panel says
+"Created … by Ada" and puts the name under each status change and update.
 
 **D123 — A project assigns tasks to its members only.** Asked by the user: typing a free name on a project is gone;
 its Assignees field lists the members not yet assigned, and core refuses any other name with a message that lists

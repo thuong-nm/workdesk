@@ -38,6 +38,7 @@ use crate::error::ApiError;
 use crate::extract::{ApiJson, ApiPath, AuthUser};
 use crate::mail::{Email, Invitation, Locale};
 use crate::merge::{stamp, Version};
+use crate::notifications::{self, Event, What};
 use crate::oauth::normalize_email;
 use crate::protocol::{ClientProtocol, PROJECTS_SINCE, ROLES_SINCE};
 use crate::state::AppState;
@@ -662,7 +663,7 @@ pub async fn remove_free_people(pool: &sqlx::PgPool) -> Result<FreePeopleRemoved
 }
 
 /// Spaces collapsed, trimmed (a name as people records keep it).
-fn collapse(raw: &str) -> String {
+pub(crate) fn collapse(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1260,7 +1261,8 @@ pub async fn decline(
 
 /// `DELETE /v1/projects/{id}/members/{user_id}` → `204`: the owner removes a member, or a member leaves. `400`
 /// when the owner names itself (it deletes the project instead), `404` when that user is not a member, `403` when a
-/// member names someone else. The member's person stays (its assignments with it).
+/// member names someone else. The member's person stays (its assignments with it). A member the owner removes gets a
+/// `removed_from_project` event ([`notifications`]); leaving records none.
 pub async fn remove_member(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -1289,6 +1291,12 @@ pub async fn remove_member(
             if removed == 0 {
                 return Err(ApiError::Missing(NOT_A_MEMBER));
             }
+            let event = Event {
+                user_id: target,
+                project_id,
+                what: What::RemovedFromProject,
+            };
+            notifications::record(&mut tx, auth.user_id, &[event]).await?;
         }
         Role::Manager | Role::Developer => {
             if target != Some(auth.user_id) {
@@ -1308,8 +1316,9 @@ pub async fn remove_member(
 
 /// `PATCH /v1/projects/{id}/members/{user_id} {role}` (owner, version 4) → `200 {"project"}`: makes a member a
 /// `manager` or a `developer`. When the role changes, every task record of the project gets a new sequence number
-/// ([`resequence_tasks`]), so the member's next pull shows or hides them. `400` for the owner itself or a bad role,
-/// `404` when that user is not a member (or the request is version 3, which has no such route).
+/// ([`resequence_tasks`]), so the member's next pull shows or hides them, and the member gets a `role_changed` event
+/// ([`notifications`]). `400` for the owner itself or a bad role, `404` when that user is not a member (or the request
+/// is version 3, which has no such route).
 pub async fn set_role(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -1340,13 +1349,20 @@ pub async fn set_role(
     .await?
     .rows_affected()
         > 0;
+    let mut events = Vec::new();
     if changed {
         resequence_tasks(&mut tx, project_id).await?;
+        events.push(Event {
+            user_id: target,
+            project_id,
+            what: What::RoleChanged(role),
+        });
         tracing::info!(%project_id, user_id = %target, developer = role.is_developer(), "role changed");
     } else if role_of(&mut *tx, project_id, target).await?.is_none() {
         return Err(ApiError::Missing(NOT_A_MEMBER));
     }
     let project = load_project(&mut tx, auth.user_id, project_id, version).await?;
+    notifications::record(&mut tx, auth.user_id, &events).await?;
     tx.commit().await?;
     Ok(Json(ProjectEnvelope { project }))
 }
