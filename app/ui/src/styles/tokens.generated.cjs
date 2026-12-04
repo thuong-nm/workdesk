@@ -64,7 +64,8 @@ module.exports = { theme: { extend: {
     "control": "36px",
     "sidebar": "212px",
     "column": "288px",
-    "panel": "640px",
+    "panel": "max(640px, 50vw)",
+    "panel-side": "288px",
     "dialog": "440px",
     "prose": "720px"
   },

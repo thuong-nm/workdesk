@@ -371,6 +371,53 @@
     overflow: hidden;
   }
 
+  /* The task panel's body (DESIGN.md → Detail panel, DECISIONS D98): one column; once the panel itself is wide (it is
+     half the window), the description and updates on the left, the properties and history in a side column. */
+  .task-sheet {
+    container: task-sheet / inline-size;
+  }
+  .task-sheet-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wd-space-4);
+  }
+  @container task-sheet (min-width: 700px) {
+    .task-sheet-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--wd-space-panel-side);
+      grid-template-rows: auto auto 1fr;
+      grid-template-areas:
+        'title title'
+        'main props'
+        'main meta';
+      gap: var(--wd-space-4) var(--wd-space-6);
+      align-items: start;
+    }
+    .task-sheet-title {
+      grid-area: title;
+    }
+    .task-sheet-main {
+      grid-area: main;
+    }
+    .task-sheet-grid .task-sheet-props {
+      grid-area: props;
+      gap: var(--wd-space-3);
+    }
+    .task-sheet-meta {
+      grid-area: meta;
+    }
+    /* In the side column a property's label sits above its control. */
+    .task-sheet-props .prop-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--wd-space-1);
+    }
+    .task-sheet-props .prop-row-label {
+      width: auto;
+      min-height: 0;
+    }
+  }
+
   /* Drawing in rough illustrations (loading spinner). */
   @media (prefers-reduced-motion: no-preference) {
     .draw-loop path {

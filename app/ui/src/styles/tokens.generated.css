@@ -59,7 +59,8 @@
   --wd-space-control: 36px;
   --wd-space-sidebar: 212px;
   --wd-space-column: 288px;
-  --wd-space-panel: 640px;
+  --wd-space-panel: max(640px, 50vw);
+  --wd-space-panel-side: 288px;
   --wd-space-dialog: 440px;
   --wd-space-prose: 720px;
 }

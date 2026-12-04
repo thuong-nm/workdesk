@@ -658,6 +658,14 @@ readers and in its tooltip, and a reader who can't tell the colours apart still 
 (High, Medium) are softer than ink on paper; they say "this card has a priority" at a glance and the pennant says
 which.
 
+**D98 — The task panel is half the window, in two columns once it is wide.** Asked by the user: 50% of the window,
+and a layout that uses the width. The panel is `max(640px, 50vw)`, so windows under 1280px keep the old 640px panel
+rather than squeezing the description. Its body is a container query: under 700px it is the one column it was; from
+700px (a panel of about 744px, a window of about 1490px) the title spans the top, the description and updates take
+the left column and the properties, captions and status history a 288px side column, each property's label above its
+control so the column needs no 128px label gutter. The DOM order stays title, properties, description, updates,
+history, so keyboard order is the same in both layouts.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

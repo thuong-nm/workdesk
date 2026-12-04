@@ -93,7 +93,8 @@ spacing:
   control: "36px"              # buttons
   sidebar: "212px"
   column: "288px"
-  panel: "640px"
+  panel: "max(640px, 50vw)"    # task detail panel: half the window, never narrower than 640px
+  panel-side: "288px"          # the wide panel's side column (properties, history)
   dialog: "440px"
   prose: "720px"
 
@@ -326,8 +327,8 @@ letter-spacing tricks; no rotated text.
   single primary button ("New task") on the right. 16px gutters.
 - **Board**: columns side by side, `spacing.column` = 288px wide, 16px gap, the row scrolls horizontally. Each
   column scrolls vertically on its own. The board area shows a 20px dot grid (`ink-faint`).
-- **Detail panel**: right side sheet, `spacing.panel` = 640px (wide enough for a description to read as prose),
-  full height, slides over the board (160 ms in; 150 ms out when another task takes its place).
+- **Detail panel**: right side sheet, `spacing.panel` = half the window, never narrower than 640px (wide enough for a
+  description to read as prose; DECISIONS D98), full height, slides over the board (160 ms in; 150 ms out when another task takes its place).
 - **Dialogs**: centred, `spacing.dialog` = 440px wide, scrim behind.
 - **Prose**: max 720px.
 - Spacing scale (4px base): 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, plus widths 128–288 for fields and
@@ -411,6 +412,10 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   picker stops at the due date and the other way round; a core error — e.g. the start after the due date — shows as
   the usual error toast and the field goes back to the saved day); the task's **custom fields**; Source; Assignees;
   Description; Updates; created / updated captions + Delete.
+  - *Layout* (DECISIONS D98) — one column while the panel's body is narrower than 700px (a panel under about 744px).
+    From there the title spans the top, the description and updates fill the left column, and the properties (each
+    label above its control), the created / updated captions and the status history sit in a `spacing.panel-side`
+    (288px) column on the right. The switch follows the panel's own width (a container query), not the window's.
   - *Custom fields* (Notion-like properties) — one row per active field, in the order set in Settings: on the left
     the kind's rough icon (16px) + the name in `body`, `ink-muted`, 160px wide; on the right the value, saved on its
     own. Text / number / link: the ruled-line input (blur or Enter saves, empty clears, "Empty" placeholder; a number
@@ -571,7 +576,7 @@ Desktop app; minimum window 900×600.
 
 | Width | Behaviour |
 |---|---|
-| ≥ 1200px | sidebar 212px, panel 640px overlaying the board's right side |
+| ≥ 1200px | sidebar 212px, panel half the window (at least 640px) overlaying the board's right side |
 | 900–1199px | same; the board scrolls horizontally under the panel |
 | < 900px | sidebar collapses to icons (labels hidden, still `aria-label`ed); the panel takes the full main area |
 
