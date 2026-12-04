@@ -762,6 +762,20 @@ like the screen.
 crate), to the right of what the drawing already holds; text widths are estimated in Rust and the UI wraps the text
 when it draws. There is no tool that deletes a drawing for good (D60).
 
+**D111 — Claude names drawing elements like tasks, and gets plain text back.** `drawings_get` answers with a text
+description, not JSON: it is meant to be read, and a drawing's raw geometry (stroke points) would only spend tokens.
+In `drawings_edit`, `drawings_erase` and the ends of `drawings_draw` arrows an element is given by id or by its exact
+text (case-insensitive, only when unique), extending D2 to elements; ambiguous text is an `Ambiguous` error. No tool
+brings an erased element back: the app's undo does that.
+
+**D112 — What Claude draws looks like what the app draws by default.** `drawings_diagram` and `drawings_draw` return
+the new elements' ids (in input order) and the box they cover, so Claude can place or edit more next to them. A
+diagram goes 160 px to the right of the content already there, level with its top; its edges are elbow connectors,
+`drawings_draw` arrows straight ones. New elements get the app's defaults (ink, sloppiness 1, medium width and
+handwriting) with a solid fill when one is asked for, and keys above the current top. Core cannot measure the fonts,
+so a shape's size comes from an estimate (8 px per character, 24 px per line, wide characters double, at least
+140 × 56); the app wraps the text when it draws it.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
