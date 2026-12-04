@@ -154,6 +154,21 @@ async fn a_member_who_leaves_loses_the_project_and_the_owner_keeps_everything() 
     let report = a.sync().await;
     assert!(!report.shared, "{report:?}");
     assert_eq!(members(&a, &p), [(ada_id, Role::Owner)]);
+    // Bo's person stays on the board, no longer a member (D107).
+    let owner_person = before
+        .members
+        .iter()
+        .find(|m| m.role == Role::Owner)
+        .map(|m| m.person_id.clone())
+        .expect("the owner");
+    let people = before
+        .people
+        .iter()
+        .map(|person| board::Person {
+            member: person.member && person.id == owner_person,
+            ..person.clone()
+        })
+        .collect();
     assert_eq!(
         a.project_board(&p),
         ProjectBoard {
@@ -163,6 +178,7 @@ async fn a_member_who_leaves_loses_the_project_and_the_owner_keeps_everything() 
                 .filter(|m| m.role == Role::Owner)
                 .cloned()
                 .collect(),
+            people,
             ..before
         }
     );
