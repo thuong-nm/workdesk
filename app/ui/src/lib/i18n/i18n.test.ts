@@ -33,7 +33,7 @@ describe('switching the language', () => {
 
     applyLocale('zh-CN');
     expect(S.notes.count(3)).toBe('3 条笔记');
-    expect(S.account.importDetail({ tasks: 2, notes: 1, columns: 0, types: 0, people: 3 })).toBe(
+    expect(S.account.importDetail({ tasks: 2, notes: 1, drawings: 0, columns: 0, types: 0, people: 3 })).toBe(
       '这台电脑上有 2 个任务、1 条笔记和 3 位人员。',
     );
 

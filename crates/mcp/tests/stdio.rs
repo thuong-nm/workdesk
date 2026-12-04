@@ -202,6 +202,17 @@ const EXPECTED_TOOLS: &[&str] = &[
     "notes_delete",
     "notes_restore",
     "notes_list_trash",
+    "drawings_list",
+    "drawings_get",
+    "drawings_create",
+    "drawings_update",
+    "drawings_diagram",
+    "drawings_draw",
+    "drawings_edit",
+    "drawings_erase",
+    "drawings_delete",
+    "drawings_restore",
+    "drawings_list_trash",
 ];
 
 #[test]
@@ -237,8 +248,10 @@ fn speaks_mcp_over_stdio() {
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         assert!(
-            name.starts_with("board_") || name.starts_with("notes_"),
-            "{name} lacks a module prefix (board_, notes_)"
+            name.starts_with("board_")
+                || name.starts_with("notes_")
+                || name.starts_with("drawings_"),
+            "{name} lacks a module prefix (board_, notes_, drawings_)"
         );
         let description = tool["description"].as_str().unwrap_or_default();
         assert!(description.len() > 40, "{name} has no real description");
@@ -481,6 +494,187 @@ fn notes_tools_over_stdio() {
         (note.title.as_str(), note.body.as_str()),
         ("Call notes", "Done.")
     );
+    drop(store);
+    server.finish();
+}
+
+#[test]
+fn drawings_tools_over_stdio() {
+    let mut server = Server::start();
+    let init = server.request(
+        "initialize",
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": { "name": "stdio-test", "version": "0" }
+        }),
+    );
+    let instructions = init["instructions"].as_str().unwrap();
+    assert!(instructions.contains("drawings_get"), "{instructions}");
+    server.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    let list = server.request("tools/list", json!({}));
+    let tool = |name: &str| {
+        list["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing"))
+            .clone()
+    };
+    let diagram_tool = tool("drawings_diagram");
+    assert!(diagram_tool["description"]
+        .as_str()
+        .unwrap()
+        .contains("ink (default), pencil, blue"));
+    let required = diagram_tool["inputSchema"]["required"].as_array().unwrap();
+    assert!(required.contains(&json!("drawing")) && required.contains(&json!("nodes")));
+    for name in ["drawings_get", "drawings_draw", "drawings_edit"] {
+        let description = tool(name)["description"].as_str().unwrap().to_string();
+        assert!(
+            description.contains("DOWNWARD") || description.contains("downward"),
+            "{name}"
+        );
+    }
+    // An arrow's end is an element (string) or a point ([x, y]).
+    let draw_tool = tool("drawings_draw").to_string();
+    assert!(
+        draw_tool.contains("anyOf") || draw_tool.contains("oneOf"),
+        "{draw_tool}"
+    );
+
+    let created = server.call_ok("drawings_create", json!({ "title": "Sync architecture" }));
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["element_count"], 0);
+
+    // A diagram from nodes and edges, the drawing named by its title.
+    let drawn = server.call_ok(
+        "drawings_diagram",
+        json!({
+            "drawing": "sync architecture",
+            "nodes": [
+                { "key": "app", "label": "Desktop app" },
+                { "key": "server", "label": "Sync server", "fill": "blue" },
+                { "key": "db", "label": "PostgreSQL", "shape": "cylinder" },
+            ],
+            "edges": [
+                { "from": "app", "to": "server", "label": "push / pull" },
+                { "from": "server", "to": "db" },
+            ],
+        }),
+    );
+    assert_eq!(drawn["drawing"]["element_count"], 5);
+    assert_eq!(drawn["nodes"][1]["key"], "server");
+    let server_id = drawn["nodes"][1]["id"].as_str().unwrap().to_string();
+    assert_eq!(drawn["edges"][0]["from"], "app");
+    assert_eq!(drawn["bounds"]["x"], 0);
+    let (is_error, text) = server.call(
+        "drawings_diagram",
+        json!({ "drawing": id, "nodes": [{ "key": "a" }], "edges": [{ "from": "a", "to": "b" }] }),
+    );
+    assert!(is_error);
+    assert!(text.contains("The node keys are: a."), "{text}");
+
+    // Read back as text.
+    let (is_error, text) = server.call("drawings_get", json!({ "drawing": id }));
+    assert!(!is_error, "{text}");
+    assert!(text.starts_with("Drawing \"Sync architecture\""), "{text}");
+    assert!(text.contains("3 shapes, 2 connectors"), "{text}");
+    assert!(
+        text.contains("\"Desktop app\" → \"Sync server\": \"push / pull\" (elbow"),
+        "{text}"
+    );
+    assert!(text.contains("] cylinder \"PostgreSQL\" x="), "{text}");
+    assert!(
+        text.contains(&format!("- [{server_id}] rect \"Sync server\"")),
+        "{text}"
+    );
+
+    // Add by coordinates: a title above, and an arrow from a new note to the server.
+    let added = server.call_ok(
+        "drawings_draw",
+        json!({
+            "drawing": id,
+            "elements": [
+                { "type": "text", "x": 0, "y": -80, "text": "Architecture", "font_size": "l" },
+                { "type": "note", "key": "n", "x": 600, "y": 0, "text": "Runs on one VPS" },
+                { "type": "arrow", "from": "n", "to": server_id, "dash": "dotted" },
+                { "type": "line", "from": [0, 600], "to": [300, 600] },
+            ],
+        }),
+    );
+    assert_eq!(added["created"][1]["key"], "n");
+    assert_eq!(added["created"][2]["type"], "arrow");
+    assert_eq!(added["drawing"]["element_count"], 9);
+    let (is_error, text) = server.call(
+        "drawings_draw",
+        json!({ "drawing": id, "elements": [{ "type": "rect", "y": 0 }] }),
+    );
+    assert!(is_error);
+    assert!(
+        text.contains("Element 1: a rect needs \"x\" and \"y\""),
+        "{text}"
+    );
+
+    // Edit one element, by its text.
+    let edited = server.call_ok(
+        "drawings_edit",
+        json!({ "drawing": id, "element": "Sync server", "text": "Workdesk server", "stroke": "green" }),
+    );
+    assert_eq!(edited["element"]["id"], server_id.as_str());
+    assert_eq!(edited["element"]["text"], "Workdesk server");
+    assert_eq!(edited["element"]["style"]["stroke"], "green");
+    assert!(edited["element"]["bounds"]["w"].as_i64().unwrap() >= 140);
+    let (is_error, text) = server.call(
+        "drawings_edit",
+        json!({ "drawing": id, "element": "Nobody", "fill": "red" }),
+    );
+    assert!(is_error);
+    assert!(text.contains("drawings_get lists"), "{text}");
+
+    // Erase the server: the three arrows attached to it go with it.
+    let erased = server.call_ok(
+        "drawings_erase",
+        json!({ "drawing": id, "elements": [server_id] }),
+    );
+    assert_eq!(erased["erased"].as_array().unwrap().len(), 4);
+    assert_eq!(erased["drawing"]["element_count"], 5);
+    let (_, text) = server.call("drawings_get", json!({ "drawing": id }));
+    assert!(!text.contains("Workdesk server"), "{text}");
+    assert!(text.contains("3 shapes, 1 connector, 1 text."), "{text}");
+
+    // Search by the text on it; trash round trip by title.
+    let found = server.call_ok("drawings_list", json!({ "query": "postgresql" }));
+    assert_eq!(found["matched"], 1);
+    assert_eq!(found["drawings"][0]["id"], id.as_str());
+    server.call_ok("drawings_update", json!({ "drawing": id, "pinned": true }));
+    server.call_ok("drawings_delete", json!({ "drawing": "Sync architecture" }));
+    assert_eq!(server.call_ok("drawings_list", json!({}))["matched"], 0);
+    assert_eq!(server.call_ok("drawings_list_trash", json!({}))["count"], 1);
+    let (is_error, text) = server.call(
+        "drawings_draw",
+        json!({ "drawing": id, "elements": [{ "type": "rect", "x": 0, "y": 0 }] }),
+    );
+    assert!(is_error);
+    assert!(text.contains("in the trash"), "{text}");
+    let (_, text) = server.call("drawings_get", json!({ "drawing": "Sync architecture" }));
+    assert!(text.contains("In the trash"), "{text}");
+    let restored = server.call_ok(
+        "drawings_restore",
+        json!({ "drawing": "sync architecture" }),
+    );
+    assert_eq!(restored["restored"]["pinned"], true);
+    let (is_error, text) = server.call("drawings_get", json!({ "drawing": "Nothing here" }));
+    assert!(is_error);
+    assert!(text.contains("drawings_list"), "{text}");
+
+    // The app's database holds what Claude drew.
+    let path = server.dir().join("workdesk.db");
+    let store = workdesk_core::Store::open(&path).unwrap();
+    let content = workdesk_core::drawings::get_drawing(&store, &id).unwrap();
+    assert_eq!(content.elements.len(), 5);
+    assert!(content.elements.iter().any(|e| e.text == "PostgreSQL"));
     drop(store);
     server.finish();
 }

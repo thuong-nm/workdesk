@@ -1,8 +1,8 @@
-//! Workdesk MCP server: lets an AI app (Claude, Cursor, VS Code, …) read and change the user's Workdesk (the Board
-//! and Notes) over stdio.
+//! Workdesk MCP server: lets an AI app (Claude, Cursor, VS Code, …) read and change the user's Workdesk (the Board,
+//! Notes and Drawings) over stdio.
 //!
 //! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
-//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`) with its own `ToolRouter`, and
+//! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`, `drawings.rs`) with its own `ToolRouter`, and
 //! [`WorkdeskServer::new`] adds the routers together.
 //!
 //! The desktop app runs this server when started as `workdesk --mcp` (that is the command AI apps are
@@ -11,6 +11,7 @@
 
 mod board;
 mod client;
+mod drawings;
 mod notes;
 mod output;
 mod position;
@@ -44,7 +45,15 @@ tools) are Markdown documents, each with a one-line title (like a file name) and
 are listed first. notes_list searches them (every word must appear in the title or body, ignoring case and \
 accents); a note can be named by its id or its exact title, so prefer ids from notes_list. To add to a note use \
 notes_update with `append`; `body` replaces the whole note. Deleting a note moves it to the trash \
-(notes_list_trash, notes_restore). The Workdesk app shows changes made here within a few seconds.";
+(notes_list_trash, notes_restore). Drawings (drawings_* tools) are sketches and diagrams on an infinite \
+sheet: shapes with text inside, arrows (connectors) that stay attached to the shapes they join, free texts and \
+freehand strokes. Read one with drawings_get before changing it: it lists every element with its id, place and \
+size, in px with x growing to the right and y growing downward. drawings_diagram draws a whole diagram from nodes \
+and edges and lays it out itself; drawings_draw adds elements at coordinates; drawings_edit and drawings_erase \
+change or remove elements by id. Colours in drawings are palette roles, never hex: ink, pencil, blue, green, red, \
+orange for lines and text; pencil, blue, yellow, green, pink, orange, red or none for fills. Deleting a drawing \
+moves it to the trash (drawings_list_trash, drawings_restore). The Workdesk app shows changes made here within a \
+few seconds.";
 
 /// The Workdesk MCP server. Cheap to clone (the store is shared).
 #[derive(Clone)]
@@ -70,7 +79,7 @@ impl WorkdeskServer {
         }
         Self {
             db: Arc::new(db),
-            tool_router: Self::board_router() + Self::notes_router(),
+            tool_router: Self::board_router() + Self::notes_router() + Self::drawings_router(),
         }
     }
 
@@ -92,6 +101,19 @@ impl WorkdeskServer {
             Err(e) => error_result(format!("The tool failed unexpectedly: {e}")),
         }
     }
+
+    /// [`Self::run`] for a tool that answers in plain text (drawings_get): the text itself rather than JSON.
+    pub(crate) async fn run_text<F>(&self, f: F) -> CallToolResult
+    where
+        F: FnOnce(&mut Store) -> Result<String, ToolError> + Send + 'static,
+    {
+        let db = self.db.clone();
+        match tokio::task::spawn_blocking(move || db.with(f)).await {
+            Ok(Ok(text)) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(Err(e)) => error_result(e.0),
+            Err(e) => error_result(format!("The tool failed unexpectedly: {e}")),
+        }
+    }
 }
 
 fn error_result(message: String) -> CallToolResult {
@@ -106,7 +128,7 @@ impl ServerHandler for WorkdeskServer {
                 Implementation::new("workdesk", env!("CARGO_PKG_VERSION"))
                     .with_title("Workdesk")
                     .with_description(
-                        "The user's offline personal workspace (kanban board and notes)",
+                        "The user's offline personal workspace (kanban board, notes and drawings)",
                     ),
             )
             .with_instructions(INSTRUCTIONS)
@@ -212,6 +234,15 @@ impl From<Error> for ToolError {
                 " To find it, call notes_list with a `query` of a few words from its title or body, then use \
                  the id; deleted notes are listed by notes_list_trash.",
             ),
+            Error::NotFound {
+                kind: "drawing", ..
+            } => message.push_str(
+                " To find it, call drawings_list with a `query` of a few words from its title or text, then use \
+                 the id; deleted drawings are listed by drawings_list_trash.",
+            ),
+            Error::NotFound {
+                kind: "element", ..
+            } => message.push_str(" drawings_get lists the drawing's elements with their ids."),
             Error::NotFound { kind: "person", .. } => message.push_str(
                 " People exist once they have been assigned to a task; board_list_people lists them.",
             ),

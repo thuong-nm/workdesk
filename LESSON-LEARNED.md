@@ -74,6 +74,33 @@ Entry format:
 - **Lesson:** any element toggled with `hidden` that also gets a `display` rule needs a `[hidden]` override; look at a
   screenshot after each state change, not only at the DOM.
 
+## 2026-12-04 — A new free text vanished as soon as it was created (Drawings module, before c718f1f)
+
+- **Symptom:** in the browser preview, clicking with the Text tool opened no lasting text box: the typed words were
+  never drawn and no element was written (headless Chrome screenshots of the drawing sheet).
+- **Root cause:** two things ended the typing at once. Choosing the tool back (Select) after drawing cleared the
+  element being edited, and it ran after the editor had opened. And the text was started on `pointerdown`: the
+  browser's default action of that press then moved the focus to the sheet (a focusable `div`), so the textarea's
+  blur ended an empty edit, which drops a new text.
+- **Fix:** `editor/Canvas.tsx`: the Text tool starts the text on `pointerup` (gesture `text`), and `startText`
+  changes the tool before it opens the editor.
+- **Verified by:** the screenshot run again shows the text, written and selected; UI typecheck, lint and the vitest
+  suite pass. Not tried in the desktop app's webview.
+- **Lesson:** don't open something that needs the focus from a `pointerdown` / `mousedown` handler: the press's
+  default focus change runs after the handler. Open it on release, or prevent the default.
+
+## 2026-12-04 — New colour tokens were missing in a running dev server (Drawings module, before c718f1f)
+
+- **Symptom:** the properties panel showed 2 of the 6 stroke swatches; `bg-pen-*` classes had no CSS in the Vite
+  dev server, though `pnpm ui:build` produced them.
+- **Root cause:** `tailwind.config.ts` `require`s `tokens.generated.cjs`. A dev server started before the tokens were
+  regenerated keeps the old module in Node's require cache; touching the config does not reload it.
+- **Fix:** nothing in the code. A dev server must be restarted after `pnpm tokens`; the screenshots of this change
+  added the four rules by hand because the running server belonged to another session.
+- **Verified by:** `grep bg-pen- app/ui/dist/assets/*.css` after the build lists all four.
+- **Lesson:** after regenerating design tokens, restart `pnpm dev` (or check against a production build) before
+  judging colours on screen.
+
 ## 2026-12-03 — The Store manifest's protocol used an attribute makeappx refuses (fix after a4b0c1e)
 
 - **Symptom:** MSIX run 47147790221 (started by hand on the branch, before any release) failed in makeappx: "The

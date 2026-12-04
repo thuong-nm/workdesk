@@ -72,11 +72,43 @@ interface TaskFilter {
   column?: string; assignee?: string; taskType?: string; priority?: Priority; text?: string; limit?: number;
   projects?: string[]; // board_list_all_tasks only: the boards to list (ids, codes or names); missing or [] = all
 }
-interface SearchHit { kind: 'task' | 'note'; id: string; title: string; container: string | null; snippet: string | null }
+interface SearchHit { kind: 'task' | 'note' | 'drawing'; id: string; title: string; container: string | null; snippet: string | null }
 interface Note { id: string; title: string; body: string /* markdown */; pinned: boolean; createdAt: number; updatedAt: number; deleted: boolean }
 interface NewNote { title?: string /* empty or missing → "Untitled" */; body?: string; pinned?: boolean }
 interface NotePatch { title?: string /* empty → invalid */; body?: string; pinned?: boolean }
 interface NoteFilter { text?: string; limit?: number }
+interface Drawing {
+  id: string; title: string; pinned: boolean; createdAt: number; updatedAt: number; deleted: boolean;
+  elementCount: number; // live (not erased) elements
+}
+type ElementKind = 'stroke' | 'shape' | 'connector' | 'text'; // never changes after the element is created
+interface DrawingElement {
+  id: string;        // made by the UI (UUID v4; 1–64 of A–Z a–z 0–9 - _), so it draws at once
+  kind: ElementKind;
+  shape: string;     // shape: rect | diamond | ellipse | rounded | parallelogram | terminator | cylinder | document | note |
+                     //   actor | cloud | hexagon | triangle; stroke: pen | highlighter; connector, text: ""
+  sortKey: string;   // stacking order, later keys on top (base-62 fractional key, like Column.sortKey)
+  groupId: string;   // "" = none
+  geometry: Record<string, unknown>; // shape, text: { x, y, w, h, angle? } (w, h ≥ 0); stroke: { points: [[x, y, pressure?], …] }
+                                     // (≥ 1 point); connector: { points } (≥ 2)
+  style: Record<string, unknown>;    // `stroke`: 'ink' | 'pencil' | 'blue' | 'green' | 'red' | 'orange'; `fill`: a Color or 'none'
+                                     // (palette roles, D108); every other key belongs to the UI
+  text: string;      // inside a shape, on a connector, or of a text element
+  binding: Record<string, unknown>;  // connector: { from: End, to: End, route?: 'straight' | 'elbow' }, End being
+                                     // { element: id, side?: 'n' | 'e' | 's' | 'w' | 'auto' } or { point: [x, y] }; others: {}
+  createdAt: number; updatedAt: number;
+  deleted: boolean;  // erased; writing the element back with deleted: false is the undo
+}
+interface DrawingContent { drawing: Drawing; elements: DrawingElement[] /* live ones, bottom first */ }
+interface NewDrawing { title?: string /* empty or missing → "Untitled drawing" */; pinned?: boolean }
+interface DrawingPatch { title?: string /* empty → invalid */; pinned?: boolean }
+interface DrawingFilter { text?: string; limit?: number }
+type ElementInput = Omit<DrawingElement, 'createdAt' | 'updatedAt'>; // always the whole element
+interface ElementChanges { upserts: ElementInput[]; erase: string[] /* element ids */ }
+interface AppliedChanges {
+  drawing: Drawing;  // after the change
+  erased: string[];  // every element the change erased: the ones asked for and the connectors bound to them
+}
 interface DueTask { // a task of the notification bell's "Due" tab
   id: string; title: string; dueDate: string /* "YYYY-MM-DD" */; startDate: string | null;
   when: 'overdue' | 'today' | 'upcoming'; // the due date before, on or after the `today` sent
@@ -166,13 +198,25 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `notes_empty_trash` | — | `number` removed |
 | `notes_export` | `{ note, path }` | `null`; writes the note's body to `path` (UTF-8, LF), replacing the file |
 | `notes_import` | `{ paths: string[] }` | `Note[]`, one per file (title = file name without the extension, body = the file); `invalid` naming the file when one is not UTF-8 or is over 1 MB, and then nothing is imported |
+| `drawings_list` | `{ filter: DrawingFilter }` | `Drawing[]` (live drawings: pinned first, then most recently changed) |
+| `drawings_get` | `{ drawing }` | `DrawingContent` |
+| `drawings_open` | `{ drawing }` | `DrawingContent`, after purging the drawing's elements erased more than 7 days ago: what the editor calls when it shows a drawing |
+| `drawings_create` | `{ input: NewDrawing }` | `Drawing` (empty) |
+| `drawings_update` | `{ drawing, patch: DrawingPatch }` | `Drawing` |
+| `drawings_delete` | `{ drawing }` | `Drawing` (now in the trash; its elements stay as they are) |
+| `drawings_restore` | `{ drawing }` | `Drawing` |
+| `drawings_purge` | `{ drawing }` | `null` (only from the trash; its elements go with it) |
+| `drawings_list_trash` | — | `Drawing[]` (most recently trashed first) |
+| `drawings_empty_trash` | — | `number` of drawings removed |
+| `drawings_apply` | `{ drawing, changes: ElementChanges }` | `AppliedChanges`: one change to the drawing's elements (one undo step), all or nothing; see Semantics |
+| `drawings_export` | `{ path, data, encoding: 'utf8' \| 'base64' }` | `null`; writes `data` to `path`, replacing the file: a `.svg` path takes SVG text (`utf8`), a `.png` path a PNG in base64 (`base64`; the `data:image/png;base64,` prefix of `canvas.toDataURL()` may stay). `invalid` for another extension, the other encoding, or data that is not base64 or not a PNG, and then nothing is written |
 | `notifications_due` | `{ today: string, until: string }` (`"YYYY-MM-DD"`) | `DueTask[]`: due on or before `until`, on **every** board of the open database (not only the current project) |
 | `notifications_general` | — | `GeneralNotification[]`, newest first, at most 200 (`[]` on the local profile) |
 | `notifications_mark_read` | `{ ids: string[] \| null }` | `null`; `null` marks every one read. Unknown ids are ignored |
 | `background_get` | — | `BackgroundSettings` |
 | `background_set` | `{ settings: Partial<Omit<BackgroundSettings, 'autostartAvailable'>> }` | `BackgroundSettings` as they are now; `storage` when the system refused to change starting with the computer |
 | `app_set_locale` | `{ locale: 'en' \| 'vi' \| 'zh-CN' }` | `null`: the language of system notifications and of the tray menu (the UI sends it at start and when it changes) |
-| `search` | `{ query: { text, kinds?: ('task' \| 'note')[], limit? } }` | `SearchHit[]` |
+| `search` | `{ query: { text, kinds?: ('task' \| 'note' \| 'drawing')[], limit? } }` | `SearchHit[]` (missing or `[]` kinds = every kind). A drawing matches on its title and the text of its live elements; `container` is `null` |
 | `settings_get` | `{ key }` | `string \| null` |
 | `settings_set` | `{ key, value }` | `null` |
 | `app_info` | — | `{ version, dbPath, mcp: { command, args: string[] }, platform: 'linux' \| 'macos' \| 'windows' }` |
@@ -250,8 +294,29 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
   `NoteFilter.text` matches like `TaskFilter.text`, in the title or the body. A note's title is one line of at most
   500 characters and its body at most 1 MB (`invalid` beyond). Pinning or unpinning alone does not change
   `updatedAt`. `notes_get` on a trashed note returns it with `deleted: true`.
-- The open and save dialogs for `notes_import` / `notes_export` come from `@tauri-apps/plugin-dialog` in the UI; the
-  commands only read and write the paths they are given.
+- Wherever a command takes `drawing`, it accepts an id (the UI always sends ids) or an exact title (case-insensitive,
+  live drawings only). A drawing's title is one line of at most 500 characters (control characters and line breaks
+  become spaces, runs of spaces collapse). Pinning or unpinning alone does not change `updatedAt`; a new title or a
+  change to the elements does. `drawings_get` on a trashed drawing returns it with `drawing.deleted: true`.
+  `DrawingFilter.text` matches like `TaskFilter.text`, in the title or the text of the live elements.
+- `drawings_apply` writes whole elements: an upsert with a new id creates the element, one with a known id replaces
+  every property (`invalid` when its `kind` would change or the id is another drawing's element); an element written
+  as it already is keeps its `updatedAt`. A connector's bound elements must be on the drawing or in the same change.
+  `erase` sets `deleted` on the elements named (`not_found` for an id that is not on this drawing) and, in the same
+  change, on the live connectors bound to one of them (`binding.from.element` / `binding.to.element`); `erased` lists
+  them all, so undo writes them back with `deleted: false`. One invalid element (`invalid`, naming the rule: kind,
+  shape, sort key, geometry, colours, binding, size) rejects the whole change and nothing is written. `invalid` for a
+  drawing in the trash (restore it first) and past 10 000 live elements.
+- Element limits (`invalid` beyond): `geometry` at most 128 KB of JSON and 20 000 points, coordinates and sizes within
+  ±10 000 000; `style` and `binding` at most 4 KB each; `text` at most 10 000 characters, stored with `\n` line
+  breaks (other control characters except tab are dropped). Erased elements are kept, so undo and sync work, until
+  `drawings_open` purges the ones erased more than 7 days ago. Colours are palette roles (DECISIONS D108): the UI
+  resolves them for the theme, and exports use the paper values.
+- The open and save dialogs for `notes_import` / `notes_export` / `drawings_export` come from
+  `@tauri-apps/plugin-dialog` in the UI: `api.pickMarkdownFiles()`, `api.pickSavePath(defaultName)` (Markdown) and
+  `api.pickDrawingSavePath(defaultName, 'svg' | 'png')`, which offers that one format. The commands only read and
+  write the paths they are given. The browser preview has no dialogs (`api.canPickFiles()` is false) and its mock
+  rejects the file commands with `invalid`.
 
 ## Account & sync
 
@@ -279,7 +344,7 @@ interface SyncStatus {
 type SignInResult =
   | { kind: 'signedIn'; status: AccountStatus }
   // First sign-in of this account on this device and the local profile has data: ask, then call account_finish_sign_in.
-  | { kind: 'askImport'; user: AccountUser; localSummary: { tasks: number; columns: number; types: number; people: number; notes: number } };
+  | { kind: 'askImport'; user: AccountUser; localSummary: { tasks: number; columns: number; types: number; people: number; notes: number; drawings: number } };
 ```
 
 | Command | Arguments | Returns |
@@ -434,6 +499,8 @@ interface TrashedField {
 | `board_restore_field` / `board_purge_field` | `{ field, project? }` | see Commands → board. Purging a field purges every task's value of it (each value a purge record of its own) |
 | `notes_list_trash` | — | `Note[]` (notes live on the personal board only) |
 | `notes_restore` / `notes_purge` / `notes_empty_trash` | see Commands → notes | unchanged |
+| `drawings_list_trash` | — | `Drawing[]` (drawings live on the personal board only) |
+| `drawings_restore` / `drawings_purge` / `drawings_empty_trash` | see Commands → drawings | as for notes |
 
 - `project` (the `TrashedTask.board.id`; a name works too) names the board the task is in, so the Trash view restores
   or deletes a task of any board without `projects_set_current`; omitted or `""`, the current board, as before. The
@@ -446,6 +513,8 @@ interface TrashedField {
 - **A note's time in the trash is its `updatedAt`**: trashing sets it (as restoring does), and pinning never moves
   it. Use it as the note's `trashedAt` to sort notes and tasks together (both are ms since the epoch). It moves if
   the note's title or body is edited while it is in the trash.
+- **A drawing's time in the trash is its `updatedAt`**, as for a note. Its elements can't change while it is in the
+  trash (`drawings_apply` refuses), but a new title moves it.
 - `workdesk://data-changed` covers the Trash view too: reload the list on it.
 
 **Adding a kind of trash later** (a new module whose items are soft-deleted): its core module keeps `deleted` and the

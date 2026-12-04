@@ -4,12 +4,14 @@
 
 An offline-first personal workspace for your desktop. Everything lives in a local SQLite file and works without an
 account or a network connection. If you sign in with Google, your board also syncs between your computers through
-a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has two modules in one
-window: a **kanban board** for todos and **notes** written in Markdown.
+a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has three modules in one
+window: a **kanban board** for todos, **notes** written in Markdown, and **drawings**: sketches and diagrams on an
+infinite sheet.
 
-Claude and other AI apps can work on your board and notes too. Workdesk ships an **MCP server**, so Claude Code,
-Claude Desktop, Grok Build (Cursor), VS Code, Gemini CLI or any other app that supports MCP can read, create, move and
-update tasks, and read and write notes, for you. Anything you can do in the window, the AI app can do through MCP.
+Claude and other AI apps can work on your board, notes and drawings too. Workdesk ships an **MCP server**, so Claude
+Code, Claude Desktop, Grok Build (Cursor), VS Code, Gemini CLI or any other app that supports MCP can read, create,
+move and update tasks, read and write notes, and read drawings or draw diagrams on them, for you. Anything you can do
+in the window, the AI app can do through MCP.
 
 - **Board:** columns (default *Pending, Inprocess, Waiting confirm, Done, Blocking*) that you can add, rename,
   recolour, reorder and delete. Tasks have a title, a type (editable list: Bug, Feature, Task, Question), a source
@@ -20,8 +22,14 @@ update tasks, and read and write notes, for you. Anything you can do in the wind
   Enter) to edit the Markdown itself, and it saves as you type. Pin notes to the top, search them by title or text,
   restore deleted ones from the trash. **Import .md** turns Markdown files into notes and **Export** saves a note as
   a `.md` file.
-- **Sync (optional):** sign in with Google in Settings → Account and your board and notes follow you to your
-  other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
+- **Drawings:** an infinite sheet laid out like Excalidraw. Draw by hand with a pen (pressure-sensitive with a
+  stylus) or a highlighter, erase; add rectangles, diamonds, ellipses and draw.io-style shapes (database, document,
+  person, cloud …) with text inside; connect them with arrows that stay attached when a shape moves, straight or
+  at right angles; write free text. Select, move, resize, copy and paste, change colours, line styles and how
+  hand-drawn the lines look, undo and redo, pan and zoom, snap to the grid, and export an SVG or PNG. Colours follow
+  the light or dark page.
+- **Sync (optional):** sign in with Google in Settings → Account and your board, notes and drawings follow you to
+  your other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark
   page: it follows your computer, or pick one in Settings → Appearance.
 - **Updates:** installed copies update themselves. Updates are signed; see [`RELEASING.md`](RELEASING.md).
@@ -145,6 +153,12 @@ a note, a custom field or a project is left to the app, and so is sharing a proj
 | `notes_create` | `title`, `body` (Markdown), `pinned` |
 | `notes_update` | Change the title, `pinned`, or the body: `body` replaces it, `append` adds to its end |
 | `notes_delete` / `notes_restore` / `notes_list_trash` | Move a note to the trash, bring it back, or see the trash |
+| `drawings_list` / `drawings_create` / `drawings_update` | Drawings, pinned first (search `query`); create one; rename or pin it |
+| `drawings_get` | A drawing as text: its shapes with their text and position, its arrows as "A → B", free text, and how much is drawn by hand |
+| `drawings_diagram` | Draw a diagram from `nodes` and `edges` (`direction` `TB` or `LR`): laid out in layers next to what is there, arrows attached |
+| `drawings_draw` | Add shapes, text, lines and arrows at given positions; arrows can attach to elements by id, text or `key` |
+| `drawings_edit` / `drawings_erase` | Change an element's text, colours, position or size; erase elements (their arrows go with them) |
+| `drawings_delete` / `drawings_restore` / `drawings_list_trash` | Move a drawing to the trash, bring it back, or see the trash |
 
 When a call goes wrong, the AI app gets a message that says how to fix it, for example the list of valid column
 names.
@@ -259,8 +273,8 @@ On WSL2, if the window stays white, start it with
 
 | Path | What |
 |---|---|
-| `crates/core` | Models, rules and the SQLite store (all SQL lives here). One Rust module per app module (`board`) |
-| `crates/mcp` | The MCP server: one file of tools per module (`board.rs`) |
+| `crates/core` | Models, rules and the SQLite store (all SQL lives here). One Rust module per app module (`board`, `notes`, `drawings`) |
+| `crates/mcp` | The MCP server: one file of tools per module (`board.rs`, `notes.rs`, `drawings.rs`) |
 | `crates/server` | The sync server: Google sign-in, tokens, push/pull (Axum + PostgreSQL) |
 | `crates/e2e` | End-to-end tests: real clients (core) against the real server |
 | `app/src-tauri` | Thin Tauri shell: commands that call core, account & sync wiring, the change watcher, the updater, `--mcp` |

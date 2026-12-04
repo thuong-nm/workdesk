@@ -59,7 +59,7 @@ describe('note text helpers', () => {
   });
 
   it('the sign-in import question mentions notes', () => {
-    expect(S.account.importDetail({ tasks: 2, notes: 3, columns: 1, types: 0, people: 0 })).toBe('This computer has 2 tasks, 3 notes and 1 column.');
-    expect(S.account.importDetail({ tasks: 0, notes: 1, columns: 0, types: 0, people: 0 })).toBe('This computer has 1 note.');
+    expect(S.account.importDetail({ tasks: 2, notes: 3, drawings: 0, columns: 1, types: 0, people: 0 })).toBe('This computer has 2 tasks, 3 notes and 1 column.');
+    expect(S.account.importDetail({ tasks: 0, notes: 1, drawings: 0, columns: 0, types: 0, people: 0 })).toBe('This computer has 1 note.');
   });
 });
