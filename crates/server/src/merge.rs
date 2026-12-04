@@ -21,10 +21,36 @@ pub type Fields = BTreeMap<String, String>;
 pub const DELETED: &str = "deleted";
 /// Longest device id inside a field stamp, in characters.
 pub const MAX_STAMP_DEVICE_CHARS: usize = 64;
+/// The device id of what the server writes itself: the records it stores at registration and when a member joins,
+/// and its own changes of a record ([`Version::server_set`]).
+pub const SERVER_DEVICE: &str = "server";
+/// The lowest stamp, `000000000000000-00000/server`: the stamp of the records the server stores at registration, and
+/// the one clients give a key they never set. Any real change beats it.
+pub const LOWEST_STAMP: &str = "000000000000000-00000/server";
+/// The last HLC there is.
+const LAST_HLC: &str = "999999999999999-99999";
 
 /// `"<hlc>/<device_id>"`.
 pub fn stamp(hlc: &str, device_id: &str) -> String {
     format!("{hlc}/{device_id}")
+}
+
+/// The HLC right after `hlc`: its counter plus one, or the next millisecond at counter 0 after counter 99999. The
+/// last HLC (and anything that is not an HLC) stays as it is.
+pub fn next_hlc(hlc: &str) -> String {
+    if !is_valid_hlc(hlc) || hlc == LAST_HLC {
+        return hlc.to_string();
+    }
+    let (wall, counter) = (&hlc[..15], &hlc[16..]);
+    let (Ok(wall), Ok(counter)) = (wall.parse::<u64>(), counter.parse::<u32>()) else {
+        return hlc.to_string();
+    };
+    let (wall, counter) = if counter < 99_999 {
+        (wall, counter + 1)
+    } else {
+        (wall + 1, 0)
+    };
+    format!("{wall:015}-{counter:05}")
 }
 
 /// `^\d{15}-\d{5}/` followed by 1–64 characters without NUL.
@@ -79,6 +105,53 @@ impl Version {
         }
         self.fields = complete;
         self
+    }
+
+    /// Makes the next change of this record the server's own: the record's stamp becomes `<the HLC after its
+    /// own>/server`, newer than the record's stamp and so than every field stamp it holds (none is newer than the
+    /// record's). Returns that stamp, for the keys the change sets: they win over every version merged into this
+    /// one, so a client that pushed one of them takes the server's value, and keeps the record clean afterwards (its
+    /// merge ends with the server's record stamp). Only one HLC later, so a purge made after this version still wins.
+    fn server_stamp(&mut self) -> String {
+        self.hlc = next_hlc(&self.hlc);
+        self.device_id = SERVER_DEVICE.to_string();
+        self.stamp()
+    }
+
+    /// The server sets `key` of `data` to `value`, as a change of its own ([`Version::server_stamp`]). A purge stays
+    /// as it is.
+    pub fn server_set(&mut self, key: &str, value: Value) {
+        if self.data.is_none() {
+            return;
+        }
+        let s = self.server_stamp();
+        if let Some(data) = self.data.as_mut() {
+            data.insert(key.to_string(), value);
+        }
+        self.fields.insert(key.to_string(), s);
+    }
+
+    /// The server soft-deletes the record (the envelope's `deleted`), as a change of its own
+    /// ([`Version::server_stamp`]).
+    pub fn server_delete(&mut self) {
+        let s = self.server_stamp();
+        self.deleted = true;
+        self.fields.insert(DELETED.to_string(), s);
+    }
+
+    /// The server adds `key`, which this version lacks, at the record's own stamp: a key the version's writer does not
+    /// know, so the record's stamp is left alone (and a push of that version still won everything it sent). A record
+    /// at or below [`LOWEST_STAMP`] gets the key with a server stamp instead ([`Version::server_set`]), so that it
+    /// beats a client's value at the lowest stamp. A purge stays as it is.
+    pub fn server_add(&mut self, key: &str, value: Value) {
+        if self.stamp().as_str() <= LOWEST_STAMP {
+            return self.server_set(key, value);
+        }
+        let s = self.stamp();
+        if let Some(data) = self.data.as_mut() {
+            data.insert(key.to_string(), value);
+            self.fields.insert(key.to_string(), s);
+        }
     }
 
     /// The stamp of `key`, when this version has the key (`data` holds it, or it is [`DELETED`]).
@@ -399,6 +472,91 @@ mod tests {
         assert_eq!(merge(&later, &purge), later);
         assert!(won_everything(&later, &merge(&purge, &later)));
         assert!(!won_everything(&purge, &merge(&later, &purge)));
+    }
+
+    #[test]
+    fn the_next_hlc() {
+        assert_eq!(next_hlc(&h(5)), "000000000000005-00001");
+        assert_eq!(next_hlc("000000000000005-00041"), "000000000000005-00042");
+        assert_eq!(next_hlc("000000000000005-99999"), "000000000000006-00000");
+        assert_eq!(next_hlc("000000000000000-00000"), "000000000000000-00001");
+        // Nothing after the last one; not an HLC: unchanged.
+        assert_eq!(next_hlc(LAST_HLC), LAST_HLC);
+        assert_eq!(next_hlc("nope"), "nope");
+        for wall in [0_u64, 5, 1_731_340_800_000] {
+            for counter in [0, 1, 99_998, 99_999] {
+                let hlc = format!("{wall:015}-{counter:05}");
+                let next = next_hlc(&hlc);
+                assert!(is_valid_hlc(&next) && next > hlc, "{hlc} → {next}");
+            }
+        }
+        assert_eq!(LOWEST_STAMP, stamp("000000000000000-00000", SERVER_DEVICE));
+    }
+
+    /// What the server changes itself wins: over the pushed version (its field stamp is newer), as the record stamp
+    /// (no field is newer than its record), and on the client, which merges the result into the version it pushed.
+    #[test]
+    fn a_change_of_the_server_wins_over_the_pushed_version() {
+        let pushed = v(
+            20,
+            "dev-z",
+            json!({ "title": "T", "number": 7 }),
+            false,
+            &[("title", 10, "a")],
+        );
+        let mut result = pushed.clone();
+        result.server_set("number", json!(8));
+        let server = stamp(&next_hlc(&h(20)), SERVER_DEVICE);
+        assert_eq!(result.stamp(), server);
+        assert_eq!(result.fields["number"], server);
+        assert_eq!(result.fields["title"], stamp(&h(10), "a"));
+        assert!(result.fields.values().all(|s| *s <= result.stamp()));
+        assert!(!won_everything(&pushed, &result));
+        // Either way round, the merge of the two is the server's result (the pushed version adds nothing).
+        assert_eq!(merge(&result, &pushed), result);
+        assert_eq!(merge(&pushed, &result).data, result.data);
+        assert_eq!(merge(&pushed, &result).stamp(), server);
+        // A later change of the client wins again.
+        let later = v(30, "dev-z", json!({ "number": 9 }), false, &[]);
+        assert_eq!(merge(&result, &later).data.unwrap()["number"], 9);
+
+        // Deleting is a change of `deleted` like any other.
+        let mut gone = pushed.clone();
+        gone.server_delete();
+        assert!(gone.deleted);
+        assert_eq!(gone.fields[DELETED], server);
+        assert!(merge(&gone, &pushed).deleted && merge(&pushed, &gone).deleted);
+        // A purge stays a purge.
+        let mut purge = v(20, "a", Value::Null, true, &[]);
+        purge.server_set("number", json!(1));
+        assert_eq!(purge, v(20, "a", Value::Null, true, &[]));
+    }
+
+    /// A key the server adds to a version that lacks it takes the record's stamp: the push still won everything it
+    /// sent. At the lowest stamp it gets a server stamp, so it beats a client's value at that stamp.
+    #[test]
+    fn a_key_the_server_adds() {
+        let pushed = v(20, "dev-z", json!({ "title": "T" }), false, &[]);
+        let mut result = pushed.clone();
+        result.server_add("number", json!(3));
+        assert_eq!(result.data.as_ref().unwrap()["number"], 3);
+        assert_eq!(result.stamp(), pushed.stamp());
+        assert_eq!(result.fields["number"], pushed.stamp());
+        assert!(won_everything(&pushed, &result));
+
+        let lowest = Version {
+            data: Some(Map::new()),
+            fields: Fields::new(),
+            deleted: false,
+            version: 0,
+            hlc: "000000000000000-00000".into(),
+            device_id: SERVER_DEVICE.into(),
+        }
+        .complete();
+        let mut numbered = lowest.clone();
+        numbered.server_add("number", json!(1));
+        assert!(numbered.fields["number"].as_str() > LOWEST_STAMP);
+        assert_eq!(numbered.stamp(), numbered.fields["number"]);
     }
 
     /// Hand-picked versions of one record (with `data`): merging them in any order, any grouping, and again, gives

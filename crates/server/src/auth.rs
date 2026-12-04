@@ -1,4 +1,5 @@
-//! `/v1/auth/*` except Google: sessions, refresh-token rotation with reuse detection, logout, me.
+//! `/v1/auth/*` except Google: sessions, refresh-token rotation with reuse detection, logout, me. Every answer that
+//! holds the signed-in user ([`UserJson`]: Tokens, `GET /v1/auth/me`, `/v1/me/avatar`) gives its avatar.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -36,6 +37,11 @@ pub struct UserJson {
     pub workspace_id: Uuid,
     /// Milliseconds since the Unix epoch.
     pub created_at: i64,
+    /// The account's avatar, a `data:image/(png|jpeg|webp);base64,…` URL, or `""` for none: the uploaded one, else
+    /// its Google picture ([`crate::avatar`]).
+    pub avatar: String,
+    /// Whether `avatar` is one the account uploaded (`DELETE /v1/me/avatar` goes back to Google's).
+    pub avatar_custom: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +70,10 @@ pub(crate) struct UserRow {
     pub name: String,
     pub workspace_id: Uuid,
     pub created_at: DateTime<Utc>,
+    /// The Google picture as a `data:` URL, `''` = none.
+    pub google_avatar: String,
+    /// The uploaded avatar as a `data:` URL, `''` = none.
+    pub custom_avatar: String,
 }
 
 impl UserRow {
@@ -74,7 +84,18 @@ impl UserRow {
             name: row.try_get("name")?,
             workspace_id: row.try_get("workspace_id")?,
             created_at: row.try_get("created_at")?,
+            google_avatar: row.try_get("google_avatar")?,
+            custom_avatar: row.try_get("custom_avatar")?,
         })
+    }
+
+    /// The avatar shown: the uploaded one, else Google's.
+    pub fn avatar(&self) -> &str {
+        if self.custom_avatar.is_empty() {
+            &self.google_avatar
+        } else {
+            &self.custom_avatar
+        }
     }
 
     pub fn to_json(&self) -> UserJson {
@@ -84,6 +105,8 @@ impl UserRow {
             name: self.name.clone(),
             workspace_id: self.workspace_id,
             created_at: self.created_at.timestamp_millis(),
+            avatar: self.avatar().to_string(),
+            avatar_custom: !self.custom_avatar.is_empty(),
         }
     }
 }
@@ -95,11 +118,12 @@ pub(crate) async fn fetch_user<'e, E>(
 where
     E: Executor<'e, Database = Postgres>,
 {
-    let row =
-        sqlx::query("SELECT id, email, name, workspace_id, created_at FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(executor)
-            .await?;
+    let row = sqlx::query(
+        "SELECT id, email, name, workspace_id, created_at, google_avatar, custom_avatar FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(executor)
+    .await?;
     Ok(row.as_ref().map(UserRow::from_row).transpose()?)
 }
 

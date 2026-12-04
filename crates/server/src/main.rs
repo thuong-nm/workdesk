@@ -11,8 +11,8 @@ use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 use workdesk_server::mail::{Invitation, Locale, Mailer};
 use workdesk_server::{
-    build_app, connect_and_migrate, serve, spawn_maintenance, AppState, Config, MailConfig,
-    PROTOCOL_VERSION,
+    build_app, connect_and_migrate, prepare_data, serve, spawn_maintenance, AppState, Config,
+    MailConfig, PROTOCOL_VERSION,
 };
 
 async fn shutdown_signal() {
@@ -123,14 +123,8 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     tracing::info!("database migrated");
-    // Members who joined before version 4 get their person (once; later members get it when they join).
-    match workdesk_server::projects::backfill_member_people(&pool).await {
-        Ok(0) => {}
-        Ok(stored) => tracing::info!(stored, "member people stored"),
-        Err(err) => {
-            tracing::warn!(error = %err, "cannot store member people; trying again at the next start")
-        }
-    }
+    // Member people, project people, avatars and task numbers in line with this release (idempotent).
+    prepare_data(&pool).await;
 
     let state = AppState::new(config.clone(), pool.clone());
     spawn_maintenance(state.clone());

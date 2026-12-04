@@ -8,7 +8,8 @@
 //! 3. Google redirects to `GET /v1/auth/google/callback`; the server exchanges the code at Google's token endpoint,
 //!    checks the ID token (`iss`, `aud`, `exp`, `nonce`, `email_verified`), finds the user by Google `sub` (or
 //!    creates one; never by email) and redirects the browser to the app with a one-time `code` (2 minutes, single
-//!    use, bound to the app's challenge).
+//!    use, bound to the app's challenge). The account's picture (the optional `picture` claim) is fetched on the side
+//!    ([`crate::avatar::after_google_sign_in`]).
 //! 4. The app posts `{code, code_verifier, device_id, device_name}` to `POST /v1/auth/google/exchange` → Tokens.
 //!
 //! The ID token comes straight from Google's token endpoint over TLS, so its signature is not re-checked
@@ -250,7 +251,13 @@ pub struct GoogleIdentity {
     pub email: String,
     pub email_verified: bool,
     pub name: String,
+    /// The `picture` claim (the account's picture URL), when there is one; fetched after the sign-in
+    /// ([`crate::avatar::after_google_sign_in`]).
+    pub picture: Option<String>,
 }
+
+/// Longest `picture` claim kept, in bytes.
+pub const PICTURE_CLAIM_MAX_BYTES: usize = 2048;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum IdTokenError {
@@ -346,11 +353,17 @@ pub fn parse_id_token(
         .filter(|c| !c.is_control())
         .take(NAME_MAX_CHARS)
         .collect();
+    let picture = claims["picture"]
+        .as_str()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && p.len() <= PICTURE_CLAIM_MAX_BYTES)
+        .map(str::to_string);
     Ok(GoogleIdentity {
         subject,
         email,
         email_verified,
         name,
+        picture,
     })
 }
 
@@ -577,7 +590,15 @@ pub async fn google_callback(
     }
     .await;
     match stored {
-        Ok(_) => app_redirect(&app_uri, &[("code", &one_time_code), ("state", &app_state)]),
+        Ok(user_id) => {
+            // The account's picture is fetched on the side: the sign-in neither waits for it nor fails with it.
+            tokio::spawn(crate::avatar::after_google_sign_in(
+                state.clone(),
+                user_id,
+                identity.picture.clone(),
+            ));
+            app_redirect(&app_uri, &[("code", &one_time_code), ("state", &app_state)])
+        }
         Err(err) => {
             tracing::error!(error = %err, "google sign-in: account lookup failed");
             fail(ERR_PROVIDER)
@@ -728,9 +749,25 @@ mod tests {
                 email: "ada@gmail.com".into(),
                 email_verified: true,
                 name: "Ada Lovelace".into(),
+                picture: None,
             }
         );
         use serde_json::json;
+        // The picture claim is optional; an empty or absurdly long one counts as none.
+        let picture = "https://lh3.googleusercontent.com/a/ACg8ocK=s96-c";
+        assert_eq!(
+            check(json!({"picture": format!(" {picture} ")}), 1_000)
+                .unwrap()
+                .picture
+                .as_deref(),
+            Some(picture)
+        );
+        for none in [json!(""), json!(5), json!("x".repeat(2049))] {
+            assert_eq!(
+                check(json!({"picture": none}), 1_000).unwrap().picture,
+                None
+            );
+        }
         assert_eq!(
             check(json!({"aud": "other"}), 1_000),
             Err(IdTokenError::Claim("aud"))

@@ -45,6 +45,10 @@ pub struct GoogleConfig {
     pub token_url: String,
     /// Accepted ID token issuers (default [`GOOGLE_ISSUERS`]).
     pub issuers: Vec<String>,
+    /// Tests only (not read from the environment): fetch the account pictures from this origin instead of Google's
+    /// picture host, keeping their path, e.g. `http://127.0.0.1:<port>/pictures`. Only a picture URL that passes the
+    /// checks of [`crate::avatar::google_picture_url`] is fetched either way. Default `None`.
+    pub picture_fetch_base: Option<String>,
 }
 
 impl GoogleConfig {
@@ -56,6 +60,7 @@ impl GoogleConfig {
             auth_url: GOOGLE_AUTH_URL.to_string(),
             token_url: GOOGLE_TOKEN_URL.to_string(),
             issuers: GOOGLE_ISSUERS.iter().map(|s| s.to_string()).collect(),
+            picture_fetch_base: None,
         }
     }
 }
@@ -68,6 +73,7 @@ impl fmt::Debug for GoogleConfig {
             .field("auth_url", &self.auth_url)
             .field("token_url", &self.token_url)
             .field("issuers", &self.issuers)
+            .field("picture_fetch_base", &self.picture_fetch_base)
             .finish()
     }
 }
