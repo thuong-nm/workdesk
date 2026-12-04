@@ -70,6 +70,8 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
   // My Board: the badge of the project the task is on (not on the personal board's own tasks).
   const foreign = useBoard((s) => s.allBoards && task.projectId !== s.boardId);
   const project = useProjects((s) => (foreign ? s.projects.find((p) => p.id === task.projectId) : undefined));
+  // A badge that would only repeat the code the task's code starts with is left out (the code says the board).
+  const badge = project && !(!project.icon && project.code && task.code.startsWith(`${project.code}-`));
   const chips = cardChips(task, fields);
   const assignees = useWithAvatars(task.projectId, task.assignees);
   return (
@@ -93,7 +95,7 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
             {task.code && <span className="wd-text-caption shrink-0 tabular-nums text-ink-muted">{task.code}</span>}
             {project && (
               <>
-                <ProjectBadge project={project} />
+                {badge && <ProjectBadge project={project} />}
                 <span className="sr-only">{S.task.onBoard(boardName(project))}</span>
               </>
             )}

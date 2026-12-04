@@ -344,15 +344,17 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
           </div>
 
           <div className="task-sheet-meta flex flex-col gap-4">
-            <p className="wd-text-caption flex flex-wrap items-center gap-x-1 text-ink-muted">
-              <span>
-                {S.task.created} {fmt(task.createdAt)}
-              </span>
-              {task.createdBy && <CreatedBy task={task} />}
-              <span>
-                · {S.task.updated} {fmt(task.updatedAt)}
-              </span>
-            </p>
+            <div className="wd-text-caption flex flex-col gap-half text-ink-muted">
+              <p className="flex flex-wrap items-center gap-x-1">
+                <span>
+                  {S.task.created} {fmt(task.createdAt)}
+                </span>
+                {task.createdBy && <CreatedBy task={task} />}
+              </p>
+              <p>
+                {S.task.updated} {fmt(task.updatedAt)}
+              </p>
+            </div>
 
             <TaskHistory taskId={task.id} />
           </div>

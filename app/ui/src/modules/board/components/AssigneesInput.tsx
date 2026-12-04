@@ -3,6 +3,7 @@ import type { Person } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { Icon } from '@/components/sketch/Icon';
 import { Avatar } from '@/components/ui/Marks';
+import { Select } from '@/components/ui/Field';
 import { useProjects } from '@/stores/projects';
 import { peopleOf, useBoard } from '../store';
 import { useWithAvatars } from '../hooks/useAvatars';
@@ -41,9 +42,9 @@ export function AssigneesInput({ projectId, value, onChange }: { projectId: stri
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           {chipList}
-          <select
+          <Select
             id="task-assignees"
-            className="field min-w-24 flex-1"
+            className="min-w-24 flex-1"
             value=""
             disabled={members.length === 0}
             onChange={(e) => e.target.value && onChange([...ids, e.target.value])}
@@ -54,7 +55,7 @@ export function AssigneesInput({ projectId, value, onChange }: { projectId: stri
                 {p.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <p className="wd-text-caption text-ink-muted">{S.task.membersOnly}</p>
       </div>
