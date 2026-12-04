@@ -854,6 +854,19 @@ impl Profiles {
         Ok(f(&mut store)?)
     }
 
+    /// A setting of this computer rather than of a profile (running in the background, system notifications): kept
+    /// in the local database's `app_settings` whatever profile is active.
+    pub async fn device_setting(&self, key: &str) -> CmdResult<Option<String>> {
+        let _inner = self.inner.lock().await;
+        self.with_local(|s| workdesk_core::settings::get(s, key))
+    }
+
+    /// Stores a [`Self::device_setting`].
+    pub async fn set_device_setting(&self, key: &str, value: &str) -> CmdResult<()> {
+        let _inner = self.inner.lock().await;
+        self.with_local(|s| workdesk_core::settings::set(s, key, value))
+    }
+
     fn device_id(&self, inner: &mut Inner) -> String {
         if let Some(id) = &inner.device_id {
             return id.clone();
