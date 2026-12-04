@@ -2,10 +2,11 @@ import { useMemo } from 'react';
 import { formatMoment } from '@/lib/dates';
 import { S } from '@/lib/strings';
 import { useBoard } from '../store';
+import { Author } from './Author';
 
 /**
  * The task's status history, at the foot of its panel (DECISIONS D94): every move to another column the app recorded,
- * newest first — the columns' names as they were then, and when. Read-only. It shares the timeline the Updates section
+ * newest first — the columns' names as they were then, when, and who moved it (D106). Read-only. It shares the timeline the Updates section
  * loads (column changes are entries of it), so it shows nothing of its own while that loads or fails.
  */
 export function TaskHistory({ taskId }: { taskId: string }) {
@@ -31,9 +32,17 @@ export function TaskHistory({ taskId }: { taskId: string }) {
                 </span>
                 <span className="sr-only">{S.history.moved(m.fromColumn, m.toColumn)}</span>
               </span>
-              <time dateTime={new Date(m.at).toISOString()} className="wd-text-pencil-note shrink-0 text-ink-muted">
-                {formatMoment(m.at)}
-              </time>
+              <span className="wd-text-pencil-note flex shrink-0 flex-col items-end text-ink-muted">
+                <time dateTime={new Date(m.at).toISOString()}>{formatMoment(m.at)}</time>
+                {m.author && (
+                  <span>
+                    <span className="sr-only">{S.history.by(m.author)}</span>
+                    <span aria-hidden>
+                      <Author name={m.author} person={m.authorPerson} />
+                    </span>
+                  </span>
+                )}
+              </span>
             </li>
           ))}
         </ol>

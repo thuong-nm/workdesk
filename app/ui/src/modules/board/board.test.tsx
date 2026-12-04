@@ -142,13 +142,13 @@ describe('board', () => {
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Task details' })).toBeNull());
   });
 
-  it('adds an assignee by typing a new name (saved as names) and moves to the trash', async () => {
+  it('adds an assignee by typing a new name (people kept by id, a new one by name) and moves to the trash', async () => {
     await renderBoard();
     fireEvent.click(screen.getByText('Sửa lỗi tiếng Việt'));
     const panel = await screen.findByRole('complementary', { name: 'Task details' });
     const input = within(panel).getByLabelText('Assignees');
     await userEvent.type(input, 'Trần Bình{Enter}');
-    await waitFor(() => expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { assignees: ['Đặng Thuỳ Trâm', 'Trần Bình'] }));
+    await waitFor(() => expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k1', { assignees: ['p1', 'Trần Bình'] }));
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Move to trash' }));
     await waitFor(() => expect(mockApi.boardDeleteTask).toHaveBeenCalledWith('k1'));

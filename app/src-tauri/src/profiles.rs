@@ -92,6 +92,10 @@ pub struct AccountUser {
     pub id: String,
     pub email: String,
     pub name: String,
+    /// The account's picture (`data:` URL, "" = none; D105).
+    pub avatar: String,
+    /// The picture is one the account uploaded, not its Google picture.
+    pub avatar_custom: bool,
 }
 
 impl From<&User> for AccountUser {
@@ -100,6 +104,8 @@ impl From<&User> for AccountUser {
             id: u.id.clone(),
             email: u.email.clone(),
             name: u.name.clone(),
+            avatar: u.avatar.clone(),
+            avatar_custom: u.avatar_custom,
         }
     }
 }
@@ -726,6 +732,8 @@ impl Profiles {
                         id,
                         email: inner.profile.email.clone().unwrap_or_default(),
                         name: String::new(),
+                        avatar: String::new(),
+                        avatar_custom: false,
                     },
                 };
                 AccountStatus {

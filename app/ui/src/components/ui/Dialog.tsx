@@ -51,12 +51,14 @@ export function useFocusTrap(container: React.RefObject<HTMLElement | null>, onE
 }
 
 /** Modal dialog: scrim, hand-drawn card, title, Escape closes, focus trapped. */
-export function Dialog({ title, onClose, children, footer, className }: {
+export function Dialog({ title, onClose, children, footer, className, wide }: {
   title: ReactNode;
   onClose: () => void;
   children?: ReactNode;
   footer?: ReactNode;
   className?: string;
+  /** Prose width (DESIGN.md → prose) instead of the dialog's, for reading or writing a longer text. */
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -69,7 +71,7 @@ export function Dialog({ title, onClose, children, footer, className }: {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={cn('sketchy w-full max-w-dialog rounded-sketch-2 bg-surface p-5 text-ink', className)}
+        className={cn('sketchy w-full rounded-sketch-2 bg-surface p-5 text-ink', wide ? 'max-w-prose' : 'max-w-dialog', className)}
       >
         <div className="mb-3 flex items-start justify-between gap-3">
           <h2 id={titleId} className="wd-text-section-title">

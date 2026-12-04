@@ -16,17 +16,20 @@ export function TypeBadge({ name, color, className }: { name: string; color: Col
   );
 }
 
-/** Initials in a hand-drawn circle. */
-export function Avatar({ person, className }: { person: Person; className?: string }) {
+/**
+ * A person's picture (a member's account picture, DESIGN.md → Avatar) or, without one, their initials, in a hand-drawn
+ * circle. The picture is the person's own content, so it is shown as it is.
+ */
+export function Avatar({ person, className }: { person: Pick<Person, 'name' | 'avatar'>; className?: string }) {
   return (
     <span
       title={person.name}
       className={cn(
-        'wd-text-initials inline-flex size-avatar shrink-0 items-center justify-center rounded-blob border-thin border-ink bg-surface text-ink',
+        'wd-text-initials inline-flex size-avatar shrink-0 items-center justify-center overflow-hidden rounded-blob border-thin border-ink bg-surface text-ink',
         className,
       )}
     >
-      {initials(person.name)}
+      {person.avatar ? <img src={person.avatar} alt="" className="size-full object-cover" draggable={false} /> : initials(person.name)}
     </span>
   );
 }

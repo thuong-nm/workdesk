@@ -10,6 +10,7 @@ import { FieldRow, Select, TextInput } from '@/components/ui/Field';
 import { Avatar } from '@/components/ui/Marks';
 import { Icon } from '@/components/sketch/Icon';
 import { useDraft } from '../hooks/useDraft';
+import { peopleOf, useBoard } from '../store';
 import { IconPicker } from './IconPicker';
 import { ProjectBadge } from './ProjectBadge';
 
@@ -47,6 +48,9 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
 }
 
 function MainStep({ project, onClose, onStep }: { project: Project; onClose: () => void; onStep: (s: Step) => void }) {
+  // Members' pictures: their people on the project's board (member person ids are the project's own, D105).
+  const people = useBoard((s) => peopleOf(s, project.id));
+  const avatarOf = (m: ProjectMember) => people.find((p) => p.id === m.personId)?.avatar;
   const owner = project.role === 'owner';
   const me = useAccount((s) => s.status?.user?.id ?? null);
   const cancelInvite = useProjects((s) => s.cancelInvite);
@@ -94,7 +98,7 @@ function MainStep({ project, onClose, onStep }: { project: Project; onClose: () 
           <ul className="flex flex-col gap-2">
             {project.members.map((m) => (
               <li key={m.userId} className="flex items-center gap-3">
-                <Avatar person={{ id: m.userId, name: memberName(m) }} />
+                <Avatar person={{ name: memberName(m), avatar: avatarOf(m) }} />
                 <div className="min-w-0 flex-1">
                   <p className="wd-text-body-strong truncate text-ink">{m.userId === me ? S.projects.you(memberName(m)) : memberName(m)}</p>
                   {m.name && <p className="wd-text-caption truncate text-ink-muted">{m.email}</p>}

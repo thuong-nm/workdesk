@@ -5,6 +5,7 @@ import { S } from '@/lib/strings';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/sketch/Icon';
 import { useBoard } from '../store';
+import { Author } from './Author';
 
 /** "Ctrl" or "Cmd" in hints. */
 const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
@@ -211,7 +212,12 @@ function UpdateEntry({ update }: { update: TaskUpdate }) {
           >
             <p className="wd-text-pencil-note text-ink-muted">
               <time dateTime={new Date(update.at).toISOString()}>{formatMoment(update.at)}</time>
-              {update.author && <> · {update.author}</>}
+              {update.author && (
+                <>
+                  {' · '}
+                  <Author name={update.author} person={update.authorPerson} />
+                </>
+              )}
             </p>
             <p className="wd-text-body whitespace-pre-wrap break-words text-ink">{update.text}</p>
           </div>

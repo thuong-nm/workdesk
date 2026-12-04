@@ -174,6 +174,7 @@ describe('status history', () => {
     at,
     text: `Moved from “${from}” to “${to}”.`,
     author: '',
+    authorPerson: '',
     createdAt: at,
     updatedAt: at,
     kind: 'move' as const,

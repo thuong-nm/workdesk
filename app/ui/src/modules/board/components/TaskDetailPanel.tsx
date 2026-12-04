@@ -10,6 +10,7 @@ import { isDeveloper, useProjects } from '@/stores/projects';
 import { Button } from '@/components/ui/Button';
 import { Select, TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
+import { Avatar } from '@/components/ui/Marks';
 import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
 import { sourcesOf, typesOf, useBoard } from '../store';
@@ -19,7 +20,10 @@ import { TaskUpdates } from './TaskUpdates';
 import { DateInput } from './DateInput';
 import { PropertyRow, TaskProperties } from './TaskProperties';
 import { useDraft } from '../hooks/useDraft';
+import { useAvatar } from '../hooks/useAvatars';
 import { MoveToProjectDialog } from './MoveToProjectDialog';
+import { SourceDetailDialog } from './SourceDetailDialog';
+import { useAutosave } from '../hooks/useAutosave';
 
 const fmt = (ms: number) => new Date(ms).toLocaleString(dateLocale());
 
@@ -43,9 +47,11 @@ interface Sheet {
 }
 
 /**
- * Right-side panel: the title, then every property as a "label | value" row (built-in ones, then the board's custom
- * fields), the description and the updates; Move to project and Move to trash stay at its foot. Autosave on blur. Escape or a press outside it closes it (a
- * press on a card opens that card instead); picking another task slides the old sheet out, then the new one in.
+ * Right-side panel: the task's code (click to copy, D103) and title, then every property as a "label | value" row
+ * (built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D108), the
+ * source detail behind a button (D104) and the updates; who created it and its status history with who moved it (D106);
+ * Move to project and Move to trash stay at its foot. Escape or a press outside it closes it (a press on a card opens
+ * that card instead); picking another task slides the old sheet out, then the new one in.
  */
 export function TaskDetailPanel() {
   const selectedId = useBoard((s) => s.selectedId);
@@ -179,11 +185,18 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   const developer = useProjects((s) => isDeveloper(s, board ?? undefined));
   const canMove = signedIn && otherBoards && !developer;
   const [moving, setMoving] = useState(false);
+  const [sourceDetail, setSourceDetail] = useState(false);
   const title = useDraft(task.title);
   const source = useDraft(task.source);
   const save = (patch: TaskPatch) => void updateTask(task.id, patch);
   const saveDate = (patch: TaskPatch) => updateTask(task.id, patch);
   const url = asUrl(source.draft);
+  const description = useAutosave(task.description, (text) => save({ description: text }));
+  const copyCode = () =>
+    navigator.clipboard
+      .writeText(task.code)
+      .then(() => toast({ title: S.task.codeCopied(task.code) }))
+      .catch((e) => toast({ title: S.task.copyFailed, description: errorMessage(e), variant: 'error' }));
 
   const blurOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') e.currentTarget.blur();
@@ -194,6 +207,17 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
       <div className="task-sheet min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1">
         <div className="task-sheet-grid">
           <div className="task-sheet-title">
+            {task.code && (
+              <button
+                type="button"
+                className="wd-text-caption btn-quiet -ml-2 min-h-6 px-2 py-0 tabular-nums text-ink-muted"
+                title={S.task.copyCode(task.code)}
+                aria-label={S.task.copyCode(task.code)}
+                onClick={copyCode}
+              >
+                {task.code}
+              </button>
+            )}
             <TextInput
               id="task-title"
               aria-label={S.task.title}
@@ -296,19 +320,38 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
                 {S.task.description}
               </p>
               <MarkdownEditor
+                id="task-description"
+                variant="page"
                 label={S.task.description}
                 value={task.description}
                 placeholder={S.task.descriptionEmpty}
-                onSave={(description) => save({ description })}
+                hint={S.task.descriptionHint}
+                onChange={description.change}
+                onSave={description.saveNow}
+                onBlur={description.flush}
+                className="-mx-4"
               />
+            </div>
+
+            <div>
+              <Button onClick={() => setSourceDetail(true)}>
+                <Icon name="link" className="size-4" />
+                {task.sourceDetail ? S.task.showSourceDetail : S.task.addSourceDetail}
+              </Button>
             </div>
 
             <TaskUpdates taskId={task.id} />
           </div>
 
           <div className="task-sheet-meta flex flex-col gap-4">
-            <p className="wd-text-caption text-ink-muted">
-              {S.task.created} {fmt(task.createdAt)} · {S.task.updated} {fmt(task.updatedAt)}
+            <p className="wd-text-caption flex flex-wrap items-center gap-x-1 text-ink-muted">
+              <span>
+                {S.task.created} {fmt(task.createdAt)}
+              </span>
+              {task.createdBy && <CreatedBy task={task} />}
+              <span>
+                · {S.task.updated} {fmt(task.updatedAt)}
+              </span>
             </p>
 
             <TaskHistory taskId={task.id} />
@@ -333,6 +376,18 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
         )}
       </div>
       {moving && <MoveToProjectDialog task={task} onClose={() => setMoving(false)} />}
+      {sourceDetail && <SourceDetailDialog task={task} onClose={() => setSourceDetail(false)} />}
     </>
+  );
+}
+
+/** "by Ada" with Ada's picture, when the task's creator is known (D106). */
+function CreatedBy({ task }: { task: Task }) {
+  const avatar = useAvatar(task.projectId, task.createdByPerson);
+  return (
+    <span className="inline-flex items-center gap-1">
+      {S.task.createdBy(task.createdBy)}
+      {avatar && <Avatar person={{ name: task.createdBy, avatar }} className="size-4" />}
+    </span>
   );
 }

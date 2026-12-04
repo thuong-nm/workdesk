@@ -906,7 +906,9 @@ async fn a_first_sign_in_without_local_data_switches_at_once() {
         Some(AccountUser {
             id: ADA.into(),
             email: "ada@example.com".into(),
-            name: "Ada".into()
+            name: "Ada".into(),
+            avatar: String::new(),
+            avatar_custom: false,
         })
     );
     assert_eq!(status.profile, ProfileKind::Account);

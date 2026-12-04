@@ -114,7 +114,7 @@ export function resetMockApi() {
     boardListTaskUpdates: async (task: string) => clone(fx.taskUpdates).filter((u) => u.taskId === task),
     boardAddTaskUpdate: async (task: string, text: string, at?: number): Promise<TaskUpdate> => {
       const t = Date.now();
-      return { id: `u-new${++updateSeq}`, taskId: task, at: at ?? t, text, author: '', createdAt: t, updatedAt: t, kind: '', fromColumn: '', toColumn: '' };
+      return { id: `u-new${++updateSeq}`, taskId: task, at: at ?? t, text, author: '', authorPerson: '', createdAt: t, updatedAt: t, kind: '', fromColumn: '', toColumn: '' };
     },
     boardUpdateTaskUpdate: async (update: string, changes: { at?: number; text?: string }) => {
       const u = clone(fx.taskUpdates).find((x) => x.id === update);
@@ -184,6 +184,8 @@ export function resetMockApi() {
     accountCancelSignIn: async () => null,
     accountFinishSignIn: async () => clone(fx.signedIn),
     accountSignOut: async () => clone(fx.signedOut),
+    accountSetAvatar: async (avatar: string) => ({ ...clone(fx.signedIn), user: { ...clone(fx.user), avatar, avatarCustom: true } }),
+    accountRemoveAvatar: async () => clone(fx.signedIn),
     syncStatus: async () => clone(fx.syncDisabled),
     syncNow: async () => null,
     onProfileChanged: async (handler: () => void) => {
@@ -261,6 +263,7 @@ export function resetMockApi() {
     'search', 'settingsGet', 'settingsSet', 'appInfo', 'updateSupport', 'updateCheck',
     'updateDownload', 'updateInstall', 'onDataChanged', 'openUrl',
     'accountStatus', 'accountProviders', 'accountSignInGoogle', 'accountCancelSignIn', 'accountFinishSignIn', 'accountSignOut',
+    'accountSetAvatar', 'accountRemoveAvatar',
     'syncStatus', 'syncNow', 'onProfileChanged', 'onSyncStatus',
     'boardMoveTaskToProject', 'projectsList', 'projectsCurrent', 'projectsSetCurrent', 'projectsCreate', 'projectsRename', 'projectsUpdate',
     'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',

@@ -32,6 +32,10 @@ export interface TaskType {
 export interface Person {
   id: string;
   name: string;
+  /** `boardListPeople` only: the person's picture, a `data:image/…` URL (a member's account picture; DECISIONS D105). */
+  avatar?: string;
+  /** `boardListPeople` only: a member of the project, so tasks can be given to them (D107). Never set on the personal board. */
+  member?: boolean;
 }
 /** A task's priority, most urgent first; null = none. */
 export type Priority = 'urgent' | 'high' | 'medium' | 'low';
@@ -49,6 +53,16 @@ export interface Task {
   source: string;
   /** Markdown. */
   description: string;
+  /** Markdown: the task as its source has it (a ticket's text…); "" = none (D104). */
+  sourceDetail: string;
+  /** Its number on its board; null until it has one (D103). */
+  number: number | null;
+  /** Its code: the board's code and number, `WEB-00011`, or `#00011` on a board without a code; "" without a number. */
+  code: string;
+  /** Who created it (a name); "" = unknown (D106). */
+  createdBy: string;
+  /** That person's id on the board (a project member's person); "" = none. */
+  createdByPerson: string;
   assignees: Person[];
   sortKey: string;
   /** Calendar date `YYYY-MM-DD` (no time, no zone); null = not set. */
@@ -74,6 +88,8 @@ export interface NewTask {
   taskType?: string;
   source?: string;
   description?: string;
+  /** Markdown (D104). */
+  sourceDetail?: string;
   assignees?: string[];
   position?: Position;
   /** `YYYY-MM-DD`; missing or "" = not set. */
@@ -89,7 +105,9 @@ export interface TaskPatch {
   taskType?: string;
   source?: string;
   description?: string;
-  /** Replaces the list; names (new names create people). */
+  /** Markdown; "" clears it (D104). */
+  sourceDetail?: string;
+  /** Replaces the list; names or ids. On the personal board new names create people; on a project, members only (D107). */
   assignees?: string[];
   /** `YYYY-MM-DD`; "" clears it. */
   startDate?: string;
@@ -145,8 +163,11 @@ export interface TaskUpdate {
   at: number;
   /** Plain text, at most 10 000 characters. */
   text: string;
-  /** Who wrote it (the signed-in account's name); may be "". Filled in by Rust, never sent by the UI. */
+  /** Who wrote it, or moved the task for a column change (the signed-in account's name, "Claude"…); may be "". Filled
+   *  in by Rust, never sent by the UI. */
   author: string;
+  /** The author's person id on the board (a project member's person; D106); "" = none. */
+  authorPerson: string;
   createdAt: number;
   updatedAt: number;
   /** `'move'`: a column change the app recorded (read-only; DECISIONS D94); `''`: an update someone wrote. */
@@ -249,6 +270,10 @@ export interface AccountUser {
   id: string;
   email: string;
   name: string;
+  /** The account's picture, a `data:image/…` URL: one it uploaded, else its Google picture; "" = none (D105). */
+  avatar: string;
+  /** `avatar` is one the account uploaded (not its Google picture). */
+  avatarCustom: boolean;
 }
 export interface AccountStatus {
   signedIn: boolean;
@@ -668,6 +693,10 @@ export const api = {
   accountFinishSignIn: (importLocal: boolean) => call<AccountStatus>('account_finish_sign_in', { importLocal }),
   /** Signs out (works offline); the app goes back to the local profile. */
   accountSignOut: () => call<AccountStatus>('account_sign_out'),
+  /** Uploads the signed-in account's picture (a `data:image/(png|jpeg|webp)` URL of at most 32 KB; D105). */
+  accountSetAvatar: (avatar: string) => call<AccountStatus>('account_set_avatar', { avatar }),
+  /** Back to the account's Google picture (D105). */
+  accountRemoveAvatar: () => call<AccountStatus>('account_remove_avatar'),
   syncStatus: () => call<SyncStatus>('sync_status'),
   /** Starts a sync; progress arrives as `workdesk://sync-status`. */
   syncNow: () => call<null>('sync_now'),

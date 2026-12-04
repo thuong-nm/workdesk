@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { SignInResult, SyncStatus } from '@/lib/api';
 
 vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
+// jsdom has no canvas: the picture is "resized" to a fixed data URL.
+vi.mock('@/lib/avatarImage', () => ({ avatarFromFile: vi.fn(async () => 'data:image/webp;base64,UklGRg==') }));
 const { mockApi, resetMockApi } = await import('@/test/mockApi');
 const fx = await import('@/test/fixtures');
 const { useAccount } = await import('@/stores/account');
@@ -176,5 +178,27 @@ describe('Settings → Account, signed in', () => {
     expect(await findGoogleButton()).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('tram@example.com')).toBeNull();
+  });
+});
+
+describe('Settings → Account, the picture (D105)', () => {
+  it('uploads a picture and syncs it', async () => {
+    mockApi.accountStatus.mockResolvedValue(fx.signedIn);
+    render(<AccountSection />);
+    const upload = await screen.findByRole('button', { name: 'Upload a picture…' });
+    expect(screen.queryByRole('button', { name: 'Use my Google picture' })).toBeNull();
+    expect(upload).toBeEnabled();
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'me.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(mockApi.accountSetAvatar).toHaveBeenCalledWith('data:image/webp;base64,UklGRg=='));
+    await waitFor(() => expect(mockApi.syncNow).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: 'Use my Google picture' })).toBeInTheDocument();
+  });
+
+  it('goes back to the Google picture', async () => {
+    mockApi.accountStatus.mockResolvedValue({ ...fx.signedIn, user: { ...fx.user, avatar: 'data:image/webp;base64,UklGRg==', avatarCustom: true } });
+    render(<AccountSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use my Google picture' }));
+    await waitFor(() => expect(mockApi.accountRemoveAvatar).toHaveBeenCalled());
   });
 });

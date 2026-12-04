@@ -79,10 +79,21 @@ let people: Person[] = [
   { id: 'p3', name: 'Claude' },
 ];
 
-interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assignees' | 'projectId'> {
+interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assignees' | 'projectId' | 'code'> {
   assigneeIds: string[];
 }
 let rows: Row[] = [];
+let trash: Row[] = [];
+/** Pictures of the mock accounts (tiny PNGs), as the server keeps them (DECISIONS D105). */
+const AVATARS: Record<string, string> = {
+  u1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAb0lEQVR42u3VsRGAMAxDUU1CzRBMxHQMwQBZgz4DhB4sK7lQoTvX/3UyrnP/9GDAgIG/ANu6RDcBIHXFSIBaDuUGAbHODUypE8OAAQMEuEemqx6NEvjA6fVo+JAuqF5Xgecgi/VXAwMPoOs9GEiBBpZZ3sc80KQzAAAAAElFTkSuQmCC',
+  u2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAbUlEQVR42u3VsRGAMAxDUU2SmhkZhCHYgEXSs0nowbKSC1V05/q/TsZ+1l8PBgwYWAUoZYtuAkDqipEA93UoNwiIdW5gSp0YBgwYIMAzMl31aJTAB06vR8OHdEH1ugq8B1msfxoYeABd78FACjRgl0dgMZbaSAAAAABJRU5ErkJggg==',
+  u9: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAb0lEQVR42u3VsRGAMAxDUY3DEAzGONSUTJEJGCMzhB4sK7lQoTvX/3Uyzmv/9GDAgIG/ANu6RDcBIHXFSIBaDuUGAbHODUypE8OAAQMEuEemqx6NEvjA6fVo+JAuqF5Xgecgi/VXAwMPoOs9GEiBBviZJ2GzlkvYAAAAAElFTkSuQmCC',
+};
+/** A project's tasks are being seeded (their creator is a member's person, D106). */
+let seedingProject = false;
+/** The next number on the current board (D103): one above the highest, trashed tasks included. */
+const nextNumber = () => Math.max(0, ...rows.map((r) => r.number ?? 0), ...trash.map((r) => r.number ?? 0)) + 1;
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 /** A calendar day `days` from today, "YYYY-MM-DD" (local). */
@@ -96,6 +107,8 @@ interface Extra {
   dueDate?: string;
   priority?: Priority;
   values?: Record<string, FieldValue>;
+  /** Markdown: the task as its source has it (D104). */
+  sourceDetail?: string;
   /** Created / updated that long ago. */
   ago?: number;
 }
@@ -104,9 +117,11 @@ const add = (title: string, col: string, typeId: string | null, source: string, 
     id: id('task'), title, columnId: col, typeId, source, description: x.description ?? '', assigneeIds, sortKey: '',
     startDate: x.startDate ?? null, dueDate: x.dueDate ?? null, priority: x.priority ?? null, values: x.values ?? {},
     createdAt: now() - (x.ago ?? 0) - DAY, updatedAt: now() - (x.ago ?? 0), deleted: false,
+    number: nextNumber(), sourceDetail: x.sourceDetail ?? '', createdBy: 'Đặng Thuỳ Trâm', createdByPerson: seedingProject ? 'person-u1' : '',
   });
 
 add('Sửa lỗi hiển thị tiếng Việt trong ô tìm kiếm', 'c1', 't1', 'https://github.com/example/workdesk/issues/12', ['p1'], {
+  sourceDetail: '## Issue #12: Search ignores Vietnamese accents\n\n**Reported by** chị Lan · **Labels** `bug`, `i18n`\n\nTyping *Huế* in the search box finds nothing, while *Hue* finds the task.\n\n### Steps\n1. Create a task titled “Họp ở Huế”.\n2. Search for “Huế” typed with Unikey (NFD).\n\n### Expected\nThe task is found.',
   priority: 'urgent', startDate: dayFromToday(-2), dueDate: dayFromToday(3), ago: 20 * MIN,
   values: { f1: 'o1', f2: 3, f3: ['o4', 'o5'], f4: true, f5: 'https://unicode.org/reports/tr15/' }, description: '## Mô tả\nKhi gõ **"Đặng Thuỳ Trâm ưỡn ẹo ở Huế"** thì kết quả không khớp.\n\n- [x] Tái hiện lỗi\n- [ ] Viết test\n- [ ] Sửa `normalize()`\n\nXem thêm https://unicode.org/reports/tr15/' });
 add('Viết tài liệu cài đặt MCP', 'c1', 't4', 'Họp tuần', ['p3'], { dueDate: dayFromToday(9), priority: 'medium', ago: 3 * DAY });
@@ -249,9 +264,9 @@ const findUpdate = (key: string) => {
   if (!u) throw err('not_found', 'No update with that id.');
   return u;
 };
-const addUpdate = (taskId: string, text: string, at: number, author = '', move?: { from: string; to: string }): UpdateRow => {
+const addUpdate = (taskId: string, text: string, at: number, author = '', move?: { from: string; to: string }, authorPerson = ''): UpdateRow => {
   const u: UpdateRow = {
-    id: id('upd'), taskId, at, text, author, createdAt: now(), updatedAt: now(), deleted: false,
+    id: id('upd'), taskId, at, text, author, authorPerson, createdAt: now(), updatedAt: now(), deleted: false,
     kind: move ? 'move' : '', fromColumn: move?.from ?? '', toColumn: move?.to ?? '',
   };
   taskUpdates.push(u);
@@ -263,16 +278,21 @@ const checkWritten = (u: UpdateRow) => {
     throw err('invalid', `That entry records a column change (from "${u.fromColumn}" to "${u.toColumn}"); the app keeps those as they are. Add an update to say more.`);
   }
 };
-/** A column change on a task's timeline (as core's `record_move`). */
-const recordMove = (taskId: string, from: string, to: string, at = now()) =>
-  addUpdate(taskId, `Moved from “${from}” to “${to}”.`, at, '', { from, to });
+/** Who acts (as core's `actor`, D106): the signed-in account, with its member's person on a project. */
+const actor = (): [string, string] => {
+  const user = account.user;
+  if (!user) return ['', ''];
+  return [user.name || user.email, projectOf(currentBoard) ? `person-${user.id}` : ''];
+};
+/** A column change on a task's timeline (as core's `record_move`), by whoever moved it. */
+const recordMove = (taskId: string, from: string, to: string, at = now(), by: [string, string] = actor()) =>
+  addUpdate(taskId, `Moved from “${from}” to “${to}”.`, at, by[0], { from, to }, by[1]);
 addUpdate(rows[0].id, 'Tái hiện được lỗi trên Windows với bộ gõ Unikey (NFD).', now() - 26 * 60 * MIN, 'Đặng Thuỳ Trâm');
 addUpdate(rows[0].id, 'Đã gửi bản sửa thử cho An kiểm tra.\nCòn thiếu test cho chuỗi có dấu kép.', now() - 3 * 60 * MIN, 'Đặng Thuỳ Trâm');
 addUpdate(rows[0].id, 'Called the customer: the bug only shows in the search box, not in titles.', now() - 2 * DAY);
-recordMove(rows[0].id, 'Inprocess', 'Waiting confirm', now() - 3 * DAY);
-recordMove(rows[0].id, 'Waiting confirm', 'Pending', now() - 30 * 60 * MIN);
+recordMove(rows[0].id, 'Inprocess', 'Waiting confirm', now() - 3 * DAY, ['Đặng Thuỳ Trâm', '']);
+recordMove(rows[0].id, 'Waiting confirm', 'Pending', now() - 30 * 60 * MIN, ['Claude', '']);
 
-let trash: Row[] = [];
 const settings = new Map<string, string>();
 /** When each trashed task went to the trash (`TrashedTask.trashedAt`), by task id, on every board. */
 const trashedAt = new Map<string, number>();
@@ -375,16 +395,28 @@ const checkBody = (body: string) => {
   if (new TextEncoder().encode(body).length > NOTE_LIMIT) throw err('invalid', 'A note can hold up to 1 MB of text. Split it into smaller notes.');
 };
 
+/** A task's code (D103): the board's code and its number, `WEB-00011`, or `#00011` on a board without a code. */
+const codeOf = (r: Row) => {
+  if (r.number === null) return '';
+  const n = String(r.number).padStart(5, '0');
+  const code = projectOf(currentBoard)?.code;
+  return code ? `${code}-${n}` : `#${n}`;
+};
 const view = (r: Row): Task => {
   const t = types.find((x) => x.id === r.typeId);
   const { assigneeIds, ...rest } = r;
   return {
     ...rest,
+    code: codeOf(r),
     projectId: currentBoard,
     columnName: columns.find((c) => c.id === r.columnId)?.name ?? '',
     typeName: t?.name ?? null,
     typeColor: t?.color ?? null,
-    assignees: assigneeIds.map((pid) => people.find((p) => p.id === pid)!).filter(Boolean),
+    // Assignees carry no picture (the people list does, D105).
+    assignees: assigneeIds
+      .map((pid) => people.find((p) => p.id === pid))
+      .filter((p): p is Person => !!p)
+      .map(({ id: pid, name }) => ({ id: pid, name })),
     values: liveValues(r),
   };
 };
@@ -392,9 +424,27 @@ const colView = (c: Omit<Column, 'taskCount'>): Column => ({ ...c, taskCount: ro
 const err = (code: string, message: string) => ({ code, message });
 const findCol = (key: string) => columns.find((c) => c.id === key || c.name.toLowerCase() === key.toLowerCase());
 const findType = (key: string) => types.find((t) => t.id === key || t.name.toLowerCase() === key.toLowerCase());
-const personIds = (names: string[]) =>
+/**
+ * People by name or id; on the personal board unknown names create people. On a project only its members can be named,
+ * plus `keep` (a task's current assignees), and nobody is created (as core, D107).
+ */
+const personIds = (names: string[], keep: string[] = []) =>
   names.map((n) => {
     let p = people.find((x) => x.id === n || x.name.toLowerCase() === n.toLowerCase());
+    const project = projectOf(currentBoard);
+    if (project) {
+      const members = project.members.map((m) => m.personId);
+      const allowed = (x: Person) => members.includes(x.id) || keep.includes(x.id);
+      p = people.find((x) => allowed(x) && (x.id === n || x.name.toLowerCase() === n.toLowerCase()));
+      if (!p) {
+        const names = people.filter((x) => members.includes(x.id)).map((x) => x.name);
+        throw err(
+          'invalid',
+          `Tasks on “${project.name}” go to its members, and “${n}” isn't one. ${names.length ? `Its members: ${names.join(', ')}.` : 'It has no other members yet.'} To add someone, invite them in the project's Settings… first.`,
+        );
+      }
+      return p.id;
+    }
     if (!p) people.push((p = { id: id('p'), name: n }));
     return p.id;
   });
@@ -465,7 +515,7 @@ function handleAccount(cmd: string, a: Args): unknown {
     case 'account_sign_in_google':
       return new Promise<SignInResult>((resolve, reject) => {
         account.serverUrl = a.serverUrl;
-        const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+        const user = meUser();
         const timer = setTimeout(() => {
           signInWait = null;
           if (!account.known && (rows.length > 0 || notes.length > 0)) {
@@ -491,11 +541,29 @@ function handleAccount(cmd: string, a: Args): unknown {
       return null;
     case 'account_finish_sign_in':
       account.known = true;
-      switchProfile({ id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' });
+      switchProfile(meUser());
       return accountStatus();
     case 'account_sign_out':
       switchProfile(null);
       return accountStatus();
+    case 'account_set_avatar':
+    case 'account_remove_avatar': {
+      if (!account.user) throw err('invalid', 'Sign in to change your picture.');
+      if (cmd === 'account_set_avatar') {
+        if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(String(a.avatar))) throw err('invalid', 'That picture is not a PNG, JPEG or WebP image.');
+        if (String(a.avatar).length > 32 * 1024) throw err('invalid', 'That picture is too large (32 KB at most). Pick a smaller one.');
+        myAvatar.custom = String(a.avatar);
+      } else {
+        myAvatar.custom = '';
+      }
+      account.user = meUser();
+      // Members see it on the projects' boards after the next sync.
+      afterSync(() => {
+        syncMemberPeople();
+        void emit(DATA_CHANGED_EVENT);
+      }, 700);
+      return accountStatus();
+    }
     case 'sync_status':
       return syncStatus();
     case 'sync_now':
@@ -525,7 +593,26 @@ interface BoardData {
   taskUpdates: UpdateRow[];
 }
 const PERSONAL = 'w-me';
-const ME: AccountUser = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+const ME: AccountUser = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm', avatar: AVATARS.u1, avatarCustom: false };
+/** The signed-in account's own picture: one it uploaded, else its Google picture (D105). */
+const myAvatar = { custom: '', google: AVATARS.u1 };
+/** The signed-in account as the app sees it. */
+const meUser = (): AccountUser => ({ ...ME, avatar: avatarOfUser(ME.id), avatarCustom: !!myAvatar.custom });
+const avatarOfUser = (userId: string) => (userId === ME.id ? myAvatar.custom || myAvatar.google : (AVATARS[userId] ?? ''));
+/** The project `boardId` is, if it is one. */
+const projectOf = (boardId: string) => projects.find((p) => p.id === boardId);
+/** Every project's members have their person on its board, with their account's picture (as the server, D105/D107). */
+function syncMemberPeople() {
+  for (const p of projects) {
+    const b = boards.get(p.id);
+    if (!b) continue;
+    for (const m of p.members) {
+      const person = b.people.find((x) => x.id === m.personId);
+      if (person) person.avatar = avatarOfUser(m.userId);
+      else b.people.push({ id: m.personId, name: m.name, avatar: avatarOfUser(m.userId) });
+    }
+  }
+}
 const HA = { userId: 'u9', name: 'Phạm Thu Hà', email: 'ha@example.com' };
 const AN = { userId: 'u2', name: 'Nguyễn Văn An', email: 'an@example.com' };
 const boards = new Map<string, BoardData>([[PERSONAL, { columns, rows, trash, types, people, fields, taskUpdates }]]);
@@ -560,10 +647,13 @@ function newBoard(boardId: string, seed?: () => void): BoardData {
     taskUpdates: [],
   };
   boards.set(boardId, b);
+  syncMemberPeople();
   if (seed) {
     const back = currentBoard;
     showBoard(boardId);
+    seedingProject = !!projectOf(boardId);
     seed();
+    seedingProject = false;
     showBoard(back);
   }
   return b;
@@ -712,14 +802,28 @@ function moveTaskToProject(taskKey: string, projectKey: string, fromKey?: string
     if (!t) types.push((t = { id: id('t'), name: type.name, color: type.color, sortKey: String(types.length) }));
     typeId = t.id;
   }
-  const copy: Row = { ...r, id: id('task'), columnId: col.id, typeId, assigneeIds: personIds(names), values: {}, deleted: false };
+  // A project keeps the assignees who are its members (D107).
+  const assigneeIds = names.flatMap((n) => {
+    try {
+      return personIds([n]);
+    } catch {
+      return [];
+    }
+  });
+  const members = projectOf(currentBoard)?.members.map((m) => m.personId);
+  const copy: Row = {
+    ...r, id: id('task'), columnId: col.id, typeId, assigneeIds, values: {}, deleted: false, number: nextNumber(),
+    createdByPerson: members?.includes(r.createdByPerson) ? r.createdByPerson : '',
+  };
   for (const [fid, v] of values) {
     const f = from.fields.find((x) => x.id === fid);
     const g = f && fields.find((x) => !x.deleted && x.kind === f.kind && x.name.toLowerCase() === f.name.toLowerCase());
     if (f && g) copy.values[g.id] = v;
   }
   place(rows, copy, { kind: 'top' }, (x) => x.columnId === col.id);
-  updates.forEach((u) => addUpdate(copy.id, u.text, u.at, u.author, u.kind === 'move' ? { from: u.fromColumn, to: u.toColumn } : undefined));
+  updates.forEach((u) =>
+    addUpdate(copy.id, u.text, u.at, u.author, u.kind === 'move' ? { from: u.fromColumn, to: u.toColumn } : undefined, members?.includes(u.authorPerson) ? u.authorPerson : ''),
+  );
   const result = view(copy);
   showBoard(back);
   // The original goes to this board's trash.
@@ -991,6 +1095,7 @@ function handle(cmd: string, a: Args): unknown {
         id: id('task'), title: input.title.trim(), columnId: col.id, typeId: input.taskType ? (findType(input.taskType)?.id ?? null) : null,
         source: input.source ?? '', description: input.description ?? '', assigneeIds: personIds(input.assignees ?? []),
         sortKey: '', startDate, dueDate, priority: checkPriority(input.priority), values: {}, createdAt: now(), updatedAt: now(), deleted: false,
+        number: nextNumber(), sourceDetail: input.sourceDetail?.trim() ? input.sourceDetail : '', createdBy: actor()[0], createdByPerson: actor()[1],
       };
       place(rows, r, input.position ?? { kind: 'top' }, (x) => x.columnId === col.id);
       return view(r);
@@ -1011,7 +1116,8 @@ function handle(cmd: string, a: Args): unknown {
       if (p.taskType !== undefined) r.typeId = p.taskType ? (findType(p.taskType)?.id ?? null) : null;
       if (p.source !== undefined) r.source = p.source;
       if (p.description !== undefined) r.description = p.description;
-      if (p.assignees) r.assigneeIds = personIds(p.assignees);
+      if (p.sourceDetail !== undefined) r.sourceDetail = p.sourceDetail.trim() ? p.sourceDetail : '';
+      if (p.assignees) r.assigneeIds = personIds(p.assignees, r.assigneeIds);
       r.updatedAt = now();
       return view(r);
     }
@@ -1170,8 +1276,10 @@ function handle(cmd: string, a: Args): unknown {
       types.splice(types.indexOf(t), 1);
       return affected.length;
     }
-    case 'board_list_people':
-      return people;
+    case 'board_list_people': {
+      const members = projectOf(currentBoard)?.members.map((m) => m.personId);
+      return people.map((p) => (members ? { ...p, member: members.includes(p.id) } : p));
+    }
     case 'board_list_sources':
       return [...new Set(rows.map((r) => r.source).filter(Boolean))];
     case 'board_list_fields':
@@ -1243,7 +1351,8 @@ function handle(cmd: string, a: Args): unknown {
       if (!r) throw err('not_found', 'No task with that id.');
       const text = checkUpdateText(a.text);
       const at = a.at === undefined || a.at === null ? now() : checkAt(a.at);
-      return updateView(addUpdate(r.id, text, at, account.user?.name ?? ''));
+      const [author, authorPerson] = actor();
+      return updateView(addUpdate(r.id, text, at, author, undefined, authorPerson));
     }
     case 'board_update_task_update': {
       const u = findUpdate(a.update);

@@ -35,6 +35,8 @@ interface AccountState {
   /** Resolves true once signed out. */
   signOut: () => Promise<boolean>;
   syncNow: () => Promise<void>;
+  /** Uploads a picture (`data:` URL), or with `null` goes back to the Google picture (D105). Resolves true when done. */
+  setAvatar: (avatar: string | null) => Promise<boolean>;
 }
 
 // Latest-wins counters: a slow answer never overwrites a newer one (or an event).
@@ -141,6 +143,18 @@ export const useAccount = create<AccountState>((set, get) => {
         return true;
       } catch (e) {
         toastError(S.account.signOutFailed, e);
+        return false;
+      }
+    },
+
+    setAvatar: async (avatar) => {
+      try {
+        setStatus(avatar ? await api.accountSetAvatar(avatar) : await api.accountRemoveAvatar());
+        // Members see it once it has synced.
+        void get().syncNow();
+        return true;
+      } catch (e) {
+        toastError(S.account.pictureFailed, e);
         return false;
       }
     },

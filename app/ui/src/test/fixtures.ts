@@ -20,6 +20,9 @@ const base = {
   // The personal board of the signed-in account (the local profile's tasks never name their board).
   projectId: 'w-me',
   description: '',
+  sourceDetail: '',
+  createdBy: '',
+  createdByPerson: '',
   sortKey: 'a',
   startDate: null,
   dueDate: null,
@@ -70,6 +73,8 @@ export const tasks: Task[] = [
   {
     ...base,
     id: 'k1',
+    number: 1,
+    code: '#00001',
     title: 'Sửa lỗi tiếng Việt',
     columnId: 'c1',
     columnName: 'Pending',
@@ -83,6 +88,8 @@ export const tasks: Task[] = [
   {
     ...base,
     id: 'k2',
+    number: 2,
+    code: '#00002',
     title: 'Viết tài liệu',
     columnId: 'c1',
     columnName: 'Pending',
@@ -95,6 +102,8 @@ export const tasks: Task[] = [
   {
     ...base,
     id: 'k3',
+    number: 3,
+    code: '#00003',
     title: 'Kéo thả thẻ',
     columnId: 'c2',
     columnName: 'Inprocess',
@@ -119,6 +128,7 @@ export const taskUpdates: TaskUpdate[] = [
     kind: '',
     fromColumn: '',
     toColumn: '',
+    authorPerson: '',
   },
   {
     id: 'u1',
@@ -131,6 +141,7 @@ export const taskUpdates: TaskUpdate[] = [
     kind: '',
     fromColumn: '',
     toColumn: '',
+    authorPerson: '',
   },
 ];
 
@@ -145,7 +156,7 @@ export const SERVER = 'https://workdesk.thuongnm.info.vn';
 
 export const signedOut: AccountStatus = { signedIn: false, user: null, serverUrl: SERVER, profile: 'local', rememberSignIn: true };
 
-export const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm' };
+export const user = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm', avatar: '', avatarCustom: false };
 
 export const signedIn: AccountStatus = { signedIn: true, user, serverUrl: SERVER, profile: 'account', rememberSignIn: true };
 

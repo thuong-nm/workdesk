@@ -6,7 +6,9 @@ import { useAccount } from '@/stores/account';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { FieldRow, TextInput, useFieldId } from '@/components/ui/Field';
-import { StatusDot } from '@/components/ui/Marks';
+import { Avatar, StatusDot } from '@/components/ui/Marks';
+import { avatarFromFile } from '@/lib/avatarImage';
+import { toastError } from '@/stores/toasts';
 import { Icon } from '@/components/sketch/Icon';
 import { ErrorState, LoadingState } from '@/components/states/States';
 import { SettingsRow } from './Row';
@@ -175,7 +177,67 @@ function SignedOut({ status }: { status: AccountStatus }) {
   );
 }
 
-/** Signed in: who, sync state in words, Sync now, Sign out (with a confirmation). */
+/**
+ * The account's picture (D105): its Google picture, or one it uploads (cropped to a square, 96×96); shown on its tasks
+ * in every project. Uploading or going back to the Google picture saves at once and syncs.
+ */
+function PictureRow({ user }: { user: NonNullable<AccountStatus['user']> }) {
+  const setAvatar = useAccount((s) => s.setAvatar);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (avatar: string | null) => {
+    setBusy(true);
+    await setAvatar(avatar);
+    setBusy(false);
+  };
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    let avatar: string;
+    try {
+      avatar = await avatarFromFile(file);
+    } catch {
+      toastError(S.account.pictureFailed, { message: S.account.pictureNotImage });
+      return;
+    }
+    await run(avatar);
+  };
+  return (
+    <SettingsRow
+      title={S.account.picture}
+      detail={
+        <span className="flex items-center gap-3">
+          <Avatar person={{ name: user.name || user.email, avatar: user.avatar }} className="size-12" />
+          <span>{S.account.pictureHint}</span>
+        </span>
+      }
+    >
+      <div className="flex flex-col items-end gap-2">
+        <input
+          ref={input}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            void pick(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+        <Button disabled={busy} onClick={() => input.current?.click()}>
+          {S.account.uploadPicture}
+        </Button>
+        {user.avatarCustom && (
+          <Button variant="quiet" disabled={busy} onClick={() => void run(null)}>
+            {S.account.useGooglePicture}
+          </Button>
+        )}
+      </div>
+    </SettingsRow>
+  );
+}
+
+/** Signed in: who, their picture, sync state in words, Sync now, Sign out (with a confirmation). */
 function SignedIn({ status }: { status: AccountStatus }) {
   const sync = useAccount((s) => s.sync);
   const phase = useAccount((s) => s.phase);
@@ -210,6 +272,7 @@ function SignedIn({ status }: { status: AccountStatus }) {
       >
         <Button onClick={() => setConfirming(true)}>{S.account.signOut}</Button>
       </SettingsRow>
+      {user && <PictureRow user={user} />}
       <SettingsRow
         title={S.account.sync}
         detail={
