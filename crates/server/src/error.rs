@@ -24,6 +24,9 @@ pub enum ApiError {
     /// 401 `token_reused` — an already-rotated refresh token was presented; the session is now revoked.
     #[error("refresh token reused")]
     TokenReused,
+    /// 401 `invalid_credentials` — the admin page's sign-in: wrong username or password ([`crate::admin`]).
+    #[error("invalid credentials")]
+    InvalidCredentials,
     /// 403 `forbidden` — a project action only the project's owner may take.
     #[error("forbidden")]
     Forbidden,
@@ -68,9 +71,10 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             ApiError::Validation(_) => StatusCode::BAD_REQUEST,
-            ApiError::Unauthorized | ApiError::InvalidToken | ApiError::TokenReused => {
-                StatusCode::UNAUTHORIZED
-            }
+            ApiError::Unauthorized
+            | ApiError::InvalidToken
+            | ApiError::TokenReused
+            | ApiError::InvalidCredentials => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden => StatusCode::FORBIDDEN,
             ApiError::NotFound | ApiError::Missing(_) => StatusCode::NOT_FOUND,
             ApiError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
@@ -88,6 +92,7 @@ impl ApiError {
             ApiError::Unauthorized => "unauthorized",
             ApiError::InvalidToken => "invalid_token",
             ApiError::TokenReused => "token_reused",
+            ApiError::InvalidCredentials => "invalid_credentials",
             ApiError::Forbidden => "forbidden",
             ApiError::NotFound | ApiError::Missing(_) => "not_found",
             ApiError::MethodNotAllowed => "method_not_allowed",
@@ -114,6 +119,7 @@ impl ApiError {
                 "This session was signed out because its refresh token was used twice. Sign in again."
                     .into()
             }
+            ApiError::InvalidCredentials => "Wrong username or password.".into(),
             ApiError::Forbidden => "Only the project's owner can do this.".into(),
             ApiError::NotFound => "Not found.".into(),
             ApiError::Missing(sentence) | ApiError::Conflict(sentence) => (*sentence).into(),

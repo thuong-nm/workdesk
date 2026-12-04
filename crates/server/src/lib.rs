@@ -12,6 +12,8 @@
 //! | `POST /v1/sync/push`, `GET /v1/sync/pull` | Bearer; last writer wins per field ([`sync`], [`merge`]); `?workspace=` for a project |
 //! | `GET`/`POST /v1/projects`, `DELETE /v1/projects/{id}`, `…/invites`, `…/invites/{email}`, `…/join`, `…/decline`, `…/members/{user_id}` (`DELETE`; `PATCH` since version 4) | Bearer, version 3; shared workspaces and roles ([`projects`]) |
 //! | `GET`/`HEAD /healthz` | `200 {"status":"ok","protocol":4}` / `503 {"status":"unavailable",…}` |
+//! | `POST /v1/admin/login`, `…/logout`, `…/password`, `GET /v1/admin/me`, `…/overview`, `…/users` | the admin page's API: a session cookie, not versioned, not part of the sync protocol ([`admin`]) |
+//! | `POST /v1/stats/event` | the website's anonymous counts, always `204`, not versioned ([`stats`]) |
 //!
 //! Every response carries `Workdesk-Protocol: 4`; version-3 requests are still served (no roles but owner and
 //! `editor`; a developer's version-3 request for its project gets `426`), and so are version-2 requests (the personal
@@ -33,7 +35,15 @@
 //! | `SMTP_USERNAME`, `SMTP_PASSWORD` | Both or neither. The password is used verbatim (spaces included) and never logged. |
 //! | `SMTP_FROM` | **Required with `SMTP_HOST`.** The sender, e.g. `Workdesk <noreply@example.com>`. Replies go to the inviter. Check the settings with `workdesk-server --send-test-email <address> [en\|vi\|zh]`. |
 //! | `TRUST_PROXY` | `true` behind a reverse proxy: the client IP of the rate limits is then the right-most `X-Forwarded-For` entry, else `X-Real-IP` (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header X-Real-IP $remote_addr;`). Default `false` (the socket peer). |
+//! | `STATS_GITHUB_REPO` | `owner/name` of the GitHub repository whose release downloads the admin page shows, default `thuong-nm/workdesk`; `none` turns it off. |
 //! | `RUST_LOG` | Log filter, default `info,sqlx=warn`. Logs show method, path (never the query string) and status; tokens, codes and secrets are never logged. |
+//!
+//! # Admin page
+//!
+//! `workdesk-server --set-admin-password <username>` creates an account of the admin page (`/admin` on the
+//! website), or sets a new password for an existing one and signs it out everywhere. It reads the password from its
+//! standard input and needs only `DATABASE_URL` (it runs the migrations first). `scripts/create-admin.sh` runs it
+//! on the host over SSH.
 //!
 //! # Embedding (what the binary does)
 //!
@@ -54,6 +64,7 @@
 //! fake Google. This crate's tests enable the feature through a self dev-dependency; another crate's tests add
 //! `workdesk-server = { path = "…", features = ["test-support"] }` to their dev-dependencies.
 
+pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -66,6 +77,7 @@ pub mod projects;
 pub mod protocol;
 pub mod security;
 pub mod state;
+pub mod stats;
 pub mod sync;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -130,11 +142,21 @@ pub fn build_app(state: AppState) -> Router {
             delete(projects::remove_member).patch(projects::set_role),
         )
         .route_layer(axum::middleware::from_fn(projects::require_version));
+    let admin = Router::new()
+        .route("/login", post(admin::login))
+        .route("/logout", post(admin::logout))
+        .route("/password", post(admin::change_password))
+        .route("/me", get(admin::me))
+        .route("/overview", get(admin::overview))
+        .route("/users", get(admin::users))
+        .layer(axum::middleware::map_response(admin::no_store));
 
     Router::new()
         .nest("/v1/auth", auth)
         .nest("/v1/sync", sync)
         .merge(projects)
+        .nest("/v1/admin", admin)
+        .route("/v1/stats/event", post(stats::event))
         .route("/healthz", get(web::healthz))
         .fallback(web::not_found)
         .with_state(state)
@@ -248,9 +270,12 @@ pub fn spawn_maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// Deletes sign-in flows and refresh tokens a day after they expired, revokes sessions without a live refresh token
-/// and deletes sessions revoked more than 30 days ago.
+/// Deletes sign-in flows and refresh tokens a day after they expired, revokes sessions without a live refresh token,
+/// deletes sessions revoked more than 30 days ago and expired sessions of the admin page.
 pub async fn purge_expired(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM admin_sessions WHERE expires_at < now()")
+        .execute(pool)
+        .await?;
     sqlx::query("DELETE FROM oauth_flows WHERE expires_at < now() - interval '1 day'")
         .execute(pool)
         .await?;

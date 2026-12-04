@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+use crate::admin::GithubCache;
 use crate::config::Config;
 use crate::mail::Mailer;
 use crate::security::{JwtKeys, RateLimiters};
+use crate::stats::Visitors;
 
 /// Cheap to clone; everything is behind `Arc`s.
 #[derive(Clone)]
@@ -20,6 +22,10 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Invitation emails (`SMTP_*`); `None` = the server sends no email.
     pub mailer: Option<Arc<Mailer>>,
+    /// Today's website visitors, told apart in memory only ([`crate::stats`]).
+    pub visitors: Arc<Visitors>,
+    /// Release download counts for the admin page ([`crate::admin`]).
+    pub github: Arc<GithubCache>,
 }
 
 impl AppState {
@@ -55,6 +61,8 @@ impl AppState {
             pool,
             http,
             mailer,
+            visitors: Arc::new(Visitors::default()),
+            github: Arc::new(GithubCache::default()),
         }
     }
 }

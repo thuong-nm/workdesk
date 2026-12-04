@@ -115,6 +115,8 @@ pub enum Limited {
     GoogleCallback,
     GoogleExchange,
     Refresh,
+    AdminLogin,
+    StatsEvent,
 }
 
 /// Keyed GCRA limiters: `n` requests per minute per client IP, bursts of up to `n`.
@@ -123,6 +125,8 @@ pub struct RateLimiters {
     google_callback: Limiter,
     google_exchange: Limiter,
     refresh: Limiter,
+    admin_login: Limiter,
+    stats_event: Limiter,
 }
 
 fn per_minute(n: u32) -> Limiter {
@@ -138,6 +142,8 @@ impl RateLimiters {
             google_callback: per_minute(limits.google_callback),
             google_exchange: per_minute(limits.google_exchange),
             refresh: per_minute(limits.refresh),
+            admin_login: per_minute(limits.admin_login),
+            stats_event: per_minute(limits.stats_event),
         })
     }
 
@@ -147,6 +153,8 @@ impl RateLimiters {
             Limited::GoogleCallback => &self.google_callback,
             Limited::GoogleExchange => &self.google_exchange,
             Limited::Refresh => &self.refresh,
+            Limited::AdminLogin => &self.admin_login,
+            Limited::StatsEvent => &self.stats_event,
         }
     }
 
@@ -172,6 +180,8 @@ impl RateLimiters {
             &self.google_callback,
             &self.google_exchange,
             &self.refresh,
+            &self.admin_login,
+            &self.stats_event,
         ] {
             limiter.retain_recent();
             limiter.shrink_to_fit();

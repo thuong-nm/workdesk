@@ -3,12 +3,17 @@
 //!
 //! `workdesk-server --send-test-email <address> [en|vi|zh]` instead sends one sample invitation email with the
 //! `SMTP_*` settings and exits: 0 when the SMTP server accepted it.
+//!
+//! `workdesk-server --set-admin-password <username>` creates an account of the admin page, or sets a new password
+//! for it (signing it out everywhere), with the password read from standard input, and exits. It needs only
+//! `DATABASE_URL`.
 
 use std::time::Duration;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
+use workdesk_server::admin::{self, SetPassword};
 use workdesk_server::mail::{Invitation, Locale, Mailer};
 use workdesk_server::{
     build_app, connect_and_migrate, serve, spawn_maintenance, AppState, Config, MailConfig,
@@ -77,6 +82,46 @@ async fn send_test_email(to: &str, locale: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--set-admin-password <username>`: the password is the first line of standard input (never an argument, so it
+/// stays out of the process list and shell history).
+async fn set_admin_password(username: &str) -> anyhow::Result<()> {
+    use std::io::{BufRead, IsTerminal};
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        eprintln!(
+            "Type the new password and press Enter (it is shown as you type; scripts/create-admin.sh hides it):"
+        );
+    }
+    let mut line = String::new();
+    stdin
+        .lock()
+        .read_line(&mut line)
+        .context("cannot read the password from standard input")?;
+    let password = line.strip_suffix('\n').unwrap_or(&line);
+    let password = password.strip_suffix('\r').unwrap_or(password);
+    let database_url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .context("DATABASE_URL is required")?;
+    let pool = connect_and_migrate(&database_url, 2)
+        .await
+        .context("cannot open the database")?;
+    let result = admin::set_password(&pool, username, password).await;
+    pool.close().await;
+    match result {
+        Ok(SetPassword::Created) => println!(
+            "admin account {} created",
+            username.trim().to_ascii_lowercase()
+        ),
+        Ok(SetPassword::Changed) => println!(
+            "new password for admin account {}; its sessions were signed out",
+            username.trim().to_ascii_lowercase()
+        ),
+        Err(err) => anyhow::bail!("{}", err.message()),
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let filter =
@@ -93,6 +138,14 @@ async fn main() -> anyhow::Result<()> {
             anyhow::bail!("usage: workdesk-server --send-test-email <address> [en|vi|zh]");
         };
         return send_test_email(to, args.get(2).map(String::as_str)).await;
+    }
+    if args.first().map(String::as_str) == Some("--set-admin-password") {
+        let (Some(username), None) = (args.get(1), args.get(2)) else {
+            anyhow::bail!(
+                "usage: workdesk-server --set-admin-password <username>   (the password is read from standard input)"
+            );
+        };
+        return set_admin_password(username).await;
     }
 
     let config = Config::from_env().context("invalid configuration")?;
