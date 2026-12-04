@@ -29,7 +29,7 @@ fn the_local_summary_says_whether_there_is_anything_to_copy() {
     );
     assert_eq!(
         serde_json::to_value(s).unwrap(),
-        serde_json::json!({"tasks": 0, "columns": 5, "types": 4, "people": 0, "notes": 0})
+        serde_json::json!({"tasks": 0, "columns": 5, "types": 4, "people": 0, "notes": 0, "drawings": 0})
     );
 
     // Colours alone don't count; names do.

@@ -51,7 +51,8 @@ pub(crate) struct ApplyStats {
     pub purged_ids: PurgedIds,
 }
 
-/// Ids of the tasks, notes, task updates, custom fields and their values whose purge record (`data: null`) the apply step applied or ignored. A
+/// Ids of the tasks, notes, task updates, custom fields, their values, drawings and drawing elements whose purge record
+/// (`data: null`) the apply step applied or ignored. A
 /// purge of a row that doesn't exist here leaves no trace in the database, so this is what keeps the copy of the local
 /// profile, which runs right after the first complete pull, from bringing such a row back (`docs/sync-protocol.md` →
 /// Copying local data into an account).
@@ -62,6 +63,8 @@ pub(crate) struct PurgedIds {
     pub updates: HashSet<String>,
     pub fields: HashSet<String>,
     pub values: HashSet<String>,
+    pub drawings: HashSet<String>,
+    pub elements: HashSet<String>,
 }
 
 impl PurgedIds {
@@ -73,6 +76,8 @@ impl PurgedIds {
             "board_task_updates" => Some(&mut self.updates),
             "board_fields" => Some(&mut self.fields),
             "board_field_values" => Some(&mut self.values),
+            "drawings" => Some(&mut self.drawings),
+            "drawing_elements" => Some(&mut self.elements),
             _ => None,
         }
     }
@@ -89,6 +94,9 @@ pub(crate) struct PushStats {
     /// Records of a workspace the account may not write (nothing changed here).
     pub refused: usize,
 }
+
+/// The entities that belong to the personal workspace only: a record of them in a project is dropped.
+const PERSONAL_ONLY: [&str; 3] = ["notes", "drawings", "drawing_elements"];
 
 fn static_table(entity: &str) -> Option<&'static str> {
     SYNCED_TABLES.iter().copied().find(|t| *t == entity)
@@ -545,8 +553,8 @@ fn check_target(
 
 /// A record of the workspace `ws` needs what it points at to be here, in `ws` (a row of another workspace counts as
 /// missing): a task its column and (when set) its type; an update its task; a field value its task and its field, and
-/// the deterministic id of that pair (so a task has one value per field). `purged`: rows whose purge record the
-/// current apply has seen.
+/// the deterministic id of that pair (so a task has one value per field); a drawing element its drawing. `purged`:
+/// rows whose purge record the current apply has seen.
 fn check_refs(
     conn: &Connection,
     spec: &EntitySpec,
@@ -573,6 +581,10 @@ fn check_refs(
             (Refs::Missing, _) | (_, Refs::Missing) => Refs::Missing,
             _ => Refs::Ok,
         });
+    }
+    if spec.table == "drawing_elements" {
+        let drawing = codec::text_field(spec, data, "drawing_id").unwrap_or_default();
+        return check_target(conn, "drawings", &drawing, ws, &purged.drawings);
     }
     if spec.table != "board_tasks" {
         return Ok(Refs::Ok);
@@ -730,7 +742,9 @@ fn merge_one(
             "dropping a record of a workspace this database does not hold");
         return Ok(Outcome::Skipped);
     }
-    if (spec.table == "workspaces" && rec.id != ws) || (spec.table == "notes" && ws != personal) {
+    if (spec.table == "workspaces" && rec.id != ws)
+        || (PERSONAL_ONLY.contains(&spec.table) && ws != personal)
+    {
         return Ok(Outcome::Skipped);
     }
     if row_workspace(conn, spec.table, &rec.id)?.is_some_and(|local| local != ws) {

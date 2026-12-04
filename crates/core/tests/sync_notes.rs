@@ -56,7 +56,10 @@ async fn notes_travel_between_devices() {
     let mut b = device(&server);
     a.sync().await;
     b.sync().await;
-    assert_eq!(a.state("pull_protocol").as_deref(), Some("4"));
+    assert_eq!(
+        a.state("pull_protocol").as_deref(),
+        Some(workdesk_core::sync::PROTOCOL_VERSION.to_string().as_str())
+    );
 
     // Create on A, with a pinned one.
     let n = notes::create_note(&mut a.app, note("Trip to Huế", "# Day 1\n- train\n")).unwrap();
@@ -272,7 +275,10 @@ async fn a_cursor_from_protocol_1_is_pulled_again_without_conflicts() {
     assert_eq!(dirty(&b), 0, "nothing to push");
     assert_eq!(sync::pending_changes(&b.app).unwrap(), 0);
     assert_eq!(b.inbox(), 0);
-    assert_eq!(b.state("pull_protocol").as_deref(), Some("4"));
+    assert_eq!(
+        b.state("pull_protocol").as_deref(),
+        Some(workdesk_core::sync::PROTOCOL_VERSION.to_string().as_str())
+    );
     assert_eq!(notes::get_note(&b.app, &kept.id).unwrap(), kept);
     assert!(notes::get_note(&b.app, &trashed.id).unwrap().deleted);
     assert!(notes::get_note(&b.app, &purged.id).is_err());
@@ -305,7 +311,10 @@ async fn an_interrupted_re_pull_resumes_from_its_new_cursor() {
     assert_eq!(err.code(), "offline");
     let cursor: i64 = b.state("last_pulled_seq").unwrap().parse().unwrap();
     assert!(cursor > 0 && cursor < server.seq(), "{cursor}");
-    assert_eq!(b.state("pull_protocol").as_deref(), Some("4"));
+    assert_eq!(
+        b.state("pull_protocol").as_deref(),
+        Some(workdesk_core::sync::PROTOCOL_VERSION.to_string().as_str())
+    );
     assert_eq!(b.inbox(), 3, "the first page is staged");
 
     server.state().fail_pulls_after = None;

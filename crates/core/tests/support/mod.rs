@@ -277,9 +277,12 @@ impl FakeServer {
                     "records[{i}].id must be its workspace id."
                 )));
             }
-            if r.entity == "notes" && st.projects.contains_key(&r.workspace_id) {
+            if ["notes", "drawings", "drawing_elements"].contains(&r.entity.as_str())
+                && st.projects.contains_key(&r.workspace_id)
+            {
                 return Err(validation(format!(
-                    "records[{i}].entity: notes belong to the personal workspace."
+                    "records[{i}].entity: {} belong to the personal workspace.",
+                    r.entity
                 )));
             }
             if !Hlc::is_valid(&r.hlc) {

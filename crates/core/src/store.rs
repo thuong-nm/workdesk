@@ -37,6 +37,7 @@ pub const MIGRATION_SOURCES: &[&str] = &[
     include_str!("../migrations/0005_projects.sql"),
     include_str!("../migrations/0006_project_code_icon_priority.sql"),
     include_str!("../migrations/0007_task_update_moves.sql"),
+    include_str!("../migrations/0008_drawings.sql"),
 ];
 
 /// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
@@ -367,7 +368,7 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations().validate().unwrap();
-        assert_eq!(MIGRATION_SOURCES.len(), 7);
+        assert_eq!(MIGRATION_SOURCES.len(), 8);
     }
 
     #[test]

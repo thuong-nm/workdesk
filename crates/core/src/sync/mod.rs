@@ -46,16 +46,16 @@ pub use wire::{
 /// Protocol version this client speaks (`Workdesk-Protocol` header, `docs/sync-protocol.md` → Versioning). Version 2
 /// added the `notes` entity; version 3 projects (`GET /pull?workspace=`) and the per-field merge (record `fields`,
 /// push outcomes `merged` and `refused`); version 4 project roles (managers and developers: `hidden` pull records, the
-/// refusals `forbidden` and `not_visible`, member people). A pull cursor built with an older version is pulled again
-/// from the start once (see [`state::PULL_PROTOCOL`]).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// refusals `forbidden` and `not_visible`, member people); version 5 the `drawings` and `drawing_elements` entities. A
+/// pull cursor built with an older version is pulled again from the start once (see [`state::PULL_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Maximum records per push request and per pull page.
 pub const BATCH_SIZE: usize = 500;
 
 /// Tables synced with the server, in dependency order (a record only references entities listed before it). The
 /// wire `entity` name is the table name.
-pub const SYNCED_TABLES: [&str; 9] = [
+pub const SYNCED_TABLES: [&str; 11] = [
     "workspaces",
     "people",
     "board_columns",
@@ -66,6 +66,9 @@ pub const SYNCED_TABLES: [&str; 9] = [
     "board_task_updates",
     "board_fields",
     "board_field_values",
+    // Since protocol 5 (personal workspace only).
+    "drawings",
+    "drawing_elements",
 ];
 
 /// Tables whose rows travel inside a synced entity: `board_task_assignees` is the `assignees` list of its task.

@@ -1,11 +1,12 @@
 //! Workdesk core: models, business rules and the SQLite store.
 //!
 //! The desktop app (Tauri commands) and the MCP server both call into this crate; no other crate writes SQL.
-//! Each app module lives in its own Rust module (`board`, `notes`; others later) and shares the [`Store`], the
+//! Each app module lives in its own Rust module (`board`, `notes`, `drawings`) and shares the [`Store`], the
 //! [`search`] entry point and the common column conventions described in `migrations/`.
 
 pub mod account;
 pub mod board;
+pub mod drawings;
 mod error;
 pub mod notes;
 pub mod packaged;

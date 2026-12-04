@@ -55,7 +55,7 @@ const fn f(name: &'static str, kind: Kind) -> Field {
 /// A missing sort key becomes a valid one (an empty key would break later moves in that list).
 const DEFAULT_SORT_KEY: &str = "V";
 
-static SPECS: [EntitySpec; 9] = [
+static SPECS: [EntitySpec; 11] = [
     EntitySpec {
         table: "workspaces",
         has_workspace_column: false,
@@ -183,6 +183,38 @@ static SPECS: [EntitySpec; 9] = [
             f("task_id", Kind::Text("")),
             f("field_id", Kind::Text("")),
             f("value", Kind::OptJson),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
+    },
+    // A drawing (protocol 5, personal workspace only).
+    EntitySpec {
+        table: "drawings",
+        has_workspace_column: true,
+        fields: &[
+            f("title", Kind::Text("")),
+            // 0 / 1.
+            f("pinned", Kind::Int),
+            f("created_at", Kind::Int),
+            f("updated_at", Kind::Int),
+        ],
+        assignees: false,
+    },
+    // One element of a drawing (protocol 5); each property a key of its own, merged per field (D104).
+    EntitySpec {
+        table: "drawing_elements",
+        has_workspace_column: true,
+        fields: &[
+            f("drawing_id", Kind::Text("")),
+            f("kind", Kind::Text("")),
+            f("shape", Kind::Text("")),
+            f("sort_key", Kind::Text(DEFAULT_SORT_KEY)),
+            f("group_id", Kind::Text("")),
+            f("geometry", Kind::Json("{}")),
+            f("style", Kind::Json("{}")),
+            f("text", Kind::Text("")),
+            f("binding", Kind::Json("{}")),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
         ],

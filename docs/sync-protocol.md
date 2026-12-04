@@ -4,8 +4,8 @@ Contract between the sync server (`crates/server`) and the desktop client (`crat
 `crates/core::sync`). Both sides follow this document exactly; change it first when the protocol changes. The second
 half (*Client rules*) is binding for `crates/core` and the app even though it is not on the wire.
 
-- **Protocol version: 4.** The client sends `Workdesk-Protocol: 4` on every `/v1/*` request; the server answers with
-  its own version in the same header and still serves versions 3 and 2. See [Versioning](#versioning).
+- **Protocol version: 5.** The client sends `Workdesk-Protocol: 5` on every `/v1/*` request; the server answers with
+  its own version in the same header and still serves versions 4, 3 and 2. See [Versioning](#versioning).
 - Base URL: `<server>/v1` (default server `https://workdesk.thuongnm.info.vn`; local development
   `http://127.0.0.1:8790`). JSON bodies, UTF-8.
 - **Wire field names are `snake_case`** (the Tauri ↔ UI models are camelCase; see `docs/ipc.md`).
@@ -49,6 +49,7 @@ version behind it.
 | 2 | Entity notes (Workdesk 0.1.1). A version-1 client is served without it. |
 | 3 | [Projects](#projects-v1projects-bearer) (shared boards, `GET /pull?workspace=`) and [per-field merge](#fields-and-conflicts) (record `fields`, push outcomes `merged` and `refused`); task start and due dates; entities `board_task_updates`, `board_fields` and `board_field_values` (task timelines and custom fields). A version-2 client sees its personal workspace only and is merged as described in [Version-2 requests](#version-2-requests). Version 1 is no longer served (`426`). |
 | 4 | [Roles](#roles) (Workdesk 1.3): `manager` (was `editor`) and `developer`, who pulls only the tasks assigned to it (other records come `hidden`) and is refused other changes (`refused` reasons `forbidden` and `not_visible`); [member people](#member-people); an invitation's `role`, its [email](#invitation-emails) (`locale`, `emailed`) and `PATCH /v1/projects/{id}/members/{user_id}`. No new entity. A version-3 client sees `editor` for both roles and is served as before, except that a developer's version-3 request for its project is `426`. |
+| 5 | Entities `drawings` and `drawing_elements` (Workdesk 1.4, the Drawings module), personal workspace only. A version-4 client is served without them. |
 
 ## Errors
 
@@ -278,6 +279,8 @@ records of entities listed before it), with the protocol version that introduced
 | 7 | `board_task_updates` | 3 | `task_id` (a `board_tasks` id of the same workspace), `at` (when it happened: milliseconds since the Unix epoch, UTC), `text`, `author` (a display name, or `""`), `created_at`, `updated_at`; since Workdesk 1.2 also `kind` (`""` = an update someone wrote, `"move"` = a column change the app recorded), `from_column` and `to_column` (a column change: the columns' names as they were then; `""` otherwise) |
 | 8 | `board_fields` | 3 | `name`, `kind` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox` or `url`; never changed after creation), `options` (for `select` / `multi_select`: an array of `{ "id", "name", "color" }`, else `[]`), `show_on_card` (integer 0/1), `sort_key`, `created_at`, `updated_at` |
 | 9 | `board_field_values` | 3 | `task_id`, `field_id` (a `board_fields` id of the same workspace), `value` (see below), `created_at`, `updated_at` |
+| 10 | `drawings` | 5 | `title`, `pinned` (integer 0/1), `created_at`, `updated_at` |
+| 11 | `drawing_elements` | 5 | `drawing_id` (a `drawings` id of the same workspace), `kind` (`stroke`, `shape`, `connector` or `text`; never changed after creation), `shape` (a shape's outline or a stroke's tool, `""` otherwise), `sort_key`, `group_id` (`""` = none), `geometry`, `style` and `binding` (JSON objects, see below), `text`, `created_at`, `updated_at` |
 
 - A task's **updates** (its timeline) are records of their own, not a list inside the task: two members adding an
   update at the same time both keep theirs, and editing one update never touches the others.
@@ -317,6 +320,19 @@ records of entities listed before it), with the protocol version that introduced
   `board_task_updates` record with `kind` `"move"`, `from_column` and `to_column`, author `""` and the text
   `Moved from “A” to “B”.`, so a client that does not know the keys shows it as a plain update. Clients that know them
   show it apart (the task's status history) and never edit or delete it on its own; it goes with its task.
+- **Drawings** (protocol 5, DECISIONS D103–D110) belong to the personal workspace only, like `notes`. Each element
+  of a drawing is a record of its own and its properties are separate keys, so a move made on one device
+  (`geometry`) and a text edit made on another (`text`) are both kept. `geometry` is `{"x","y","w","h","angle"}` for
+  shapes and text, `{"points": [[x, y, pressure], …]}` for strokes and connectors; `style` holds palette roles
+  (`stroke`: `ink`, `pencil`, `blue`, `green`, `red`, `orange`; `fill`: a highlighter role or `none`) and properties
+  the app owns (width, dash, sloppiness, font, seed …); `binding` is `{}` except on connectors:
+  `{"from": end, "to": end, "route": "straight" | "elbow"}`, an end being `{"element": id, "side": …}` or
+  `{"point": [x, y]}` — the path is computed when drawn, never stored. An element's id is made by the client that
+  creates it (UUID v4). Erasing an element sets `deleted` (an undo clears it); purging a drawing purges its elements
+  in the same transaction, each a purge record of its own, and a client that applies a pulled purge of a drawing
+  removes its elements without pushing anything. An element record whose drawing is missing waits in the inbox like
+  a task update whose task is missing. Client limits (checked before storing, never at push time): `geometry` at
+  most 128 KiB of JSON, `style` and `binding` 4 KiB, `text` 10 000 characters.
 - `board_task_assignees` is **not** an entity: a task's assignees travel inside the task's `data` as an ordered
   list of `people` ids and win or lose together with the task.
 - Never synced: `app_settings`, `sync_state`, `sync_purged`, `sync_inbox`.
@@ -350,8 +366,8 @@ The server treats `data` as an opaque JSON object: it only checks that it is an 
 by key (top level only, see [Fields and conflicts](#fields-and-conflicts)); a value that is itself an object or
 array is one field. JSONB cannot hold U+0000: clients send NUL characters inside strings as U+FFFD and the server
 replaces any that remain. NUL in an envelope field is `400 validation`. For entity `workspaces` the `id` must equal
-the record's `workspace_id`. Entity `notes` belongs to the personal workspace only: a `notes` record with a project's
-`workspace_id` is `400 validation` (`records[i].entity`).
+the record's `workspace_id`. Entities `notes`, `drawings` and `drawing_elements` belong to the personal workspace
+only: such a record with a project's `workspace_id` is `400 validation` (`records[i].entity`).
 
 `fields` is sent by version-3 clients and returned to version-3 requests only: a version-2 request never sends it
 and never receives it.
@@ -560,9 +576,11 @@ All files live in the **data folder**: the parent folder of `$WORKDESK_DB` when 
 Migration `0003_sync.sql`; `notes` gets the same columns and triggers in the migration that creates it; migration
 `0005_projects.sql` adds field stamps and projects (version 3); migration `0006_project_code_icon_priority.sql`
 adds `workspaces.code`, `workspaces.icon` and `board_tasks.priority`, and migration `0007_task_update_moves.sql`
-adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#entities)).
+adds `board_task_updates.kind`, `from_column` and `to_column` (see [Entities](#entities)); migration
+`0008_drawings.sql` adds `drawings` and `drawing_elements` (version 5).
 
-- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`) have five more
+- Synced tables (`workspaces`, `people`, `board_columns`, `board_task_types`, `board_tasks`, `notes`, and those added
+  later: `board_task_updates`, `board_fields`, `board_field_values`, `drawings`, `drawing_elements`) have five more
   columns: `hlc TEXT` (`''` = never stamped), `dirty INTEGER` (1 = must be pushed), `version INTEGER`,
   `device_id TEXT`, and `field_hlcs TEXT`: a JSON object of [field stamps](#fields-and-conflicts) by wire key
   (`data` keys and `deleted`; a task's `assignees` included). `''` or a key it lacks = the row's own stamp
@@ -654,6 +672,9 @@ right after the first successful pull (so the account's existing names are known
   and the engine hands that set to the copy, which skips those ids — as well as ids waiting in `sync_purged`. The
   first complete pull always starts from seq 0 and its whole inbox is applied in one transaction right before the
   copy, so the set holds every purge of the account;
+- drawings are copied like notes, with their own ids (trash included), and each copied drawing brings all its
+  elements (erased ones too, still erased). A drawing the account already has keeps its own elements; one it deleted
+  for good is left out with its elements; a live drawing counts as data for the question above;
 - the copy is ordinary writes in one transaction (stamped and pushed by the triggers); the local database is not
   changed.
 
