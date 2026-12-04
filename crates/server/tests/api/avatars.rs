@@ -251,7 +251,8 @@ async fn an_uploaded_avatar_replaces_the_google_picture() {
     for (p, seq) in [&own, &joined].into_iter().zip(&seqs) {
         assert_eq!(&member_person(&api, &s, p).await["server_seq"], seq);
     }
-    // The next sign-in keeps the uploaded one.
+    // The next sign-in keeps the uploaded one (as this account: `new_user` signed another one in on the fake Google).
+    google_account(&api, "sub-bo", Some(PICTURE));
     let s = sign_in(&api).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(me(&api, &s.access).await["avatar"], custom_url.as_str());
