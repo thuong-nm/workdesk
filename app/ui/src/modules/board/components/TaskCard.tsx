@@ -9,7 +9,7 @@ import { Icon } from '@/components/sketch/Icon';
 import { boardName, useProjects } from '@/stores/projects';
 import { fieldsOf, useBoard } from '../store';
 import { cardChips, type CardChip } from '../fields';
-import { PriorityFlag } from './PriorityFlag';
+import { PRIORITY_BORDER, PriorityFlag } from './PriorityFlag';
 import { ProjectBadge } from './ProjectBadge';
 
 export interface TaskCardProps extends HTMLAttributes<HTMLDivElement> {
@@ -78,6 +78,7 @@ export const TaskCard = memo(function TaskCard({ task, color, overlay, placehold
         ROLE_CARD[color ?? 'pencil'],
         sketchRadius(task.id),
         placeholder ? 'border border-dashed border-ink-faint' : overlay ? 'sketchy drag-tilt cursor-grabbing shadow-sketch-lift' : 'sketchy pressable cursor-grab',
+        !placeholder && task.priority && PRIORITY_BORDER[task.priority],
         selected && !placeholder && 'shadow-sketch-lift',
         className,
       )}

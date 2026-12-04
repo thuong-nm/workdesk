@@ -208,8 +208,8 @@ export function PropertyRow({ icon, label, htmlFor, labelId, children }: {
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3">
-      <label id={labelId} htmlFor={htmlFor} className="flex min-h-control-sm w-32 shrink-0 items-center gap-2 text-ink-muted">
+    <div className="prop-row flex items-start gap-3">
+      <label id={labelId} htmlFor={htmlFor} className="prop-row-label flex min-h-control-sm w-32 shrink-0 items-center gap-2 text-ink-muted">
         <Icon name={icon} className="size-4 shrink-0" />
         <span className="wd-text-body truncate" title={label}>
           {label}

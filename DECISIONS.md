@@ -370,7 +370,10 @@ app's own style were drawn and compared at 16–256px on light and dark backgrou
 dock (a yellow spiral notebook, this board, a hand-drawn "W", an open notebook); the user chose the board. It says
 what the app is at a glance, keeps the highlighter palette and hard shadows, and its filled tile reads on any
 background. The tile is 880 of 1024 pixels: a little larger than macOS's 824 grid so it doesn't look small in the
-Windows taskbar. The website uses the same images, now asked for with `?v=<commit>` like the screenshots.
+Windows taskbar. The website uses the same images, now asked for with `?v=<commit>` like the screenshots. After
+1.2.0 the user found the tile too close to black and chose, from three lighter steps compared on light and dark
+backgrounds, the middle one: a warm grey-brown (`#5a5148` to `#3a342e`, rim `#776b60`) that the cards still stand
+out on; the cards themselves are unchanged.
 
 ## After 0.1.1: interface languages
 
@@ -645,6 +648,23 @@ values (refused, with the reason, when another field took its name or the board 
 it and every task's value of it (`board_purge_field`), with the shared-project warning tasks have. No protocol
 change: purging a field and its values was already part of protocol 3 (`docs/sync-protocol.md` → Entities). The MCP
 server still has no tool to delete a field, so it gets none to purge one.
+
+## After 1.2.0: card borders and a wider task panel
+
+**D97 — A card's border takes its priority's colour.** Asked by the user. The colours are the pennant's (D93): Urgent
+`status-red`, High `highlight-red`, Medium `highlight-yellow`, Low `highlight-blue`; a card without a priority keeps
+its ink border, and the dragged copy keeps the colour. The pennant stays: it carries the priority's name for screen
+readers and in its tooltip, and a reader who can't tell the colours apart still has its shape. The lighter borders
+(High, Medium) are softer than ink on paper; they say "this card has a priority" at a glance and the pennant says
+which.
+
+**D98 — The task panel is half the window, in two columns once it is wide.** Asked by the user: 50% of the window,
+and a layout that uses the width. The panel is `max(640px, 50vw)`, so windows under 1280px keep the old 640px panel
+rather than squeezing the description. Its body is a container query: under 700px it is the one column it was; from
+700px (a panel of about 744px, a window of about 1490px) the title spans the top, the description and updates take
+the left column and the properties, captions and status history a 288px side column, each property's label above its
+control so the column needs no 128px label gutter. The DOM order stays title, properties, description, updates,
+history, so keyboard order is the same in both layouts.
 
 ## After 1.2.0: invitation emails, links and project roles (protocol 4)
 

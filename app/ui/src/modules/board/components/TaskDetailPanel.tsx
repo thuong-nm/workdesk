@@ -191,121 +191,129 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 pt-1">
-        <TextInput
-          id="task-title"
-          aria-label={S.task.title}
-          strong
-          value={title.draft}
-          onFocus={() => title.setFocused(true)}
-          onChange={(e) => title.setDraft(e.target.value)}
-          onKeyDown={blurOnEnter}
-          onBlur={() => {
-            title.setFocused(false);
-            const v = title.draft.trim();
-            if (!v) title.setDraft(task.title);
-            else if (v !== task.title) save({ title: v });
-          }}
-        />
+      <div className="task-sheet min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1">
+        <div className="task-sheet-grid">
+          <div className="task-sheet-title">
+            <TextInput
+              id="task-title"
+              aria-label={S.task.title}
+              strong
+              value={title.draft}
+              onFocus={() => title.setFocused(true)}
+              onChange={(e) => title.setDraft(e.target.value)}
+              onKeyDown={blurOnEnter}
+              onBlur={() => {
+                title.setFocused(false);
+                const v = title.draft.trim();
+                if (!v) title.setDraft(task.title);
+                else if (v !== task.title) save({ title: v });
+              }}
+            />
+          </div>
 
-        <section aria-label={S.task.details} className="flex flex-col gap-1">
-          <PropertyRow icon="select" label={S.task.type} htmlFor="task-type">
-            <Select
-              id="task-type"
-              value={task.typeId ?? ''}
-              onChange={(e) => {
-                if (e.target.value !== (task.typeId ?? '')) save({ taskType: e.target.value });
-              }}
-            >
-              <option value="">{S.task.noType}</option>
-              {types.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-          </PropertyRow>
-          <PropertyRow icon="flag" label={S.task.priority} htmlFor="task-priority">
-            <Select
-              id="task-priority"
-              value={task.priority ?? ''}
-              onChange={(e) => {
-                const v = e.target.value as Priority | '';
-                if (v !== (task.priority ?? '')) save({ priority: v });
-              }}
-            >
-              <option value="">{S.task.noPriority}</option>
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {S.task.priorities[p]}
-                </option>
-              ))}
-            </Select>
-          </PropertyRow>
-          <PropertyRow icon="calendar" label={S.task.startDate} htmlFor="task-start">
-            <DateInput id="task-start" value={task.startDate} max={task.dueDate ?? undefined} onSave={(startDate) => saveDate({ startDate })} />
-          </PropertyRow>
-          <PropertyRow icon="calendar" label={S.task.dueDate} htmlFor="task-due">
-            <DateInput id="task-due" value={task.dueDate} min={task.startDate ?? undefined} onSave={(dueDate) => saveDate({ dueDate })} />
-          </PropertyRow>
-          <PropertyRow icon="people" label={S.task.assignees} htmlFor="task-assignees">
-            <AssigneesInput projectId={task.projectId} value={task.assignees} onChange={(names) => save({ assignees: names })} />
-          </PropertyRow>
-          <PropertyRow icon="link" label={S.task.source} htmlFor="task-source">
-            <div className="flex items-center gap-2">
-              <TextInput
-                id="task-source"
-                list="task-source-suggestions"
-                value={source.draft}
-                placeholder={S.task.sourcePlaceholder}
-                onFocus={() => source.setFocused(true)}
-                onChange={(e) => source.setDraft(e.target.value)}
-                onKeyDown={blurOnEnter}
-                onBlur={() => {
-                  source.setFocused(false);
-                  const v = source.draft.trim();
-                  if (v !== task.source) save({ source: v });
+          <section aria-label={S.task.details} className="task-sheet-props flex flex-col gap-1">
+            <PropertyRow icon="select" label={S.task.type} htmlFor="task-type">
+              <Select
+                id="task-type"
+                value={task.typeId ?? ''}
+                onChange={(e) => {
+                  if (e.target.value !== (task.typeId ?? '')) save({ taskType: e.target.value });
                 }}
+              >
+                <option value="">{S.task.noType}</option>
+                {types.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            </PropertyRow>
+            <PropertyRow icon="flag" label={S.task.priority} htmlFor="task-priority">
+              <Select
+                id="task-priority"
+                value={task.priority ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value as Priority | '';
+                  if (v !== (task.priority ?? '')) save({ priority: v });
+                }}
+              >
+                <option value="">{S.task.noPriority}</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {S.task.priorities[p]}
+                  </option>
+                ))}
+              </Select>
+            </PropertyRow>
+            <PropertyRow icon="calendar" label={S.task.startDate} htmlFor="task-start">
+              <DateInput id="task-start" value={task.startDate} max={task.dueDate ?? undefined} onSave={(startDate) => saveDate({ startDate })} />
+            </PropertyRow>
+            <PropertyRow icon="calendar" label={S.task.dueDate} htmlFor="task-due">
+              <DateInput id="task-due" value={task.dueDate} min={task.startDate ?? undefined} onSave={(dueDate) => saveDate({ dueDate })} />
+            </PropertyRow>
+            <PropertyRow icon="people" label={S.task.assignees} htmlFor="task-assignees">
+              <AssigneesInput projectId={task.projectId} value={task.assignees} onChange={(names) => save({ assignees: names })} />
+            </PropertyRow>
+            <PropertyRow icon="link" label={S.task.source} htmlFor="task-source">
+              <div className="flex items-center gap-2">
+                <TextInput
+                  id="task-source"
+                  list="task-source-suggestions"
+                  value={source.draft}
+                  placeholder={S.task.sourcePlaceholder}
+                  onFocus={() => source.setFocused(true)}
+                  onChange={(e) => source.setDraft(e.target.value)}
+                  onKeyDown={blurOnEnter}
+                  onBlur={() => {
+                    source.setFocused(false);
+                    const v = source.draft.trim();
+                    if (v !== task.source) save({ source: v });
+                  }}
+                />
+                {url && (
+                  <Button
+                    variant="quiet"
+                    aria-label={S.task.openSource}
+                    title={url.href}
+                    onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
+                  >
+                    <Icon name="external" />
+                  </Button>
+                )}
+              </div>
+              <datalist id="task-source-suggestions">
+                {sources.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </PropertyRow>
+            <TaskProperties task={task} />
+          </section>
+
+          <div className="task-sheet-main flex flex-col gap-4">
+            <div>
+              <p className="field-label" id="task-description-label">
+                {S.task.description}
+              </p>
+              <MarkdownEditor
+                label={S.task.description}
+                value={task.description}
+                placeholder={S.task.descriptionEmpty}
+                onSave={(description) => save({ description })}
               />
-              {url && (
-                <Button
-                  variant="quiet"
-                  aria-label={S.task.openSource}
-                  title={url.href}
-                  onClick={() => api.openUrl(url.href).catch((e) => toast({ title: S.task.openSource, description: errorMessage(e), variant: 'error' }))}
-                >
-                  <Icon name="external" />
-                </Button>
-              )}
             </div>
-            <datalist id="task-source-suggestions">
-              {sources.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
-          </PropertyRow>
-          <TaskProperties task={task} />
-        </section>
 
-        <div>
-          <p className="field-label" id="task-description-label">
-            {S.task.description}
-          </p>
-          <MarkdownEditor
-            label={S.task.description}
-            value={task.description}
-            placeholder={S.task.descriptionEmpty}
-            onSave={(description) => save({ description })}
-          />
+            <TaskUpdates taskId={task.id} />
+          </div>
+
+          <div className="task-sheet-meta flex flex-col gap-4">
+            <p className="wd-text-caption text-ink-muted">
+              {S.task.created} {fmt(task.createdAt)} · {S.task.updated} {fmt(task.updatedAt)}
+            </p>
+
+            <TaskHistory taskId={task.id} />
+          </div>
         </div>
-
-        <TaskUpdates taskId={task.id} />
-
-        <p className="wd-text-caption text-ink-muted">
-          {S.task.created} {fmt(task.createdAt)} · {S.task.updated} {fmt(task.updatedAt)}
-        </p>
-
-        <TaskHistory taskId={task.id} />
       </div>
 
       {/* Always in sight, whatever the panel is scrolled to. */}
