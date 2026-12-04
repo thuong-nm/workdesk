@@ -97,6 +97,27 @@ ssh <host> 'systemd-run --quiet --wait --pipe -p EnvironmentFile=/opt/workdesk/.
 The log says `email=true` at start. The emails link to `/invite` on the website, so deploy the website too. Gmail
 sends about 500 emails a day from one account; the server's own limits stay well below.
 
+### Admin page
+
+`https://workdesk.thuongnm.info.vn/admin` (DECISIONS D113, D114): the website's visits and download clicks, the
+release downloads on GitHub and the accounts, read-only. It is `site/admin.html` (deployed with the website) calling
+`/v1/admin/*` on the sync server; nginx needs no change (`/admin` is served as `admin.html`, `/v1/` is proxied). An
+account is created, or given a new password (which signs it out everywhere), with:
+
+```bash
+scripts/create-admin.sh <host> <username>
+```
+
+It asks for the password here (twice, hidden) and pipes it over SSH to
+`workdesk-server --set-admin-password <username>`, run like `--send-test-email` with the service's `.env` and user;
+the password is never in a command line, a file or a log. Passwords are at least 8 characters. Change it later on the
+page itself ("Đổi mật khẩu"). To remove an account:
+`sudo -u postgres psql -d workdesk -c "DELETE FROM admin_users WHERE username = '<username>'"`.
+
+The website's counts arrive at `POST /v1/stats/event` from `assets/count.js` on `/`, `/privacy` and `/invite`, and are
+kept as daily totals in `site_daily_counts`. Release downloads come from GitHub's public API at most every 15 minutes
+(`STATS_GITHUB_REPO` in `.env`, default `thuong-nm/workdesk`, `none` to turn it off).
+
 ## Updating
 
 ### The sync server
@@ -379,3 +400,40 @@ the privacy policy's section on invitation emails and roles; the lighter app ico
 `/invite`, an asset, `/healthz` and the 404 page answer as expected, and `/invite` keeps the site's CSP. In headless
 Chrome (no app installed), `/invite#<uuid>` sets its button to `workdesk://project/<uuid>`, asks for that link, and
 about 2.5 s later goes to `/#download`; `/invite#nope` says the link is incomplete and stays.
+
+## Deployment record: the admin page (2026-12-04, 04:36 UTC)
+
+The admin page and the website's anonymous counts (commit `3ba9d8c`, CI run 47266706841 green, the new admin API
+tests included, on PostgreSQL 16). One migration, `20261204100000_admin`: the tables `admin_users`, `admin_sessions`
+and `site_daily_counts`. No sync protocol change (still 4), no nginx, PostgreSQL, systemd or `.env` change.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active, `/healthz` →
+   `{"protocol":4,"status":"ok"}`, no warnings in its log for 6 hours; glibc 2.39 like the build machine; 76 GB free;
+   `nginx -t` passed; the host's other sites' status codes were noted to compare afterwards.
+2. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261204-043643.dump`, binary swapped (the
+   previous one kept as `workdesk-server.previous`), only `workdesk-server` restarted, healthy within the check (log:
+   `database migrated`, no warnings or errors). The database lists `20261204100000` as applied; the three tables are
+   owned by `workdesk`.
+3. **`scripts/deploy-site.sh`** (release `20261204-043703`; the oldest release, `20261203-050341`, was removed):
+   `admin.html`, `assets/admin.{css,js}`, `assets/count.js` on `/`, `/privacy` and `/invite`, and the privacy policy's
+   paragraph on the anonymous counts.
+4. **`scripts/create-admin.sh`** created the account `thuongnm` (the password went through SSH's standard input).
+
+Checks afterwards, all passed:
+
+- `/admin` → 200 with the site's CSP and `noindex`; `GET /v1/admin/overview` without a cookie → `401`; a wrong
+  password → `401 invalid_credentials`; the right one → `200` with `wd_admin=…; Path=/v1/admin; Max-Age=43200;
+  HttpOnly; SameSite=Strict; Secure`; the overview (accounts, GitHub release downloads read without error) and the
+  user list answered; after `logout` the cookie no longer works.
+- In headless Chrome, under nginx's CSP: sign-in (wrong, then right), dashboard, the 7-day range, search, the
+  password dialog's check and sign-out, with no console errors or CSP violations besides the expected `401`s.
+- `POST /v1/stats/event` through nginx → `204`; with `DNT: 1` nothing was counted; one test view from a browser user
+  agent was counted (`view:/` 1, `visitor` 1 on 4 December: the maintainer's own check, left in).
+- `/healthz` → `{"protocol":4,"status":"ok"}`; `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol`
+  2, 3 or 4 and `426` with none or 5, as before; `/v1/auth/providers` → `{"providers":["google"]}`.
+- Rocketly's `/healthz` → 200; the host's other sites answer with the same status codes as before; `nginx -t` passes
+  and nginx was not touched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
+migration only adds tables) and simply has no `/v1/admin/*` or `/v1/stats/event`: it answers them `426` (it versions
+every `/v1/` path), so the admin page cannot sign in and the beacons are lost, which the pages ignore.

@@ -2,6 +2,7 @@
 //! the fake Google of `workdesk_server::test_support`. Without PostgreSQL the tests print
 //! `SKIPPED: no PostgreSQL (…)` and pass; set `WORKDESK_TEST_REQUIRE_DB=1` to make them fail instead.
 
+mod admin;
 mod auth;
 mod common;
 mod google;

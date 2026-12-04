@@ -1,6 +1,6 @@
-//! Running in the background (DECISIONS D112). Closing the window keeps Workdesk in the system tray, where it goes on
+//! Running in the background (DECISIONS D116). Closing the window keeps Workdesk in the system tray, where it goes on
 //! syncing; it can start with the computer, hidden (`--background`); and it announces as system notifications what
-//! concerns the user: the bell's General events (an assigned task, a changed role, a removal; D111), new project
+//! concerns the user: the bell's General events (an assigned task, a changed role, a removal; D115), new project
 //! invitations, and once a day the tasks that are overdue or due today.
 //!
 //! The preferences belong to the computer, not to a profile: they are kept in the local database (`app_settings`,

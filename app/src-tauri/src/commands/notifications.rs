@@ -1,6 +1,6 @@
 //! Notification commands — the bell's lists, read across every board of the open database (contract: docs/ipc.md).
 //! The "Due" tab is worked out from the tasks, nothing is stored about having seen it; the "General" tab lists what
-//! the sync server recorded for this account (DECISIONS D111), with read marks kept on this device.
+//! the sync server recorded for this account (DECISIONS D115), with read marks kept on this device.
 
 use tauri::State;
 use workdesk_core::board::{self, DueTask};

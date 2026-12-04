@@ -1,13 +1,13 @@
 //! `board_*` tools: the kanban boards — the user's personal board and the projects (shared boards) of a signed-in
 //! account — with their columns, tasks, types, people, trash, task timelines and custom fields. Every board tool takes
 //! an optional `project` (default: the board the app shows). Every tool is a thin call into `workdesk_core::board` /
-//! `workdesk_core::projects`; this file only shapes parameters and results for Claude.
+//! `workdesk_core::projects`; this file only shapes parameters and results for the AI app.
 
 use std::collections::HashMap;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
-use rmcp::{tool, tool_router};
+use rmcp::{tool, tool_router, Peer, RoleServer};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,10 +24,7 @@ use crate::output::{
     ProjectOut, Ref, TaskFull, TaskSummary, TrashedOut, TypeOut, UpdateOut,
 };
 use crate::position::{position_or, PositionArg};
-use crate::{ToolError, WorkdeskServer};
-
-/// The author of the task updates Claude adds, so the timeline shows where an entry came from.
-const UPDATE_AUTHOR: &str = "Claude";
+use crate::{client, ToolError, WorkdeskServer};
 
 /// Default and maximum `limit` of board_list_tasks.
 const DEFAULT_LIMIT: usize = 50;
@@ -943,9 +940,10 @@ impl WorkdeskServer {
 
     #[tool(
         description = "List a task's updates: its timeline of what happened and when, newest first. Each has \
-                       an id, `at` (when it happened, UTC), the text and its author (\"Claude\" for updates \
-                       added here). The app also records every move of the task to another column there: those \
-                       entries carry `column_change` ({from, to}: the columns' names then) and cannot be edited. \
+                       an id, `at` (when it happened, UTC), the text and its author (for updates added \
+                       here, the name of the AI app that added them, e.g. \"Claude\"). The app also records \
+                       every move of the task to another column there: those entries carry `column_change` \
+                       ({from, to}: the columns' names then) and cannot be edited. \
                        The task can be given by id or exact title (case-insensitive).",
         annotations(read_only_hint = true)
     )]
@@ -973,18 +971,21 @@ impl WorkdeskServer {
         description = "Add an update to a task's timeline: what happened (plain text) and when (`at`, ISO \
                        8601: a date \"2026-03-14\" or a date and time \"2026-03-14T09:30+07:00\"; default now). \
                        Use it for progress notes, decisions and events, rather than rewriting the description. \
-                       The update is signed \"Claude\". Not on a task in the trash. Returns the update."
+                       The update is signed with your app's name (e.g. \"Claude\", \"Cursor\"). Not on a task \
+                       in the trash. Returns the update."
     )]
     async fn board_add_task_update(
         &self,
         Parameters(p): Parameters<AddTaskUpdateParams>,
+        peer: Peer<RoleServer>,
     ) -> CallToolResult {
+        let author = client::author(&peer);
         self.run(move |s| {
             let at = p.at.as_deref().map(parse_when).transpose()?;
             let input = NewTaskUpdate {
                 at,
                 text: p.text,
-                author: UPDATE_AUTHOR.into(),
+                author,
             };
             let update = board::add_task_update(s, p.project.as_deref(), &p.task, input)?;
             Ok(UpdateOut::from(&update))

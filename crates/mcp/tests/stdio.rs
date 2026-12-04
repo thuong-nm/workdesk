@@ -1,5 +1,5 @@
 //! End-to-end: runs the real `workdesk-mcp` binary on a temporary database and speaks newline-delimited
-//! JSON-RPC to it over stdin/stdout, the way Claude does.
+//! JSON-RPC to it over stdin/stdout, the way an AI app (Claude Code, Cursor, …) does.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -67,14 +67,19 @@ impl Server {
         self.dir.path()
     }
 
-    /// `initialize` + `notifications/initialized`.
+    /// `initialize` + `notifications/initialized`, as Claude Code.
     fn handshake(&mut self) {
+        self.handshake_as(json!({ "name": "claude-code", "version": "0" }));
+    }
+
+    /// `initialize` + `notifications/initialized`, as the app described by `client_info`.
+    fn handshake_as(&mut self, client_info: Value) {
         self.request(
             "initialize",
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": { "name": "stdio-test", "version": "0" }
+                "clientInfo": client_info
             }),
         );
         self.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
@@ -468,7 +473,7 @@ fn notes_tools_over_stdio() {
     assert_eq!(restored["restored"]["id"], id.as_str());
     assert_eq!(server.call_ok("notes_list", json!({}))["matched"], 2);
 
-    // The app's database holds what Claude wrote.
+    // The app's database holds what the AI app wrote.
     let path = server.dir().join("workdesk.db");
     let store = workdesk_core::Store::open(&path).unwrap();
     let note = workdesk_core::notes::get_note(&store, &id).unwrap();
@@ -700,7 +705,7 @@ fn dates_updates_and_custom_fields_over_stdio() {
     );
     assert_eq!(cleared["fields"], json!({ "Priority": "High" }));
 
-    // Task updates, signed "Claude".
+    // Task updates, signed "Claude" (the handshake's app is Claude Code).
     let update = server.call_ok(
         "board_add_task_update",
         json!({ "task": id, "text": "Copy approved", "at": "2026-03-14T09:30+07:00" }),
@@ -747,7 +752,7 @@ fn dates_updates_and_custom_fields_over_stdio() {
         json!({ "from": from, "to": "Blocking" })
     );
 
-    // The app's database holds what Claude wrote.
+    // The app's database holds what the AI app wrote.
     let store = workdesk_core::Store::open(&server.dir().join("workdesk.db")).unwrap();
     let updates = workdesk_core::board::list_task_updates(&store, None, &id).unwrap();
     assert_eq!(
@@ -760,6 +765,29 @@ fn dates_updates_and_custom_fields_over_stdio() {
     );
     drop(store);
     server.finish();
+}
+
+#[test]
+fn updates_are_signed_with_the_app_name() {
+    // A known app by its display name, any other app by its own title (else name), and "AI" without either (D111).
+    for (client_info, author) in [
+        (json!({ "name": "cursor-vscode", "version": "1" }), "Cursor"),
+        (
+            json!({ "name": "acme-agent", "title": "Acme Agent", "version": "1" }),
+            "Acme Agent",
+        ),
+        (json!({ "name": "", "version": "1" }), "AI"),
+    ] {
+        let mut server = Server::start();
+        server.handshake_as(client_info);
+        server.call_ok("board_create_task", json!({ "title": "Launch page" }));
+        let update = server.call_ok(
+            "board_add_task_update",
+            json!({ "task": "Launch page", "text": "Copy approved" }),
+        );
+        assert_eq!(update["author"], author);
+        server.finish();
+    }
 }
 
 #[test]
@@ -852,7 +880,7 @@ fn projects_over_stdio() {
         "{text}"
     );
 
-    // Claude creates a project with a code (and an emoji), then works on it by that code.
+    // The AI app creates a project with a code (and an emoji), then works on it by that code.
     let (is_error, text) = server.call(
         "board_create_project",
         json!({ "name": "Campaign", "code": "camp-2" }),

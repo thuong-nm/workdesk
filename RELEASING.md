@@ -202,7 +202,7 @@ Before each submission, try the test copy:
    then open `Workdesk_<version>_x64.test.msix`.
 2. Settings → About says the Store updates Workdesk and shows the database under
    `%LOCALAPPDATA%\Packages\<package family name>\LocalState\`, which File Explorer opens.
-3. Settings → Claude shows `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe --mcp`; Claude Code or Claude Desktop
+3. Settings → MCP shows `%LOCALAPPDATA%\Microsoft\WindowsApps\workdesk.exe --mcp`; Claude Code or Claude Desktop
    configured with it lists the board, and a task Claude creates shows up in the window.
 4. Signing in with Google survives a restart of the app.
 5. Uninstall the test copy before installing from the Store: both have the same identity but different signatures.

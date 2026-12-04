@@ -97,7 +97,7 @@ pub fn run() {
         // Open / save dialogs for importing and exporting notes as .md files.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // System notifications and starting with the computer, hidden in the tray (DECISIONS D112).
+        // System notifications and starting with the computer, hidden in the tray (DECISIONS D116).
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()

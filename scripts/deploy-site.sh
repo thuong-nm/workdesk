@@ -19,7 +19,8 @@ trap 'rm -rf "$stage"' EXIT
 rsync -a --exclude tools/ "$root/site/" "$stage/"
 find "$stage" -name '*.html' -exec sed -i "s/__V__/$version/g" {} +
 if grep -rl '__V__' "$stage" >/dev/null; then echo "a __V__ placeholder is left in $stage" >&2; exit 1; fi
-for f in index.html privacy.html 404.html invite.html favicon.ico assets/site.css assets/site.js assets/invite.js assets/doodles.svg; do
+for f in index.html privacy.html 404.html invite.html admin.html favicon.ico assets/site.css assets/site.js \
+  assets/invite.js assets/count.js assets/admin.css assets/admin.js assets/doodles.svg; do
   [ -f "$stage/$f" ] || { echo "site/$f is missing" >&2; exit 1; }
 done
 
@@ -54,6 +55,7 @@ check() {
 check / 200
 check /privacy 200
 check /invite 200
+check /admin 200
 check /assets/site.css 200
 check /healthz 200
 check /no-such-page 404

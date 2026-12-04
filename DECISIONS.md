@@ -91,6 +91,27 @@ development and tests.
 its commands use, so its own writes never trigger it) and emits `workdesk://data-changed`; the UI reloads. Worst
 case ≈ 0.4 s plus a reload, within the 1 s target, with no file watcher.
 
+**D111 — Any MCP app, and updates signed with its name (after 1.3.0).** The server never depended on Claude: it
+speaks plain MCP over stdio, so any app that starts a local MCP server can use `workdesk --mcp` (Claude Code and
+Desktop, Grok Build — Cursor until 2026-11 —, VS Code with Copilot, Gemini CLI, Codex, Windsurf, Zed, Cline, …). Only
+the signature of `board_add_task_update` was Claude's: every update was signed "Claude". It is now taken from the
+`clientInfo` the app sends in `initialize` (`crates/mcp/src/client.rs`): a short table turns the technical names
+apps were seen to send (their source or server logs, 2026-12) into the name people know — every Claude app stays
+"Claude", as before; `cursor-vscode` → "Cursor"; `Visual Studio Code` → "VS Code"; `codex-mcp-client` → "Codex"; … —
+and any other app signs with its `title`, else its `name` (one line, at most 40 characters), else "AI". Considered
+letting the model pass an `author` parameter: rejected, because a model names itself inconsistently and the app that
+connected is what the user configured. The name is the app's, not the model's (MCP doesn't say which model runs;
+Cursor with a GPT model signs "Cursor"). Existing updates keep "Claude". The author is still a free string, so there is
+no migration and no sync protocol change.
+
+**D112 — Settings → MCP, local apps only.** The Settings tab is "MCP" in every language (it was "Claude"; the tab id
+stays `claude`). It keeps the Claude Code command and the Claude Desktop JSON, and adds Grok Build (Cursor) (the same
+`mcpServers` JSON, `~/.cursor/mcp.json`), VS Code (`servers` with `"type": "stdio"`), and for any other app the
+command and the arguments on their own; README lists the files of Gemini CLI, Codex (TOML) and Windsurf too. Text
+the model reads (tool descriptions) no longer says "Claude". Out of scope: AI chats in a browser (claude.ai, ChatGPT,
+Gemini on the web) reach only remote MCP servers over HTTPS with OAuth; serving the board that way would mean an HTTP
+transport and a way to reach a database that lives on the user's computer, a server-side feature of its own.
+
 ## Updates
 
 **D16 — Updater like Rocketly, minus what doesn't apply.** Kept: minisign signatures, `requireSignedVersion`,
@@ -762,13 +783,45 @@ like the screen.
 crate), to the right of what the drawing already holds; text widths are estimated in Rust and the UI wraps the text
 when it draws. There is no tool that deletes a drawing for good (D60).
 
+## After 1.3.0: the admin page
+
+(D103–D110 are taken by the Drawings module, decided on its own branch; D111–D112 are under Architecture.)
+
+**D113 — An admin page on the website, with its own password accounts.** Asked by the user: one page,
+`https://workdesk.thuongnm.info.vn/admin`, to see how many people visit, download and use Workdesk; read-only (no
+editing or deleting accounts: that stays the manual procedure of DEPLOY.md). The page is a static file of the website
+(`site/admin.html`, same CSP, no build step) calling `/v1/admin/*` on the sync server, which nginx already proxies, so
+nothing on the host but the binary and the website changes. The routes are not versioned and not part of the sync
+protocol: the website calls them, not the app. Operators are not Workdesk users (no Google account involved): a
+username and an argon2id-hashed password, created on the host with `workdesk-server --set-admin-password <username>`,
+which reads the password from standard input; `scripts/create-admin.sh` asks for it locally and pipes it over SSH.
+No password is ever in the repository, which is public. A sign-in is an opaque token in an `HttpOnly; SameSite=Strict`
+cookie limited to `/v1/admin` (`Secure` behind https), stored hashed, valid 12 hours; every `POST` takes JSON, which a
+cross-site form cannot send. Sign-in and password changes are limited to 5 a minute per address, an unknown username
+costs the same argon2 check as a wrong password, and neither the username of a refused attempt nor any password is
+logged. Changing the password signs out the account's other sessions; setting it on the host signs out all of them.
+The interface is in Vietnamese: its only readers are the operator. Release downloads come from GitHub's public API
+(`download_count` per file, totals since the release, no daily history), read at most every 15 minutes
+(`STATS_GITHUB_REPO`, `none` to turn it off); `latest.json` is counted apart as "update checks".
+
+**D114 — The website counts visits and download clicks anonymously.** Asked by the user. The privacy policy promised
+"no analytics", so the counting is designed to be describable in one honest paragraph there, which now replaces
+that promise: the pages send one beacon when they open and one per download click (`/v1/stats/event`, same origin,
+`sendBeacon`); the server keeps only totals per UTC day — views per page (`/`, `/privacy`, `/invite` only), visitors,
+clicks per system (Windows, macOS, Linux only) — and stores no address, user agent, cookie or identifier. Visitors
+are told apart within a day by a salted hash of address and user agent kept in memory, the salt random and replaced
+each day, so the number is "different visitors per day", summed over days, and a restart may count a visitor twice.
+Do Not Track and Global Privacy Control are honoured in the page and on the server, robots that say so and requests
+over 60 a minute per address are dropped, and the endpoint always answers `204` so it reveals nothing. A third-party
+analytics service was not considered: it would contradict the policy and add a script origin to the CSP.
+
 ## After 1.3.0: general notifications and running in the background
 
-**D111 — A "General" tab in the bell, fed by events the sync server records.** Asked by the user: general
+**D115 — A "General" tab in the bell, fed by events the sync server records.** Asked by the user: general
 notifications, such as being assigned a task. Chosen with the user: the bell gets a General tab (All / General /
 Invitations / Updates / Due) for three kinds: a task assigned to you by another member, your role changed by the
 owner, and your removal from a project. This replaces two points of D80's "Not built": operating-system
-notifications (D112), and activity from other members, limited to what concerns you. Who changed what in general and
+notifications (D116), and activity from other members, limited to what concerns you. Who changed what in general and
 @mentions are still not built.
 - **Where the events come from.** Considered: (1) the client spots a task newly assigned to its member person while
   it applies pulled records; (2) the server records an event when it stores the change. Chose 2, with the user. The
@@ -786,7 +839,7 @@ notifications (D112), and activity from other members, limited to what concerns 
   events older than a day arrive read. A row shows the task's and project's current names when they are still here,
   and the recorded ones otherwise.
 
-**D112 — Workdesk keeps running in the tray and shows system notifications.** Asked by the user ("chạy ngầm, để có
+**D116 — Workdesk keeps running in the tray and shows system notifications.** Asked by the user ("chạy ngầm, để có
 notification sẽ show thông báo"). Chosen with the user:
 - **Closing the window hides it into the system tray**, on by default (Settings → Background & notifications), so
   sync goes on. The first time, a notification says where Workdesk went. The tray menu has Open and Quit. On Linux
@@ -803,6 +856,7 @@ notification sẽ show thông báo"). Chosen with the user:
   bell's tab (`workdesk://notification-open`). The text follows the UI's language (`app_set_locale`).
 - These preferences belong to the computer, not to a profile: they are kept in the local database's `app_settings`
   (`background.*`) whatever profile is active.
+
 
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 

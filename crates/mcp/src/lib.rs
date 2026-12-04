@@ -1,14 +1,16 @@
-//! Workdesk MCP server: lets Claude read and change the user's Workdesk (the Board and Notes) over stdio.
+//! Workdesk MCP server: lets an AI app (Claude, Cursor, VS Code, …) read and change the user's Workdesk (the Board
+//! and Notes) over stdio.
 //!
 //! The server holds no business logic: every tool calls `workdesk-core`, which owns the SQLite store and its
 //! rules. Each app module has its own file of tools (`board.rs`, `notes.rs`) with its own `ToolRouter`, and
 //! [`WorkdeskServer::new`] adds the routers together.
 //!
-//! The desktop app runs this server when started as `workdesk --mcp` (that is the command Claude is
+//! The desktop app runs this server when started as `workdesk --mcp` (that is the command AI apps are
 //! configured with); the `workdesk-mcp` binary is the same server for development. Both call [`run_stdio`].
 //! stdout carries the MCP protocol only; logs go to stderr.
 
 mod board;
+mod client;
 mod notes;
 mod output;
 mod position;
@@ -24,7 +26,7 @@ use serde::Serialize;
 use workdesk_core::profile::DataDir;
 use workdesk_core::{Error, Store};
 
-/// What Claude reads first: what Workdesk is and how the tools fit together.
+/// What the AI app reads first: what Workdesk is and how the tools fit together.
 pub const INSTRUCTIONS: &str = "Workdesk is the user's offline personal workspace; these tools read and \
 change its Board and its Notes. The Board (board_* tools) is a kanban board of columns (default: Pending, \
 Inprocess, Waiting confirm, Done, Blocking) holding tasks. Each task has a title, a markdown description, an \
@@ -188,7 +190,7 @@ impl Db {
     }
 }
 
-/// A tool failure, phrased for Claude: what went wrong and how to fix it.
+/// A tool failure, phrased for the AI app's model: what went wrong and how to fix it.
 #[derive(Debug)]
 pub(crate) struct ToolError(pub(crate) String);
 

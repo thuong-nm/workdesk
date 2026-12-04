@@ -83,7 +83,7 @@ interface DueTask { // a task of the notification bell's "Due" tab
   columnId: string; columnName: string; columnColor: Color;
   projectId: string; projectName: string; personal: boolean /* the personal board */; role: 'owner' | 'editor';
 }
-interface GeneralNotification { // the notification bell's "General" tab (DECISIONS D111)
+interface GeneralNotification { // the notification bell's "General" tab (DECISIONS D115)
   id: string; // the server's seq, as text
   kind: 'taskAssigned' | 'roleChanged' | 'removedFromProject';
   projectId: string; projectName: string; // the name here when the project still is, else as it was
@@ -93,7 +93,7 @@ interface GeneralNotification { // the notification bell's "General" tab (DECISI
   actorName: string;                      // who did it (a name, else an email address)
   createdAt: number; read: boolean;
 }
-interface BackgroundSettings { // this computer's, whatever profile is active (DECISIONS D112)
+interface BackgroundSettings { // this computer's, whatever profile is active (DECISIONS D116)
   runInBackground: boolean;    // closing the window keeps Workdesk in the tray (default true)
   autostart: boolean;          // starts with the computer, hidden in the tray (default false; read from the system)
   autostartAvailable: boolean; // false in the Microsoft Store copy

@@ -7,9 +7,9 @@ account or a network connection. If you sign in with Google, your board also syn
 a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has two modules in one
 window: a **kanban board** for todos and **notes** written in Markdown.
 
-Claude can work on your board and notes too. Workdesk ships an **MCP server**, so Claude Code or Claude Desktop can
-read, create, move and update tasks, and read and write notes, for you. Anything you can do in the window, Claude
-can do through MCP.
+Claude and other AI apps can work on your board and notes too. Workdesk ships an **MCP server**, so Claude Code,
+Claude Desktop, Grok Build (Cursor), VS Code, Gemini CLI or any other app that supports MCP can read, create, move and
+update tasks, and read and write notes, for you. Anything you can do in the window, the AI app can do through MCP.
 
 - **Board:** columns (default *Pending, Inprocess, Waiting confirm, Done, Blocking*) that you can add, rename,
   recolour, reorder and delete. Tasks have a title, a type (editable list: Bug, Feature, Task, Question), a source
@@ -37,16 +37,20 @@ can do through MCP.
 The installers are not code-signed yet, so on first install Windows SmartScreen asks you to confirm. On macOS,
 right-click the app and choose Open the first time. On Linux, make the AppImage executable
 (`chmod +x Workdesk-linux-x86_64.AppImage`) and keep it in a fixed place such as `~/Applications`, because
-Claude is configured with its path.
+AI apps are configured with its path.
 
-## Connect Claude (MCP)
+## Connect an AI app (MCP)
 
 The MCP server is the Workdesk app itself, started with `--mcp`. It talks over stdin/stdout, opens the same
-database as the window, and works whether the window is open or not. While the window is open, changes Claude
+database as the window, and works whether the window is open or not. While the window is open, changes the AI app
 makes show up on the board within about a second.
 
-**Settings → Claude** (Settings → MCP in 0.1.0) in the app shows the exact command for your machine, ready to copy.
-The path stays the same across updates. Typical paths:
+Any app that can start a local MCP server works: Claude Code, Claude Desktop, Grok Build (formerly Cursor), VS Code
+with Copilot, Gemini CLI, Codex, Windsurf, Zed, Cline and others. The server runs on your computer, so the app has
+to run there too; AI chats in a web browser (claude.ai, ChatGPT, Gemini on the web) can't reach it.
+
+**Settings → MCP** in the app (Settings → Claude in versions 0.1.1 to 1.3.0) shows the exact command and snippets
+for your machine, ready to copy. The path stays the same across updates. Typical paths:
 
 | Platform | Command |
 |---|---|
@@ -55,14 +59,17 @@ The path stays the same across updates. Typical paths:
 | macOS | `/Applications/Workdesk.app/Contents/MacOS/workdesk` |
 | Linux | the AppImage file, e.g. `~/Applications/Workdesk-linux-x86_64.AppImage` |
 
+The examples below use the macOS path. On Windows, escape backslashes in JSON:
+`"C:\\Users\\you\\AppData\\Local\\Workdesk\\workdesk.exe"`.
+
 **Claude Code:**
 
 ```bash
 claude mcp add workdesk -- "/Applications/Workdesk.app/Contents/MacOS/workdesk" --mcp
 ```
 
-**Claude Desktop.** Add this to `claude_desktop_config.json` (Settings → Developer → Edit Config), then restart
-Claude Desktop:
+**Claude Desktop, Grok Build (Cursor), Gemini CLI, Windsurf** and most other apps read the same `mcpServers`
+entry, each from its own file:
 
 ```json
 {
@@ -75,13 +82,45 @@ Claude Desktop:
 }
 ```
 
-On Windows, escape backslashes in JSON: `"C:\\Users\\you\\AppData\\Local\\Workdesk\\workdesk.exe"`.
+| App | Where it goes |
+|---|---|
+| Claude Desktop | `claude_desktop_config.json` (Settings → Developer → Edit Config), then restart Claude Desktop |
+| Grok Build (Cursor) | `~/.cursor/mcp.json` for every project, or `.cursor/mcp.json` in a project |
+| Gemini CLI | `~/.gemini/settings.json`, or `.gemini/settings.json` in a project |
+| Windsurf (Devin Desktop) | `~/.codeium/windsurf/mcp_config.json`; Devin Desktop also reads `~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json` on Windows) |
+
+**VS Code** (Copilot Chat in Agent mode) uses `servers` and needs `"type": "stdio"`. Add this to `.vscode/mcp.json`
+in a workspace, or to your user `mcp.json` (command *MCP: Open User Configuration*):
+
+```json
+{
+  "servers": {
+    "workdesk": {
+      "type": "stdio",
+      "command": "/Applications/Workdesk.app/Contents/MacOS/workdesk",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+**Codex:** run `codex mcp add workdesk -- "/Applications/Workdesk.app/Contents/MacOS/workdesk" --mcp`, or add this to
+`~/.codex/config.toml`:
+
+```toml
+[mcp_servers.workdesk]
+command = "/Applications/Workdesk.app/Contents/MacOS/workdesk"
+args = ["--mcp"]
+```
+
+Task updates an AI app adds are signed with the app's name (for example "Claude", "Cursor" or "VS Code"), taken from
+what the app reports when it connects; an app that reports no name signs as "AI".
 
 ### Tools
 
 Columns, types, people, custom fields and projects can be given by id or by name (case-insensitive). Tasks and notes
 can be given by id or by exact title. Every result includes both ids and names. The board tools (except the two
-project ones) take an optional `project` (id or name); without it, Claude works on the board the app shows. Deleting
+project ones) take an optional `project` (id or name); without it, the AI app works on the board the app shows. Deleting
 a note, a custom field or a project is left to the app, and so is sharing a project.
 
 | Tool | What it does |
@@ -91,7 +130,7 @@ a note, a custom field or a project is left to the app, and so is sharing a proj
 | `board_get_task` | One task with its full Markdown description, dates and custom field values |
 | `board_create_task` | `title` (required), `column` (default Pending), `type`, `source`, `description`, `assignees`, `start_date` / `due_date` (`YYYY-MM-DD`), `position` |
 | `board_update_task` | Change any of title, type, source, description, assignees, start and due dates (`""` clears a date) |
-| `board_list_task_updates` / `board_add_task_update` | A task's dated progress notes, newest first, or add one (signed "Claude"; `at` defaults to now) |
+| `board_list_task_updates` / `board_add_task_update` | A task's dated progress notes, newest first, or add one (signed with the AI app's name; `at` defaults to now) |
 | `board_list_fields` / `board_create_field` / `board_set_field_value` | Custom fields (text, number, select, multi-select, date, checkbox, URL): list them, add one, set a task's value by field and option name |
 | `board_move_task` | Move to another column and/or position (`top` by default, `bottom`, or `1`, `2`, …) |
 | `board_delete_task` / `board_restore_task` | Move a task to the trash, or bring it back |
@@ -107,7 +146,7 @@ a note, a custom field or a project is left to the app, and so is sharing a proj
 | `notes_update` | Change the title, `pinned`, or the body: `body` replaces it, `append` adds to its end |
 | `notes_delete` / `notes_restore` / `notes_list_trash` | Move a note to the trash, bring it back, or see the trash |
 
-When a call goes wrong, Claude gets a message that says how to fix it, for example the list of valid column
+When a call goes wrong, the AI app gets a message that says how to fix it, for example the list of valid column
 names.
 
 ## Data
@@ -123,8 +162,8 @@ The database is a single SQLite file in WAL mode:
 
 That file is the **local profile**, used while nobody is signed in; it is never synced. Each Google account that
 signs in on the computer gets its own database next to it, `accounts/<user id>/workdesk.db`, and `profile.json`
-in the same folder names the active one. The app and the MCP server always open the active database, so Claude
-sees the same board as the window, before and after you sign in or out.
+in the same folder names the active one. The app and the MCP server always open the active database, so the AI
+app sees the same board as the window, before and after you sign in or out.
 
 To back it up, close the app and copy the folder. Setting `WORKDESK_DB=/path/to/file.db` points both the app and
 the MCP server at another file (and the folder around it), which is useful for testing.
@@ -139,7 +178,7 @@ Signing in is optional and never needed for anything but sync. In **Settings →
   tasks or notes in its local profile, Workdesk asks whether to copy them into the account. Columns, types and
   people with the same name (ignoring case) are merged, and copying twice never duplicates a task or a note.
 - Once signed in, the account's board and notes sync on their own: at start, a few seconds after each change (yours or
-  Claude's), every minute, and with **Sync now**. The small indicator in the sidebar shows syncing, synced, offline
+  an AI app's), every minute, and with **Sync now**. The small indicator in the sidebar shows syncing, synced, offline
   or an error. Without a connection everything keeps working and syncs later.
 - **Sign out** switches back to the local profile. The account's data stays on the computer, and signing in again
   continues where it left off.
@@ -157,8 +196,9 @@ The protocol is documented in [`docs/sync-protocol.md`](docs/sync-protocol.md).
 ## Self-hosting the sync server
 
 The server is `crates/server`: one binary (Axum) and a PostgreSQL database. It stores each account's records,
-issues tokens and runs the Google sign-in; it keeps no other data. With SMTP settings it emails project invitations
-(a link that opens the project in Workdesk); without them it sends no email.
+issues tokens and runs the Google sign-in; besides that it keeps only the website's anonymous daily counts (page
+views, visitors, download clicks) for its admin page. With SMTP settings it emails project invitations (a link that
+opens the project in Workdesk); without them it sends no email.
 
 1. Build it: `cargo build --release -p workdesk-server` (Rust 1.94 or newer) → `target/release/workdesk-server`.
 2. Create a PostgreSQL database and role for it. Migrations run when the server starts.
@@ -173,6 +213,10 @@ issues tokens and runs the Google sign-in; it keeps no other data. With SMTP set
    `GET /healthz` answers `{"status":"ok","protocol":4}` when the server and its database are up (`protocol` is the
    newest sync protocol version the server speaks; it also serves versions 3 and 2). The invitation emails link to
    `<PUBLIC_URL>/invite#<project>`, so serve the website's `site/invite.html` there (the public server does).
+6. Optionally, the admin page: serve the website's `site/` (its `/admin` page calls `/v1/admin/*` on the same origin)
+   and create an account with `workdesk-server --set-admin-password <username>` (the password is read from standard
+   input). It shows the website's visits and download clicks, the release downloads on GitHub
+   (`STATS_GITHUB_REPO`) and the accounts.
 
 [`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
 server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic

@@ -1,4 +1,4 @@
--- Workdesk schema v9: the bell's "General" notifications (DECISIONS D111). RELEASED MIGRATIONS ARE IMMUTABLE: never
+-- Workdesk schema v9: the bell's "General" notifications (DECISIONS D115). RELEASED MIGRATIONS ARE IMMUTABLE: never
 -- edit this file, add a new one instead.
 --
 -- What other members did that concerns this account (assigned it a task, changed its role, removed it from a

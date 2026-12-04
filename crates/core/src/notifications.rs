@@ -1,4 +1,4 @@
-//! The bell's "General" notifications (DECISIONS D111): what other members did that concerns this account (assigned
+//! The bell's "General" notifications (DECISIONS D115): what other members did that concerns this account (assigned
 //! it a task, changed its role, removed it from a project), as the sync server recorded it (`GET /v1/notifications`,
 //! `docs/sync-protocol.md` → Notifications).
 //!

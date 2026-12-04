@@ -1,4 +1,4 @@
-//! Running in the background and system notifications (DECISIONS D112, contract: docs/ipc.md → Background). The
+//! Running in the background and system notifications (DECISIONS D116, contract: docs/ipc.md → Background). The
 //! preferences belong to this computer, whatever profile is active ([`crate::background`]).
 
 use serde::Deserialize;

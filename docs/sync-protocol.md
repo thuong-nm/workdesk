@@ -20,7 +20,9 @@ version behind it.
 
 - `Workdesk-Protocol: <n>` request header, a positive integer. A request without it is treated as version 1. The
   two routes a browser opens during the Google sign-in (`GET /v1/auth/google/start` and `/callback`) are not
-  versioned: a browser sends no header.
+  versioned: a browser sends no header. Neither are `/v1/admin/*` (the website's admin page) and
+  `/v1/stats/event` (the website's anonymous counts): the website calls them, not the app, and they are not part of
+  this protocol (see `crates/server/src/admin.rs` and `stats.rs`).
 - The server supports its current version `N` and at least `N − 1` (version 4 keeps serving 2 as well: it costs
   nothing). Any other value → `426 unsupported_protocol` ("Update Workdesk to keep syncing."). Clients show that
   message and stop syncing until updated.

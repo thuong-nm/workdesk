@@ -8,7 +8,8 @@
 //! version, field stamps, projects). Every response carries `Workdesk-Protocol: N`.
 //!
 //! The browser routes of the Google sign-in ([`UNVERSIONED_PATHS`]) are not versioned: a browser sends no header,
-//! and they answer with HTML pages and redirects, not the protocol.
+//! and they answer with HTML pages and redirects, not the protocol. Neither are the admin page's API and the
+//! website's counts ([`UNVERSIONED_PREFIXES`]): the website calls them, not the app.
 //!
 //! | Version | Change |
 //! |---|---|
@@ -42,6 +43,9 @@ pub const ROLES_SINCE: u32 = 4;
 pub const DRAWINGS_SINCE: u32 = 5;
 /// Paths under `/v1/` that a browser opens (the Google sign-in): never versioned.
 pub const UNVERSIONED_PATHS: [&str; 2] = ["/v1/auth/google/start", "/v1/auth/google/callback"];
+/// Prefixes under `/v1/` that the website calls (the admin page, [`crate::admin`]; its counts, [`crate::stats`]):
+/// never versioned, and not part of the sync protocol.
+pub const UNVERSIONED_PREFIXES: [&str; 2] = ["/v1/admin/", "/v1/stats/"];
 /// `Workdesk-Protocol` (header names are case-insensitive; HTTP/1 sends it as written here).
 pub const PROTOCOL_HEADER: HeaderName = HeaderName::from_static("workdesk-protocol");
 
@@ -68,11 +72,14 @@ pub fn negotiate(header: Option<&HeaderValue>) -> Option<u32> {
 }
 
 /// Middleware: `426 unsupported_protocol` for `/v1/*` requests in an unsupported version, else records the
-/// [`ClientProtocol`] and continues. Other paths (`/healthz`) and the browser routes ([`UNVERSIONED_PATHS`]) are not
-/// versioned.
+/// [`ClientProtocol`] and continues. Other paths (`/healthz`), the browser routes ([`UNVERSIONED_PATHS`]) and the
+/// website's routes ([`UNVERSIONED_PREFIXES`]) are not versioned.
 pub async fn check_version(mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    if !path.starts_with("/v1/") || UNVERSIONED_PATHS.contains(&path) {
+    if !path.starts_with("/v1/")
+        || UNVERSIONED_PATHS.contains(&path)
+        || UNVERSIONED_PREFIXES.iter().any(|p| path.starts_with(p))
+    {
         return next.run(req).await;
     }
     match negotiate(req.headers().get(&PROTOCOL_HEADER)) {

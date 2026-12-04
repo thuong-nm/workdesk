@@ -84,6 +84,10 @@ pub struct RateLimits {
     pub google_exchange: u32,
     /// `POST /v1/auth/refresh`.
     pub refresh: u32,
+    /// `POST /v1/admin/login` and `POST /v1/admin/password` (password guesses; not part of the sync contract).
+    pub admin_login: u32,
+    /// `POST /v1/stats/event` (the website's anonymous counts; over the limit they are dropped, not refused).
+    pub stats_event: u32,
 }
 
 impl Default for RateLimits {
@@ -93,6 +97,8 @@ impl Default for RateLimits {
             google_callback: 20,
             google_exchange: 10,
             refresh: 30,
+            admin_login: 5,
+            stats_event: 60,
         }
     }
 }
@@ -238,6 +244,23 @@ pub struct Config {
     pub rate_limits: RateLimits,
     /// `SMTP_*`: invitation emails; `None` = the server sends no email.
     pub mail: Option<MailConfig>,
+    /// `STATS_GITHUB_REPO` — `owner/name` of the GitHub repository whose release downloads the admin page shows
+    /// (default [`DEFAULT_STATS_GITHUB_REPO`]; `none` = not asked). [`Config::new`] leaves it `None`.
+    pub stats_github_repo: Option<String>,
+}
+
+/// Default `STATS_GITHUB_REPO`: where Workdesk's installers are published.
+pub const DEFAULT_STATS_GITHUB_REPO: &str = "thuong-nm/workdesk";
+
+/// `owner/name`, each part made of letters, digits, `-`, `_` and `.` (what GitHub allows).
+fn is_github_repo(value: &str) -> bool {
+    let part = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 100
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    matches!(value.split_once('/'), Some((owner, name)) if part(owner) && part(name))
 }
 
 impl fmt::Debug for Config {
@@ -252,6 +275,7 @@ impl fmt::Debug for Config {
             .field("database_max_connections", &self.database_max_connections)
             .field("rate_limits", &self.rate_limits)
             .field("mail", &self.mail)
+            .field("stats_github_repo", &self.stats_github_repo)
             .finish()
     }
 }
@@ -333,6 +357,18 @@ impl Config {
 
         let mail = MailConfig::from_lookup(&lookup)?;
 
+        let stats_github_repo = match get("STATS_GITHUB_REPO") {
+            None => Some(DEFAULT_STATS_GITHUB_REPO.to_string()),
+            Some(v) if matches!(v.to_ascii_lowercase().as_str(), "none" | "off") => None,
+            Some(v) if is_github_repo(&v) => Some(v),
+            Some(_) => {
+                return Err(invalid(
+                    "STATS_GITHUB_REPO",
+                    "expected owner/name (e.g. thuong-nm/workdesk) or none",
+                ))
+            }
+        };
+
         Ok(Config {
             database_url,
             jwt_secret,
@@ -343,10 +379,12 @@ impl Config {
             database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
             rate_limits: RateLimits::default(),
             mail,
+            stats_github_repo,
         })
     }
 
-    /// A configuration for tests / embedding: Google and email off, no proxy, default limits, bound to `127.0.0.1:0`.
+    /// A configuration for tests / embedding: Google, email and GitHub download counts off, no proxy, default
+    /// limits, bound to `127.0.0.1:0`.
     pub fn new(
         database_url: impl Into<String>,
         jwt_secret: impl Into<Vec<u8>>,
@@ -362,6 +400,7 @@ impl Config {
             database_max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
             rate_limits: RateLimits::default(),
             mail: None,
+            stats_github_repo: None,
         }
     }
 
@@ -420,8 +459,39 @@ mod tests {
         assert!(!c.trust_proxy);
         assert_eq!(c.rate_limits, RateLimits::default());
         assert!(c.mail.is_none());
+        assert_eq!(
+            c.stats_github_repo.as_deref(),
+            Some(DEFAULT_STATS_GITHUB_REPO)
+        );
         let dbg = format!("{c:?}");
         assert!(!dbg.contains(SECRET) && !dbg.contains("postgres://x"));
+    }
+
+    #[test]
+    fn stats_github_repo() {
+        let base = [("DATABASE_URL", "postgres://x"), ("JWT_SECRET", SECRET)];
+        let repo = |v: &str| cfg(&[base[0], base[1], ("STATS_GITHUB_REPO", v)]);
+        assert_eq!(
+            repo("someone/fork.rs")
+                .unwrap()
+                .stats_github_repo
+                .as_deref(),
+            Some("someone/fork.rs")
+        );
+        assert_eq!(repo("none").unwrap().stats_github_repo, None);
+        assert_eq!(repo("OFF").unwrap().stats_github_repo, None);
+        for bad in ["workdesk", "a/b/c", "a/", "/b", "a b/c", "a/b?x=1"] {
+            assert!(
+                matches!(
+                    repo(bad),
+                    Err(ConfigError::Invalid {
+                        name: "STATS_GITHUB_REPO",
+                        ..
+                    })
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

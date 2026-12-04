@@ -1,5 +1,5 @@
 //! The server's notification feed through the sync engine (`docs/sync-protocol.md` → Notifications, DECISIONS
-//! D111): events are fetched after each cycle's pull into the bell's General tab, announced once, never as history.
+//! D115): events are fetched after each cycle's pull into the bell's General tab, announced once, never as history.
 
 mod support;
 

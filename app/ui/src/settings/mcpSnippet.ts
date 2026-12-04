@@ -17,7 +17,17 @@ export function claudeCodeCommand(mcp: AppInfo['mcp'], platform: AppInfo['platfo
   return ['claude', 'mcp', 'add', 'workdesk', '--', mcp.command, ...mcp.args].map((a, i) => (i < 5 ? a : quoteArg(a, platform))).join(' ');
 }
 
-/** The `mcpServers` entry for claude_desktop_config.json. */
-export function claudeDesktopConfig(mcp: AppInfo['mcp']): string {
+/** The `mcpServers` entry most apps read: claude_desktop_config.json, Grok Build's (Cursor's) mcp.json, Gemini CLI, … */
+export function mcpServersConfig(mcp: AppInfo['mcp']): string {
   return JSON.stringify({ mcpServers: { workdesk: { command: mcp.command, args: mcp.args } } }, null, 2);
+}
+
+/** The `servers` entry of VS Code's mcp.json. */
+export function vscodeConfig(mcp: AppInfo['mcp']): string {
+  return JSON.stringify({ servers: { workdesk: { type: 'stdio', command: mcp.command, args: mcp.args } } }, null, 2);
+}
+
+/** The arguments on one line, quoted for the platform's shell where needed (for apps with a command and an arguments field). */
+export function argsLine(mcp: AppInfo['mcp'], platform: AppInfo['platform']): string {
+  return mcp.args.map((a) => quoteArg(a, platform)).join(' ');
 }

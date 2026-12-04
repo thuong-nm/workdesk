@@ -1,5 +1,5 @@
 //! The JSON shapes tools return. Every reference to a column, type or person carries both its id and its
-//! name, so Claude can show names and pass ids back.
+//! name, so the AI app can show names and pass ids back.
 
 use std::collections::BTreeMap;
 
@@ -134,7 +134,7 @@ fn type_of(t: &Task) -> Option<TypeOut> {
     })
 }
 
-/// A custom field value as Claude reads it: a select option by its name, a multi-select by its option names; the
+/// A custom field value as the AI app reads it: a select option by its name, a multi-select by its option names; the
 /// other kinds as stored (text, number, true/false, "YYYY-MM-DD").
 fn display_value(field: &Field, value: &Value) -> Value {
     let name = |id: &Value| {
@@ -325,7 +325,7 @@ pub(crate) struct UpdateOut {
     /// When it happened (UTC).
     pub at: String,
     pub text: String,
-    /// Who wrote it ("Claude" for updates added here; may be empty).
+    /// Who wrote it (for updates added here, the AI app's name: [`crate::client::author`]; may be empty).
     pub author: String,
     /// Set when the entry is a column change the app recorded (D94): the columns' names as they were then.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -541,7 +541,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 const MS_PER_DAY: i64 = 86_400_000;
 
-/// Reads a moment Claude gives as ISO 8601 — a date (`2026-03-14`: midday UTC, so it falls on that day in nearly every
+/// Reads a moment the AI app gives as ISO 8601 — a date (`2026-03-14`: midday UTC, so it falls on that day in nearly every
 /// time zone) or a date and time (`2026-03-14T09:30`, seconds and fractions optional, `T` or a space; UTC unless it
 /// ends with `Z` or an offset like `+07:00`) — as ms since the Unix epoch.
 pub(crate) fn parse_when(text: &str) -> Result<i64, ToolError> {
