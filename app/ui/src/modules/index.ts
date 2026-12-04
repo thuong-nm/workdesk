@@ -3,8 +3,9 @@ import type { ModuleDef } from './types';
 import { boardModule } from './board';
 import { notesModule } from './notes';
 import { drawingsModule } from './drawings';
+import { reportModule } from './report';
 
-export const MODULES: ModuleDef[] = [boardModule, notesModule, drawingsModule];
+export const MODULES: ModuleDef[] = [boardModule, notesModule, drawingsModule, reportModule];
 
 export const findModule = (id: string) => MODULES.find((m) => m.id === id);
 export type { ModuleDef } from './types';

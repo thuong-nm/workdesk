@@ -215,6 +215,13 @@ const ICONS = {
   toFront: (g) => [g.rectangle(9, 9, 11, 11, o(141, { strokeWidth: 1.5 })), g.rectangle(4, 4, 11, 11, o(142, { fill: 'currentColor', fillStyle: 'hachure', hachureGap: 3 }))],
   /** Send to back: a box under another. */
   toBack: (g) => [g.rectangle(4, 4, 11, 11, o(143, { fill: 'currentColor', fillStyle: 'hachure', hachureGap: 3 })), g.rectangle(9, 9, 11, 11, o(144, { strokeWidth: 1.5 }))],
+  /** A sheet with a rising bar chart: the Report module. */
+  report: (g) => [
+    g.rectangle(4, 4, 16, 16, o(145)),
+    g.line(8.5, 16.5, 8.5, 12.5, o(146)),
+    g.line(12, 16.5, 12, 8.5, o(147)),
+    g.line(15.5, 16.5, 15.5, 10.5, o(148)),
+  ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;

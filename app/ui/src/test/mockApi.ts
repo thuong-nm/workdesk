@@ -2,6 +2,7 @@
 //   vi.mock('@/lib/api', async (orig) => ({ ...(await orig<typeof import('@/lib/api')>()), api: (await import('@/test/mockApi')).mockApi }));
 import { vi, type Mock } from 'vitest';
 import type {
+  ActivityQuery,
   Api,
   BackgroundChanges,
   Field,
@@ -85,6 +86,15 @@ export function resetMockApi() {
     notificationsDue: async () => [],
     notificationsGeneral: async () => [],
     notificationsMarkRead: async () => null,
+    reportActivity: async (q: ActivityQuery) => ({
+      from: q.from,
+      to: q.to,
+      me: '',
+      authors: [],
+      unattributedHidden: 0,
+      summary: { tasks: 0, done: 0, created: 0, updates: 0, moves: 0 },
+      boards: [],
+    }),
     backgroundGet: async () => clone(fx.background),
     backgroundSet: async (settings: BackgroundChanges) => ({ ...clone(fx.background), ...settings }),
     appSetLocale: async () => null,
@@ -292,7 +302,7 @@ export function resetMockApi() {
     'projectsDelete', 'projectsInvite', 'projectsCancelInvite', 'projectsRemoveMember', 'projectsLeave', 'projectsInvitations',
     'projectsJoin', 'projectsDecline', 'onProjectsChanged', 'projectsSetMemberRole', 'appTakeOpenRequest', 'onOpenProject',
     'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue', 'notificationsGeneral', 'notificationsMarkRead',
-    'backgroundGet', 'backgroundSet', 'appSetLocale', 'onNotificationOpen',
+    'backgroundGet', 'backgroundSet', 'appSetLocale', 'onNotificationOpen', 'reportActivity',
   ];
   for (const n of names) {
     (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));

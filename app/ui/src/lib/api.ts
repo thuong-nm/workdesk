@@ -323,6 +323,73 @@ export interface DueTask {
   personal: boolean;
   role: Role;
 }
+/** What happened on the tasks of every board in a range of time (`report_activity`, DECISIONS D125). */
+export interface ActivityQuery {
+  /** ms epoch, included. */
+  from: number;
+  /** ms epoch, excluded; at most 366 days after `from`. */
+  to: number;
+  /** Boards (ids, codes or names); missing or [] = every board. */
+  projects?: string[];
+  /** Only what this author did (case-insensitive; "" = no author). Edits and trash moves, which have no author, are then left out. */
+  author?: string | null;
+}
+export interface Activity {
+  from: number;
+  to: number;
+  /** The author name of the person's own changes; "" on the local profile. */
+  me: string;
+  /** Who created, moved or wrote something in the range, before `author`: `me` first. */
+  authors: string[];
+  /** Edits and trash moves the `author` filter left out (0 without it). */
+  unattributedHidden: number;
+  /** What the report holds, counted (after `author`). */
+  summary: ActivitySummary;
+  /** The personal board first, then the projects; only boards with something to show. */
+  boards: BoardActivity[];
+}
+export interface ActivitySummary {
+  /** Tasks something happened to. */
+  tasks: number;
+  /** Tasks moved to a column of finished tasks. */
+  done: number;
+  created: number;
+  updates: number;
+  moves: number;
+}
+export interface BoardActivity {
+  projectId: string;
+  name: string;
+  code: string;
+  /** Most recently active first. */
+  tasks: TaskActivity[];
+}
+export interface TaskActivity {
+  id: string;
+  code: string;
+  title: string;
+  columnName: string;
+  columnColor: Color;
+  columnDone: boolean;
+  typeName: string | null;
+  typeColor: Color | null;
+  /** In the trash now. */
+  deleted: boolean;
+  /** Oldest first. */
+  events: ActivityEvent[];
+}
+/** A task field whose edit a report names. */
+export type EditedField = 'title' | 'description' | 'type' | 'priority' | 'startDate' | 'dueDate' | 'assignees' | 'source' | 'sourceDetail';
+/** Something that happened to a task; `at`: ms epoch. */
+export type ActivityEvent =
+  | { kind: 'created'; at: number; author: string }
+  /** Column names as they were; `done`: `to` holds finished tasks. */
+  | { kind: 'moved'; at: number; author: string; from: string; to: string; done: boolean }
+  | { kind: 'update'; at: number; author: string; id: string; text: string }
+  /** The last edit in the range of these fields; who made it is not known. */
+  | { kind: 'edited'; at: number; fields: EditedField[]; customFields: string[] }
+  | { kind: 'trashed'; at: number }
+  | { kind: 'restored'; at: number };
 /** What a general notification reports: someone assigned you a task, changed your role, removed you from a project. */
 export type GeneralKind = 'taskAssigned' | 'roleChanged' | 'removedFromProject';
 /**
@@ -820,6 +887,10 @@ export const api = {
   notificationsGeneral: () => call<GeneralNotification[]>('notifications_general'),
   /** Marks those general notifications read; `null` = all of them. */
   notificationsMarkRead: (ids: string[] | null) => call<null>('notifications_mark_read', { ids }),
+
+  // Report (docs/ipc.md → Report)
+  /** The tasks something happened to between `query.from` and `query.to`, board by board. */
+  reportActivity: (query: ActivityQuery) => call<Activity>('report_activity', { query }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */

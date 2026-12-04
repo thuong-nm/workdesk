@@ -17,6 +17,12 @@ export function parseDay(iso: string): Date | null {
   return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d ? date : null;
 }
 
+/** "YYYY-MM-DD" of the local day of `d`. */
+export function localDay(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** The formatters for the language in use, made again only when it changes. */
 let formats: { locale: string | undefined; dayShort: Intl.DateTimeFormat; dayLong: Intl.DateTimeFormat; moment: Intl.DateTimeFormat } | null =
   null;

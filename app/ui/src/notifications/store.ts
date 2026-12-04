@@ -4,6 +4,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { api, errorMessage, type AccountStatus, type DueTask, type GeneralNotification, type Invitation } from '@/lib/api';
+import { localDay } from '@/lib/dates';
 import { S } from '@/lib/strings';
 import { useNow } from '@/lib/syncStatus';
 import { useAccount } from '@/stores/account';
@@ -64,11 +65,6 @@ interface NotificationsState {
   openTask: (projectId: string, taskId: string) => Promise<void>;
 }
 
-/** "YYYY-MM-DD" of a local day. */
-export function localDay(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
 const dayAfter = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
 
 export const profileKey = (status: AccountStatus | null): string | null =>

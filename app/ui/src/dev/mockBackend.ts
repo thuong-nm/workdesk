@@ -12,6 +12,10 @@ import {
   SYNC_STATUS_EVENT,
   type AccountStatus,
   type AccountUser,
+  type Activity,
+  type ActivityEvent,
+  type ActivityQuery,
+  type BoardActivity,
   type AppliedChanges,
   type BackgroundChanges,
   type BackgroundSettings,
@@ -1398,6 +1402,81 @@ const fieldTrashAll = () =>
   boardIds()
     .flatMap((b) => onBoard(b, () => fields.filter((f) => f.deleted).map((f) => ({ field: { ...f }, board: trashBoard(b), trashedAt: f.updatedAt }))))
     .sort((x, y) => y.trashedAt - x.trashedAt || (x.field.id < y.field.id ? -1 : 1));
+/**
+ * `report_activity` (docs/ipc.md → Report), roughly: creations and timeline entries in the range, an edit at a task's
+ * `updatedAt` (a minute after its creation or later), and trash moves. Core reads the field stamps instead.
+ */
+function reportActivity(q: ActivityQuery): Activity {
+  if (!(q.to > q.from)) throw err('invalid', 'The end of the range must be after its start.');
+  if (q.to - q.from > 366 * DAY + 60 * MIN) throw err('invalid', 'A report covers at most 366 days; pick a shorter range.');
+  const inRange = (at: number) => at >= q.from && at < q.to;
+  const key = (n: string) => n.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+  const me = account.user ? account.user.name || account.user.email : '';
+  const counts = new Map<string, [string, number]>();
+  let hidden = 0;
+  const wanted = q.projects?.length ? boardIds().filter((b) => q.projects!.includes(b)) : boardIds();
+  const boardsOut: BoardActivity[] = [];
+  for (const b of wanted) {
+    const tasks = onBoard(b, () =>
+      [...rows, ...trash].map((r) => {
+        const events: ActivityEvent[] = [];
+        if (inRange(r.createdAt)) events.push({ kind: 'created', at: r.createdAt, author: r.createdBy });
+        for (const u of taskUpdates) {
+          if (u.taskId !== r.id || u.deleted || !inRange(u.at)) continue;
+          events.push(
+            u.kind === 'move'
+              ? { kind: 'moved', at: u.at, author: u.author, from: u.fromColumn, to: u.toColumn, done: !!columns.find((c) => c.name === u.toColumn)?.done }
+              : { kind: 'update', at: u.at, author: u.author, id: u.id, text: u.text },
+          );
+        }
+        if (inRange(r.updatedAt) && r.updatedAt > r.createdAt + MIN && !events.some((e) => e.at === r.updatedAt)) {
+          events.push({ kind: 'edited', at: r.updatedAt, fields: ['description'], customFields: [] });
+        }
+        const gone = trashedAt.get(r.id);
+        if (trash.includes(r) && gone !== undefined && inRange(gone)) events.push({ kind: 'trashed', at: gone });
+        events.sort((x, y) => x.at - y.at);
+        for (const e of events) {
+          if (!('author' in e)) continue;
+          const c = counts.get(key(e.author)) ?? [e.author, 0];
+          counts.set(key(e.author), [c[0], c[1] + 1]);
+        }
+        const kept =
+          q.author === undefined || q.author === null
+            ? events
+            : events.filter((e) => {
+                if (!('author' in e)) hidden++;
+                return 'author' in e && key(e.author) === key(q.author!);
+              });
+        const c = columns.find((x) => x.id === r.columnId);
+        const ty = types.find((x) => x.id === r.typeId);
+        return {
+          id: r.id, code: codeOf(r), title: r.title, columnName: c?.name ?? '', columnColor: c?.color ?? 'pencil', columnDone: !!c?.done,
+          typeName: ty?.name ?? null, typeColor: ty?.color ?? null, deleted: trash.includes(r), events: kept,
+        };
+      }),
+    )
+      .filter((t) => t.events.length > 0)
+      .sort((x, y) => y.events[y.events.length - 1].at - x.events[x.events.length - 1].at);
+    if (tasks.length) {
+      const board = trashBoard(b);
+      boardsOut.push({ projectId: board.id, name: board.name, code: projects.find((p) => p.id === b)?.code ?? '', tasks });
+    }
+  }
+  const authors = [...counts.entries()]
+    .sort(([ka, [, a]], [kb, [, bb]]) => Number(kb === key(me)) - Number(ka === key(me)) || bb - a)
+    .map(([, [name]]) => name);
+  const all = boardsOut.flatMap((b) => b.tasks);
+  const events = all.flatMap((t) => t.events);
+  const summary = {
+    tasks: all.length,
+    done: all.filter((t) => t.events.some((e) => e.kind === 'moved' && e.done)).length,
+    created: events.filter((e) => e.kind === 'created').length,
+    updates: events.filter((e) => e.kind === 'update').length,
+    moves: events.filter((e) => e.kind === 'moved').length,
+  };
+  return { from: q.from, to: q.to, me, authors, unattributedHidden: hidden, summary, boards: boardsOut };
+}
+
 /** `notifications_due`: tasks due on or before `until` on every board, not in a done column. */
 function dueTasks(today: string, until: string) {
   const day = /^\d{4}-\d{2}-\d{2}$/;
@@ -1434,6 +1513,7 @@ function handle(cmd: string, a: Args): unknown {
   if (cmd === 'board_list_trash_all') return trashAll();
   if (cmd === 'board_list_field_trash_all') return fieldTrashAll();
   if (cmd === 'board_list_all_tasks') return allTasks(a.filter as TaskFilter);
+  if (cmd === 'report_activity') return reportActivity(a.query);
   if (cmd === 'notifications_due') return dueTasks(a.today, a.until);
   if (cmd === 'notifications_general') return generalList();
   if (cmd === 'notifications_mark_read') {
