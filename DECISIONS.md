@@ -733,6 +733,38 @@ in and opens it afterwards.
 (the code paths and their tests stay as they are), while dropping it would only have cut off very old copies (0.1.x)
 and rewritten many tests.
 
+## After 1.3.0: the admin page
+
+(D103–D110 are taken by the Drawings module, decided on its own branch; D111–D112 are under Architecture.)
+
+**D113 — An admin page on the website, with its own password accounts.** Asked by the user: one page,
+`https://workdesk.thuongnm.info.vn/admin`, to see how many people visit, download and use Workdesk; read-only (no
+editing or deleting accounts: that stays the manual procedure of DEPLOY.md). The page is a static file of the website
+(`site/admin.html`, same CSP, no build step) calling `/v1/admin/*` on the sync server, which nginx already proxies, so
+nothing on the host but the binary and the website changes. The routes are not versioned and not part of the sync
+protocol: the website calls them, not the app. Operators are not Workdesk users (no Google account involved): a
+username and an argon2id-hashed password, created on the host with `workdesk-server --set-admin-password <username>`,
+which reads the password from standard input; `scripts/create-admin.sh` asks for it locally and pipes it over SSH.
+No password is ever in the repository, which is public. A sign-in is an opaque token in an `HttpOnly; SameSite=Strict`
+cookie limited to `/v1/admin` (`Secure` behind https), stored hashed, valid 12 hours; every `POST` takes JSON, which a
+cross-site form cannot send. Sign-in and password changes are limited to 5 a minute per address, an unknown username
+costs the same argon2 check as a wrong password, and neither the username of a refused attempt nor any password is
+logged. Changing the password signs out the account's other sessions; setting it on the host signs out all of them.
+The interface is in Vietnamese: its only readers are the operator. Release downloads come from GitHub's public API
+(`download_count` per file, totals since the release, no daily history), read at most every 15 minutes
+(`STATS_GITHUB_REPO`, `none` to turn it off); `latest.json` is counted apart as "update checks".
+
+**D114 — The website counts visits and download clicks anonymously.** Asked by the user. The privacy policy promised
+"no analytics", so the counting is designed to be describable in one honest paragraph there, which now replaces
+that promise: the pages send one beacon when they open and one per download click (`/v1/stats/event`, same origin,
+`sendBeacon`); the server keeps only totals per UTC day — views per page (`/`, `/privacy`, `/invite` only), visitors,
+clicks per system (Windows, macOS, Linux only) — and stores no address, user agent, cookie or identifier. Visitors
+are told apart within a day by a salted hash of address and user agent kept in memory, the salt random and replaced
+each day, so the number is "different visitors per day", summed over days, and a restart may count a visitor twice.
+Do Not Track and Global Privacy Control are honoured in the page and on the server, robots that say so and requests
+over 60 a minute per address are dropped, and the endpoint always answers `204` so it reveals nothing. A third-party
+analytics service was not considered: it would contradict the policy and add a script origin to the CSP.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

@@ -17,6 +17,17 @@ Entry format:
 
 ---
 
+## 2026-12-04 — The admin page showed its sign-in form above the dashboard (fixed before the first commit)
+
+- **Symptom:** in headless Chrome, after signing in on `/admin`, the "Đăng nhập" card stayed on top of the dashboard.
+- **Root cause:** `site/assets/admin.css` gave `.admin-login` `display: flex`; an author rule beats the user-agent
+  `[hidden] { display: none }`, so setting `hidden` from `admin.js` hid nothing.
+- **Fix:** `.admin [hidden] { display: none !important; }` at the top of `admin.css`.
+- **Verified by:** the same headless Chrome run (login, dashboard, logout) at 1280 and 390 px wide, screenshots
+  checked.
+- **Lesson:** any element toggled with `hidden` that also gets a `display` rule needs a `[hidden]` override; look at a
+  screenshot after each state change, not only at the DOM.
+
 ## 2026-12-03 — The Store manifest's protocol used an attribute makeappx refuses (fix after a4b0c1e)
 
 - **Symptom:** MSIX run 47147790221 (started by hand on the branch, before any release) failed in makeappx: "The

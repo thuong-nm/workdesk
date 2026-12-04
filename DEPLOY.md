@@ -97,6 +97,27 @@ ssh <host> 'systemd-run --quiet --wait --pipe -p EnvironmentFile=/opt/workdesk/.
 The log says `email=true` at start. The emails link to `/invite` on the website, so deploy the website too. Gmail
 sends about 500 emails a day from one account; the server's own limits stay well below.
 
+### Admin page
+
+`https://workdesk.thuongnm.info.vn/admin` (DECISIONS D113, D114): the website's visits and download clicks, the
+release downloads on GitHub and the accounts, read-only. It is `site/admin.html` (deployed with the website) calling
+`/v1/admin/*` on the sync server; nginx needs no change (`/admin` is served as `admin.html`, `/v1/` is proxied). An
+account is created, or given a new password (which signs it out everywhere), with:
+
+```bash
+scripts/create-admin.sh <host> <username>
+```
+
+It asks for the password here (twice, hidden) and pipes it over SSH to
+`workdesk-server --set-admin-password <username>`, run like `--send-test-email` with the service's `.env` and user;
+the password is never in a command line, a file or a log. Passwords are at least 8 characters. Change it later on the
+page itself ("Đổi mật khẩu"). To remove an account:
+`sudo -u postgres psql -d workdesk -c "DELETE FROM admin_users WHERE username = '<username>'"`.
+
+The website's counts arrive at `POST /v1/stats/event` from `assets/count.js` on `/`, `/privacy` and `/invite`, and are
+kept as daily totals in `site_daily_counts`. Release downloads come from GitHub's public API at most every 15 minutes
+(`STATS_GITHUB_REPO` in `.env`, default `thuong-nm/workdesk`, `none` to turn it off).
+
 ## Updating
 
 ### The sync server

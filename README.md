@@ -196,8 +196,9 @@ The protocol is documented in [`docs/sync-protocol.md`](docs/sync-protocol.md).
 ## Self-hosting the sync server
 
 The server is `crates/server`: one binary (Axum) and a PostgreSQL database. It stores each account's records,
-issues tokens and runs the Google sign-in; it keeps no other data. With SMTP settings it emails project invitations
-(a link that opens the project in Workdesk); without them it sends no email.
+issues tokens and runs the Google sign-in; besides that it keeps only the website's anonymous daily counts (page
+views, visitors, download clicks) for its admin page. With SMTP settings it emails project invitations (a link that
+opens the project in Workdesk); without them it sends no email.
 
 1. Build it: `cargo build --release -p workdesk-server` (Rust 1.94 or newer) → `target/release/workdesk-server`.
 2. Create a PostgreSQL database and role for it. Migrations run when the server starts.
@@ -212,6 +213,10 @@ issues tokens and runs the Google sign-in; it keeps no other data. With SMTP set
    `GET /healthz` answers `{"status":"ok","protocol":4}` when the server and its database are up (`protocol` is the
    newest sync protocol version the server speaks; it also serves versions 3 and 2). The invitation emails link to
    `<PUBLIC_URL>/invite#<project>`, so serve the website's `site/invite.html` there (the public server does).
+6. Optionally, the admin page: serve the website's `site/` (its `/admin` page calls `/v1/admin/*` on the same origin)
+   and create an account with `workdesk-server --set-admin-password <username>` (the password is read from standard
+   input). It shows the website's visits and download clicks, the release downloads on GitHub
+   (`STATS_GITHUB_REPO`) and the accounts.
 
 [`deploy/`](deploy/) holds the systemd unit, nginx site, backup job and host setup script used for the public
 server, and [`scripts/deploy-server.sh`](scripts/deploy-server.sh) updates a running server (build, upload, atomic
