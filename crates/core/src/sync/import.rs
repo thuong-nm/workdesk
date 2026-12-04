@@ -533,7 +533,7 @@ fn copy_into(
         &mut r.people_merged,
     )?;
     let default_column = crate::board::default_column_id(conn, ws)?;
-    // The copies are numbered after the account board's tasks, in the order they were created (D103).
+    // The copies are numbered after the account board's tasks, in the order they were created (D119).
     let mut numbers: HashMap<&str, i64> = HashMap::new();
     {
         let mut by_age: Vec<&LocalTask> = src.tasks.iter().collect();

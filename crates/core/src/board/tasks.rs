@@ -12,7 +12,7 @@ use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, sortkey, Error, Result, Store};
 
 const MAX_TITLE: usize = 300;
-/// The longest source detail, in characters (D104).
+/// The longest source detail, in characters (D120).
 pub const MAX_SOURCE_DETAIL: usize = 100_000;
 
 const SELECT: &str =
@@ -150,12 +150,12 @@ fn board_of_code(conn: &Connection, key: &str) -> Result<Option<String>> {
 }
 
 /// The board (its id) a task code names when it starts with a board's code (`WEB-11` → the board coded `WEB`;
-/// D103), so a task can be named by its code alone.
+/// D119), so a task can be named by its code alone.
 pub fn project_of_task_code(store: &Store, key: &str) -> Result<Option<String>> {
     board_of_code(store.conn(), key)
 }
 
-/// The next number on the board `ws` (D103): one above the highest any of its tasks has, trashed ones included, so a
+/// The next number on the board `ws` (D119): one above the highest any of its tasks has, trashed ones included, so a
 /// number is not given twice here. On a synced board the server keeps it or gives another one.
 pub(crate) fn next_number(conn: &Connection, ws: &str) -> Result<i64> {
     Ok(conn
@@ -165,7 +165,7 @@ pub(crate) fn next_number(conn: &Connection, ws: &str) -> Result<i64> {
         .query_row([ws], |r| r.get(0))?)
 }
 
-/// Finds a task of the board `ws` by id (trashed ones included), by code (`WEB-00011`, `WEB-11`, `#11`; D103) or by
+/// Finds a task of the board `ws` by id (trashed ones included), by code (`WEB-00011`, `WEB-11`, `#11`; D119) or by
 /// exact, case-insensitive title (live tasks only). The id of a task on another board is an error that names that
 /// board.
 pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
@@ -268,7 +268,7 @@ pub fn list_tasks(store: &Store, project: Option<&str>, filter: &TaskFilter) -> 
             let mut ids: HashSet<String> = search::matching_ids(conn, ws, ObjectKind::Task, text)?
                 .into_iter()
                 .collect();
-            // A task code finds its task too (D103).
+            // A task code finds its task too (D119).
             if let Some(number) = number_of_code(&board_code(conn, ws)?, text) {
                 let found: Vec<String> = conn
                     .prepare_cached(
@@ -525,7 +525,7 @@ pub(crate) fn key_at(
         .ok_or_else(|| Error::Invalid("could not compute a task position".into()))
 }
 
-/// A source detail as stored (D104): Markdown, at most [`MAX_SOURCE_DETAIL`] characters; blank = none.
+/// A source detail as stored (D120): Markdown, at most [`MAX_SOURCE_DETAIL`] characters; blank = none.
 fn valid_source_detail(text: &str) -> Result<String> {
     if text.trim().is_empty() {
         return Ok(String::new());
@@ -570,7 +570,7 @@ fn set_assignees(conn: &Connection, ws: &str, task_id: &str, names: &[String]) -
     write_assignees(conn, task_id, &people)
 }
 
-/// The assignees a task moved to the board `ws` keeps: on a project, the people named like one of its members (D107);
+/// The assignees a task moved to the board `ws` keeps: on a project, the people named like one of its members (D123);
 /// on the personal board, everyone (people are created for names it lacks).
 fn carried_assignees(conn: &Connection, ws: &str, names: &[String]) -> Result<Vec<Person>> {
     let mut out = Vec::new();
@@ -605,7 +605,7 @@ fn write_assignees(conn: &Connection, task_id: &str, people: &[Person]) -> Resul
 }
 
 /// Creates a task on `project`'s board (default column: "Pending"; default position: top of the column), with the
-/// board's next number (D103) and who created it (D106).
+/// board's next number (D119) and who created it (D122).
 pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> Result<Task> {
     let personal = store.workspace_id().to_string();
     let author = store.author().map(str::to_string);

@@ -13,7 +13,7 @@ pub struct User {
     /// ms since the Unix epoch.
     #[serde(default)]
     pub created_at: i64,
-    /// The account's picture (D105): a `data:image/(png|jpeg|webp);base64,…` URL, the one it uploaded or else its
+    /// The account's picture (D121): a `data:image/(png|jpeg|webp);base64,…` URL, the one it uploaded or else its
     /// Google picture; `""` = none. Servers before 1.4 don't send it.
     #[serde(default, deserialize_with = "null_as_empty")]
     pub avatar: String,

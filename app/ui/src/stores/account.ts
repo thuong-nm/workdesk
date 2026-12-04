@@ -35,7 +35,7 @@ interface AccountState {
   /** Resolves true once signed out. */
   signOut: () => Promise<boolean>;
   syncNow: () => Promise<void>;
-  /** Uploads a picture (`data:` URL), or with `null` goes back to the Google picture (D105). Resolves true when done. */
+  /** Uploads a picture (`data:` URL), or with `null` goes back to the Google picture (D121). Resolves true when done. */
   setAvatar: (avatar: string | null) => Promise<boolean>;
 }
 

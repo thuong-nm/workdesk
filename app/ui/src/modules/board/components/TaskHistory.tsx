@@ -6,7 +6,7 @@ import { Author } from './Author';
 
 /**
  * The task's status history, at the foot of its panel (DECISIONS D94): every move to another column the app recorded,
- * newest first — the columns' names as they were then, when, and who moved it (D106). Read-only. It shares the timeline the Updates section
+ * newest first — the columns' names as they were then, when, and who moved it (D122). Read-only. It shares the timeline the Updates section
  * loads (column changes are entries of it), so it shows nothing of its own while that loads or fails.
  */
 export function TaskHistory({ taskId }: { taskId: string }) {

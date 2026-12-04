@@ -389,12 +389,12 @@ async fn moving_a_task_to_another_project_makes_a_new_one_there() {
     assert_eq!(moved.type_color.as_deref(), Some("orange"));
     assert!(
         moved.assignees.is_empty(),
-        "a project's tasks go to its members only, and An and Bình aren't (D107)"
+        "a project's tasks go to its members only, and An and Bình aren't (D123)"
     );
     assert_eq!(
         (moved.number, moved.code.as_str()),
         (Some(1), "WEBSITE-00001"),
-        "the project's first number (D103)"
+        "the project's first number (D119)"
     );
     assert_eq!(moved.start_date.as_deref(), Some("2026-03-01"));
     assert_eq!(moved.due_date.as_deref(), Some("2026-03-14"));

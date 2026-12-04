@@ -23,7 +23,7 @@ pub(crate) fn list(conn: &Connection, ws: &str) -> Result<Vec<Person>> {
 }
 
 /// Everyone known to the workspace (people are created by assigning them on the personal board; a project's members
-/// each have one, `member` set, D107), with their pictures.
+/// each have one, `member` set, D123), with their pictures.
 pub fn list_people(store: &Store, project: Option<&str>) -> Result<Vec<Person>> {
     let ws = scope(store.conn(), store.workspace_id(), project)?;
     list(store.conn(), &ws)
@@ -55,7 +55,7 @@ pub(crate) fn resolve_existing(conn: &Connection, ws: &str, key: &str) -> Result
 }
 
 /// Resolves names (or ids) to people, creating a person for every unknown name. Duplicates are dropped and
-/// the order is kept. On a project (D107) only its members can be named, plus the people in `keep` (a task's
+/// the order is kept. On a project (D123) only its members can be named, plus the people in `keep` (a task's
 /// current assignees, so a former member stays on the tasks they had); nobody is created.
 pub(crate) fn resolve_or_create(
     conn: &Connection,
@@ -116,7 +116,7 @@ pub(crate) fn resolve_or_create(
     Ok(out)
 }
 
-/// The error for naming someone who isn't a member of the project `ws` (D107), listing its members.
+/// The error for naming someone who isn't a member of the project `ws` (D123), listing its members.
 fn not_a_member(conn: &Connection, ws: &str, name: &str, members: &[String]) -> Result<Error> {
     let names: Vec<String> = list(conn, ws)?
         .into_iter()

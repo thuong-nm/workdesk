@@ -47,10 +47,10 @@ interface Sheet {
 }
 
 /**
- * Right-side panel: the task's code (click to copy, D103) and title, then every property as a "label | value" row
- * (built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D108), the
- * source with its detail behind a button (D104) and the updates; who created it and its status history with who moved
- * it (D106);
+ * Right-side panel: the task's code (click to copy, D119) and title, then every property as a "label | value" row
+ * (built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D124), the
+ * source with its detail behind a button (D120) and the updates; who created it and its status history with who moved
+ * it (D122);
  * Move to project and Move to trash stay at its foot. Escape or a press outside it closes it (a press on a card opens
  * that card instead); picking another task slides the old sheet out, then the new one in.
  */
@@ -301,7 +301,7 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
               />
             </div>
 
-            {/* The source and its detail belong together, under the description (D104). */}
+            {/* The source and its detail belong together, under the description (D120). */}
             <div>
               <label className="field-label" htmlFor="task-source">
                 {S.task.source}
@@ -388,7 +388,7 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   );
 }
 
-/** "by Ada" with Ada's picture, when the task's creator is known (D106). */
+/** "by Ada" with Ada's picture, when the task's creator is known (D122). */
 function CreatedBy({ task }: { task: Task }) {
   const avatar = useAvatar(task.projectId, task.createdByPerson);
   return (

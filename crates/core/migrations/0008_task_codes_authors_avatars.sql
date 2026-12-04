@@ -1,5 +1,5 @@
 -- Workdesk schema v8: task numbers (task codes such as "WEB-00011"), a task's source detail, who created a task and
--- who wrote or caused an update, and people's avatars (DECISIONS D103–D107).
+-- who wrote or caused an update, and people's avatars (DECISIONS D119–D123).
 -- RELEASED MIGRATIONS ARE IMMUTABLE: never edit this file, add a new one instead.
 --
 -- Contract: docs/sync-protocol.md ("Entities", "Local schema"). New `data` keys of existing entities, so no protocol

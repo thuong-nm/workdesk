@@ -78,7 +78,7 @@ static SPECS: [EntitySpec; 9] = [
             f("name", Kind::Text("")),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
-            // '' or a data:image URL; written by the server on a member's person (migration 0008, D105).
+            // '' or a data:image URL; written by the server on a member's person (migration 0008, D121).
             f("avatar", Kind::Text("")),
         ],
         assignees: false,
@@ -126,8 +126,8 @@ static SPECS: [EntitySpec; 9] = [
             f("due_date", Kind::OptText),
             // "urgent" | "high" | "medium" | "low" (null = none); since migration 0006, no protocol bump.
             f("priority", Kind::OptText),
-            // Since migration 0008, no protocol bump: the task's number on its board (null = none yet; D103), its
-            // source detail (Markdown; D104), and who created it (name, and person id on the board; D106).
+            // Since migration 0008, no protocol bump: the task's number on its board (null = none yet; D119), its
+            // source detail (Markdown; D120), and who created it (name, and person id on the board; D122).
             f("number", Kind::OptInt),
             f("source_detail", Kind::Text("")),
             f("created_by", Kind::Text("")),
@@ -165,7 +165,7 @@ static SPECS: [EntitySpec; 9] = [
             f("kind", Kind::Text("")),
             f("from_column", Kind::Text("")),
             f("to_column", Kind::Text("")),
-            // The author's person id on the board ('' = none); since migration 0008 (D106).
+            // The author's person id on the board ('' = none); since migration 0008 (D122).
             f("author_person", Kind::Text("")),
         ],
         assignees: false,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 /**
- * Saves a text a moment after the last change while it is being typed, like a note (DECISIONS D108): `change` on every
+ * Saves a text a moment after the last change while it is being typed, like a note (DECISIONS D124): `change` on every
  * keystroke, `flush` to save what is pending at once (leaving the field). What is pending is saved when the component
  * goes away too, so closing the panel or the dialog keeps it. `save` is only called with a text that differs from
  * `current`.

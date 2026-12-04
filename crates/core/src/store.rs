@@ -81,7 +81,7 @@ pub struct Store {
     /// Read by `wd_sync_suppressed()` on this connection (see [`crate::sync::stamp`]).
     suppression: Suppression,
     /// Who acts through this connection when it is not the signed-in person (the MCP server: "Claude"): the name
-    /// written as a task's creator and an update's author (D106).
+    /// written as a task's creator and an update's author (D122).
     author: Option<String>,
 }
 
@@ -198,7 +198,7 @@ impl Store {
     }
 
     /// Writes made through this connection are credited to `name` (e.g. "Claude" for the MCP server) instead of the
-    /// signed-in person: a task's creator, an update's author, a column change (D106).
+    /// signed-in person: a task's creator, an update's author, a column change (D122).
     pub fn set_author(&mut self, name: &str) {
         let name = crate::text::collapse_spaces(name);
         self.author = (!name.is_empty()).then_some(name);

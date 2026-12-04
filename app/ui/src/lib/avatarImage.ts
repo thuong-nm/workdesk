@@ -1,10 +1,10 @@
 /** The side of an uploaded picture, in pixels (shown at 24 px; sharp on 2× and 3× screens). */
 export const AVATAR_SIDE = 96;
-/** The largest picture the server takes (bytes of its `data:` URL; DECISIONS D105). */
+/** The largest picture the server takes (bytes of its `data:` URL; DECISIONS D121). */
 export const MAX_AVATAR_BYTES = 32 * 1024;
 
 /**
- * A picture file as an avatar (D105): its centre cropped to a square, scaled to 96×96, as a WebP `data:` URL — or a
+ * A picture file as an avatar (D121): its centre cropped to a square, scaled to 96×96, as a WebP `data:` URL — or a
  * JPEG one on a webview that can't write WebP, on the paper colour (JPEG has no transparency) — at the highest quality
  * that stays under 32 KB. Rejects what isn't a readable image.
  */

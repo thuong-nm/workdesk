@@ -154,7 +154,7 @@ async fn a_member_who_leaves_loses_the_project_and_the_owner_keeps_everything() 
     let report = a.sync().await;
     assert!(!report.shared, "{report:?}");
     assert_eq!(members(&a, &p), [(ada_id, Role::Owner)]);
-    // Bo's person stays on the board, no longer a member (D107).
+    // Bo's person stays on the board, no longer a member (D123).
     let owner_person = before
         .members
         .iter()

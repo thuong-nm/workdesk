@@ -630,7 +630,7 @@ fn a_move_between_two_tasks_with_the_same_key_respreads_the_column() {
     assert_eq!(sorted.len(), 3, "keys are distinct again: {keys:?}");
 }
 
-/// Makes `name` a member of the project `ws` as the server would (its member person and the member list; D107).
+/// Makes `name` a member of the project `ws` as the server would (its member person and the member list; D123).
 fn add_member(s: &Store, ws: &str, user: &str, name: &str) -> String {
     let person = crate::projects::member_person_id(ws, user).unwrap();
     s.conn()
@@ -1635,9 +1635,9 @@ fn moving_a_task_to_another_project_carries_its_field_values() {
     );
 }
 
-// ------------------------------------------------------------------ task codes, source detail, authors (D103–D107)
+// ------------------------------------------------------------------ task codes, source detail, authors (D119–D123)
 
-/// Signs `user` in on `s` as the sync engine would (its name is the author of what the store writes, D106).
+/// Signs `user` in on `s` as the sync engine would (its name is the author of what the store writes, D122).
 fn sign_in(s: &Store, user: &str, name: &str) {
     let u = crate::account::User {
         id: user.into(),

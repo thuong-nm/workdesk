@@ -15,7 +15,7 @@ const same = (a: string, b: string) => a.normalize('NFC').toLocaleLowerCase('vi'
  * list (people by id, new names as typed), replacing it.
  * - On the personal board, typing a name and pressing Enter (or comma, or leaving the field) adds it — an unknown name
  *   creates the person. Backspace in the empty field removes the last chip.
- * - On a project, tasks go to its members only (DECISIONS D107): a list of the members not yet assigned. A former
+ * - On a project, tasks go to its members only (DECISIONS D123): a list of the members not yet assigned. A former
  *   member keeps the chip they had until someone removes it.
  */
 export function AssigneesInput({ projectId, value, onChange }: { projectId: string; value: Person[]; onChange: (people: string[]) => void }) {

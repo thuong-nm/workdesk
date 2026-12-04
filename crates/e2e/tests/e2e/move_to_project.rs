@@ -156,7 +156,7 @@ async fn a_task_moved_from_the_personal_board_into_a_project_reaches_the_other_m
         (moved.type_name.as_deref(), moved.type_color.as_deref()),
         (Some("Bug"), original.type_color.as_deref())
     );
-    // A project's tasks go to its members (D107): Ada's member person stays, Grace (typed) doesn't.
+    // A project's tasks go to its members (D123): Ada's member person stays, Grace (typed) doesn't.
     let ada_on_p =
         workdesk_core::projects::member_person_id(&p, &a.user().id).expect("member person");
     assert_eq!(

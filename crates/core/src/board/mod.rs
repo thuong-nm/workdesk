@@ -113,11 +113,11 @@ pub struct TaskType {
 pub struct Person {
     pub id: String,
     pub name: String,
-    /// [`list_people`] only: the person's picture, a `data:image/…;base64,…` URL (a member's account picture, D105);
+    /// [`list_people`] only: the person's picture, a `data:image/…;base64,…` URL (a member's account picture, D121);
     /// left out when there is none, and on a task's assignees (look it up among the board's people).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub avatar: String,
-    /// [`list_people`] only: a member of the project, so tasks can be given to them (D107). Always `false` on the
+    /// [`list_people`] only: a member of the project, so tasks can be given to them (D123). Always `false` on the
     /// personal board, where anyone can be assigned.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub member: bool,
@@ -138,9 +138,9 @@ pub struct Task {
     pub source: String,
     /// Markdown.
     pub description: String,
-    /// Markdown: the task as its source has it (a ticket's text, an email…); `""` = none (D104).
+    /// Markdown: the task as its source has it (a ticket's text, an email…); `""` = none (D120).
     pub source_detail: String,
-    /// The task's number on its board (D103); `None` until it has one (a task an older version created, before the
+    /// The task's number on its board (D119); `None` until it has one (a task an older version created, before the
     /// server numbered it).
     pub number: Option<i64>,
     /// The task's code: its board's code and number, `WEB-00011`, or `#00011` on a board without a code; `""` without
@@ -166,7 +166,7 @@ pub struct Task {
     pub values: std::collections::BTreeMap<String, FieldValue>,
 }
 
-/// A task's code (D103): its board's code and its number padded to five digits (`WEB-00011`, `WEB-123456`), `#00011`
+/// A task's code (D119): its board's code and its number padded to five digits (`WEB-00011`, `WEB-123456`), `#00011`
 /// on a board without a code, `""` without a number.
 pub fn task_code(board_code: &str, number: Option<i64>) -> String {
     match number {
@@ -224,10 +224,10 @@ pub struct NewTask {
     pub source: String,
     #[serde(default)]
     pub description: String,
-    /// Markdown (D104).
+    /// Markdown (D120).
     #[serde(default)]
     pub source_detail: String,
-    /// Names or ids; unknown names create people on the personal board. On a project, members only (D107).
+    /// Names or ids; unknown names create people on the personal board. On a project, members only (D123).
     #[serde(default)]
     pub assignees: Vec<String>,
     #[serde(default)]
@@ -252,10 +252,10 @@ pub struct TaskPatch {
     pub task_type: Option<String>,
     pub source: Option<String>,
     pub description: Option<String>,
-    /// Markdown (D104); "" clears it.
+    /// Markdown (D120); "" clears it.
     pub source_detail: Option<String>,
     /// Replaces the whole list (names or ids; unknown names create people on the personal board, members only on a
-    /// project, D107); `[]` clears it.
+    /// project, D123); `[]` clears it.
     pub assignees: Option<Vec<String>>,
     /// `YYYY-MM-DD`; "" clears it.
     pub start_date: Option<String>,
@@ -285,7 +285,7 @@ pub struct TaskUpdate {
     pub from_column: String,
     /// A column change: the name of the column it went to, as it was then; `""` otherwise.
     pub to_column: String,
-    /// The author's person id on the board (a project member's person; D106); `""` = none (the personal board, the
+    /// The author's person id on the board (a project member's person; D122); `""` = none (the personal board, the
     /// local profile, Claude, or before 1.4).
     pub author_person: String,
 }
@@ -303,7 +303,7 @@ pub struct NewTaskUpdate {
     pub text: String,
     /// Display name of who writes it, used only when the store has no author and nobody is signed in (the local
     /// profile); may be empty. Otherwise the author is the store's ([`crate::Store::set_author`]) or the signed-in
-    /// person (D106).
+    /// person (D122).
     #[serde(default)]
     pub author: String,
 }

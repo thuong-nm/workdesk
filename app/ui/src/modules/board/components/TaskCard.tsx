@@ -59,7 +59,7 @@ function sourceLabel(source: string) {
 }
 
 /**
- * Task card (DECISIONS D95), top to bottom: a row of marks (the task's code, D103; on My Board, the project's icon;
+ * Task card (DECISIONS D95), top to bottom: a row of marks (the task's code, D119; on My Board, the project's icon;
  * the priority's pennant; the type), the title (3 lines at most), the source (2 lines at most), the custom fields
  * shown on cards, then the assignees (their pictures or initials) and the due date. Borders are CSS (one of 4 shapes
  * by id hash).

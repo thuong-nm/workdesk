@@ -6,7 +6,7 @@ import { useBoard } from '../store';
 import { useAutosave } from '../hooks/useAutosave';
 
 /**
- * A task's source detail (DECISIONS D104): the task as its source has it (a ticket's text, an email…), in Markdown,
+ * A task's source detail (DECISIONS D120): the task as its source has it (a ticket's text, an email…), in Markdown,
  * shown rendered in a wide dialog and edited in place like a note — click to edit, saved as you type and on leaving it.
  */
 export function SourceDetailDialog({ task, onClose }: { task: Task; onClose: () => void }) {

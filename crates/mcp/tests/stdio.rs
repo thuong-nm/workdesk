@@ -286,11 +286,11 @@ fn speaks_mcp_over_stdio() {
     assert_eq!(task["position"], 1);
     assert_eq!(
         task["code"], "#00001",
-        "the personal board has no code (D103)"
+        "the personal board has no code (D119)"
     );
     assert_eq!(task["created_by"], "Claude");
 
-    // A task is found by its code; its source detail is kept and returned whole (D104).
+    // A task is found by its code; its source detail is kept and returned whole (D120).
     let detailed = server.call_ok(
         "board_update_task",
         json!({ "task": "#1", "source_detail": "## Ticket\nFrom the tracker." }),
@@ -770,7 +770,7 @@ fn dates_updates_and_custom_fields_over_stdio() {
             .map(|u| u.author.as_str())
             .collect::<Vec<_>>(),
         ["Claude", "Claude", "Claude"],
-        "a column change Claude made is Claude's too (D106)"
+        "a column change Claude made is Claude's too (D122)"
     );
     drop(store);
     server.finish();

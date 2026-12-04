@@ -42,7 +42,7 @@ async function openTask(title: string) {
 
 const card = (title: string) => screen.getByText(title).closest<HTMLElement>('[data-task-id]')!;
 
-describe('task codes (D103)', () => {
+describe('task codes (D119)', () => {
   it('a card shows its code, and the panel copies it', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -55,7 +55,7 @@ describe('task codes (D103)', () => {
   });
 });
 
-describe('the description (D108)', () => {
+describe('the description (D124)', () => {
   it('is edited like a note: saved a moment after typing, without leaving it', async () => {
     await renderBoard();
     const panel = await openTask('Viết tài liệu');
@@ -68,7 +68,7 @@ describe('the description (D108)', () => {
   });
 });
 
-describe('the source detail (D104)', () => {
+describe('the source detail (D120)', () => {
   it('is added from a button under the description, in a dialog', async () => {
     await renderBoard();
     const panel = await openTask('Viết tài liệu');
@@ -92,7 +92,7 @@ describe('the source detail (D104)', () => {
   });
 });
 
-describe('people (D105–D107)', () => {
+describe('people (D121–D123)', () => {
   it("cards and the panel show assignees' pictures, and who created a task", async () => {
     mockApi.boardListPeople.mockResolvedValue([{ ...fx.people[0], avatar: PNG }, fx.people[1]]);
     mockApi.boardListTasks.mockResolvedValue(fx.tasks.map((t) => (t.id === 'k1' ? { ...t, createdBy: 'Đặng Thuỳ Trâm', createdByPerson: 'p1' } : t)));

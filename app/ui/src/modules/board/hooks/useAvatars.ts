@@ -4,7 +4,7 @@ import { peopleOf, useBoard } from '../store';
 
 /**
  * `persons` (a task's assignees, an update's author…) with their pictures, looked up among the people of the task's
- * board: assignees carry no picture, the board's people list does (DECISIONS D105).
+ * board: assignees carry no picture, the board's people list does (DECISIONS D121).
  */
 export function useWithAvatars<P extends Pick<Person, 'id'>>(projectId: string | undefined, persons: P[]): (P & { avatar?: string })[] {
   const people = useBoard((s) => peopleOf(s, projectId));

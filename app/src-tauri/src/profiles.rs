@@ -92,7 +92,7 @@ pub struct AccountUser {
     pub id: String,
     pub email: String,
     pub name: String,
-    /// The account's picture (`data:` URL, "" = none; D105).
+    /// The account's picture (`data:` URL, "" = none; D121).
     pub avatar: String,
     /// The picture is one the account uploaded, not its Google picture.
     pub avatar_custom: bool,
@@ -838,7 +838,7 @@ impl Profiles {
         self.stop_sync(&mut inner).await;
     }
 
-    /// `account_set_avatar` / `account_remove_avatar` (D105): uploads the account's picture (a `data:` URL, checked by
+    /// `account_set_avatar` / `account_remove_avatar` (D121): uploads the account's picture (a `data:` URL, checked by
     /// the server), or with `None` goes back to its Google picture. The server writes it into the account's person on
     /// every project; the sync asked for here brings that to the boards.
     pub async fn set_avatar(&self, avatar: Option<&str>) -> CmdResult<AccountStatus> {

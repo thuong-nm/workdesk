@@ -3,7 +3,7 @@ import { useBoard } from '../store';
 import { useAvatar } from '../hooks/useAvatars';
 
 /**
- * Who wrote an update or moved a task (DECISIONS D106): their name, after their picture when they are a member with
+ * Who wrote an update or moved a task (DECISIONS D122): their name, after their picture when they are a member with
  * one. In the open task's panel (the picture comes from that task's board).
  */
 export function Author({ name, person }: { name: string; person: string }) {

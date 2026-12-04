@@ -1173,7 +1173,7 @@ fn full_with_position(
 }
 
 /// The board a tool works on for a task: the one asked for, else the board whose code the task's code starts with
-/// (`WEB-11`; D103), else none (the app's board).
+/// (`WEB-11`; D119), else none (the app's board).
 fn task_project(s: &Store, project: Option<&str>, task: &str) -> Result<Option<String>, ToolError> {
     match project {
         Some(p) => Ok(Some(p.to_string())),

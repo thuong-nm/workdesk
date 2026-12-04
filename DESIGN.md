@@ -412,7 +412,7 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   picker stops at the due date and the other way round; a core error — e.g. the start after the due date — shows as
   the usual error toast and the field goes back to the saved day); the task's **custom fields**; Assignees;
   Description; **Source** under it (its `label` caption, the link field with its open-link button, then the "Show /
-  Add source detail" button on the same line, wrapping below it when the column is narrow; D104); Updates; created /
+  Add source detail" button on the same line, wrapping below it when the column is narrow; D120); Updates; created /
   updated captions + Delete.
   - *Layout* (DECISIONS D98) — one column while the panel's body is narrower than 700px (a panel under about 744px).
     From there the title spans the top, the description, source and updates fill the left column, and the properties

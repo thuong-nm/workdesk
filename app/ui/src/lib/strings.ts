@@ -149,7 +149,7 @@ export const en = {
     moveToProject: 'Move to project',
     moveToTrash: 'Move to trash',
     currentColumn: 'Current column',
-    // Task codes (D103), source detail (D104), creator (D106), members-only assignees (D107)
+    // Task codes (D119), source detail (D120), creator (D122), members-only assignees (D123)
     copyCode: (code: string) => `Copy ${code}`,
     codeCopied: (code: string) => `${code} copied`,
     copyFailed: 'Could not copy the code',

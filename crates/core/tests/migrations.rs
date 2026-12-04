@@ -756,7 +756,7 @@ fn v7_database(path: &std::path::Path) {
     assert_eq!(v, 7);
 }
 
-/// Migration 0008 numbers the tasks of each board in the order they were created (D103) and adds the new keys (source
+/// Migration 0008 numbers the tasks of each board in the order they were created (D119) and adds the new keys (source
 /// detail, creator, update author's person, people's avatars) at the lowest stamp, without stamping anything else;
 /// every pull cursor starts again. A new task then gets the next number and its code.
 #[test]

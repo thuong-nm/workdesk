@@ -84,15 +84,15 @@ interface Row extends Omit<Task, 'columnName' | 'typeName' | 'typeColor' | 'assi
 }
 let rows: Row[] = [];
 let trash: Row[] = [];
-/** Pictures of the mock accounts (tiny PNGs), as the server keeps them (DECISIONS D105). */
+/** Pictures of the mock accounts (tiny PNGs), as the server keeps them (DECISIONS D121). */
 const AVATARS: Record<string, string> = {
   u1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAb0lEQVR42u3VsRGAMAxDUU1CzRBMxHQMwQBZgz4DhB4sK7lQoTvX/3UyrnP/9GDAgIG/ANu6RDcBIHXFSIBaDuUGAbHODUypE8OAAQMEuEemqx6NEvjA6fVo+JAuqF5Xgecgi/VXAwMPoOs9GEiBBpZZ3sc80KQzAAAAAElFTkSuQmCC',
   u2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAbUlEQVR42u3VsRGAMAxDUU2SmhkZhCHYgEXSs0nowbKSC1V05/q/TsZ+1l8PBgwYWAUoZYtuAkDqipEA93UoNwiIdW5gSp0YBgwYIMAzMl31aJTAB06vR8OHdEH1ugq8B1msfxoYeABd78FACjRgl0dgMZbaSAAAAABJRU5ErkJggg==',
   u9: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAb0lEQVR42u3VsRGAMAxDUY3DEAzGONSUTJEJGCMzhB4sK7lQoTvX/3Uyzmv/9GDAgIG/ANu6RDcBIHXFSIBaDuUGAbHODUypE8OAAQMEuEemqx6NEvjA6fVo+JAuqF5Xgecgi/VXAwMPoOs9GEiBBviZJ2GzlkvYAAAAAElFTkSuQmCC',
 };
-/** A project's tasks are being seeded (their creator is a member's person, D106). */
+/** A project's tasks are being seeded (their creator is a member's person, D122). */
 let seedingProject = false;
-/** The next number on the current board (D103): one above the highest, trashed tasks included. */
+/** The next number on the current board (D119): one above the highest, trashed tasks included. */
 const nextNumber = () => Math.max(0, ...rows.map((r) => r.number ?? 0), ...trash.map((r) => r.number ?? 0)) + 1;
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -107,7 +107,7 @@ interface Extra {
   dueDate?: string;
   priority?: Priority;
   values?: Record<string, FieldValue>;
-  /** Markdown: the task as its source has it (D104). */
+  /** Markdown: the task as its source has it (D120). */
   sourceDetail?: string;
   /** Created / updated that long ago. */
   ago?: number;
@@ -278,7 +278,7 @@ const checkWritten = (u: UpdateRow) => {
     throw err('invalid', `That entry records a column change (from "${u.fromColumn}" to "${u.toColumn}"); the app keeps those as they are. Add an update to say more.`);
   }
 };
-/** Who acts (as core's `actor`, D106): the signed-in account, with its member's person on a project. */
+/** Who acts (as core's `actor`, D122): the signed-in account, with its member's person on a project. */
 const actor = (): [string, string] => {
   const user = account.user;
   if (!user) return ['', ''];
@@ -395,7 +395,7 @@ const checkBody = (body: string) => {
   if (new TextEncoder().encode(body).length > NOTE_LIMIT) throw err('invalid', 'A note can hold up to 1 MB of text. Split it into smaller notes.');
 };
 
-/** A task's code (D103): the board's code and its number, `WEB-00011`, or `#00011` on a board without a code. */
+/** A task's code (D119): the board's code and its number, `WEB-00011`, or `#00011` on a board without a code. */
 const codeOf = (r: Row) => {
   if (r.number === null) return '';
   const n = String(r.number).padStart(5, '0');
@@ -412,7 +412,7 @@ const view = (r: Row): Task => {
     columnName: columns.find((c) => c.id === r.columnId)?.name ?? '',
     typeName: t?.name ?? null,
     typeColor: t?.color ?? null,
-    // Assignees carry no picture (the people list does, D105).
+    // Assignees carry no picture (the people list does, D121).
     assignees: assigneeIds
       .map((pid) => people.find((p) => p.id === pid))
       .filter((p): p is Person => !!p)
@@ -426,7 +426,7 @@ const findCol = (key: string) => columns.find((c) => c.id === key || c.name.toLo
 const findType = (key: string) => types.find((t) => t.id === key || t.name.toLowerCase() === key.toLowerCase());
 /**
  * People by name or id; on the personal board unknown names create people. On a project only its members can be named,
- * plus `keep` (a task's current assignees), and nobody is created (as core, D107).
+ * plus `keep` (a task's current assignees), and nobody is created (as core, D123).
  */
 const personIds = (names: string[], keep: string[] = []) =>
   names.map((n) => {
@@ -594,14 +594,14 @@ interface BoardData {
 }
 const PERSONAL = 'w-me';
 const ME: AccountUser = { id: 'u1', email: 'tram@example.com', name: 'Đặng Thuỳ Trâm', avatar: AVATARS.u1, avatarCustom: false };
-/** The signed-in account's own picture: one it uploaded, else its Google picture (D105). */
+/** The signed-in account's own picture: one it uploaded, else its Google picture (D121). */
 const myAvatar = { custom: '', google: AVATARS.u1 };
 /** The signed-in account as the app sees it. */
 const meUser = (): AccountUser => ({ ...ME, avatar: avatarOfUser(ME.id), avatarCustom: !!myAvatar.custom });
 const avatarOfUser = (userId: string) => (userId === ME.id ? myAvatar.custom || myAvatar.google : (AVATARS[userId] ?? ''));
 /** The project `boardId` is, if it is one. */
 const projectOf = (boardId: string) => projects.find((p) => p.id === boardId);
-/** Every project's members have their person on its board, with their account's picture (as the server, D105/D107). */
+/** Every project's members have their person on its board, with their account's picture (as the server, D121/D123). */
 function syncMemberPeople() {
   for (const p of projects) {
     const b = boards.get(p.id);
@@ -802,7 +802,7 @@ function moveTaskToProject(taskKey: string, projectKey: string, fromKey?: string
     if (!t) types.push((t = { id: id('t'), name: type.name, color: type.color, sortKey: String(types.length) }));
     typeId = t.id;
   }
-  // A project keeps the assignees who are its members (D107).
+  // A project keeps the assignees who are its members (D123).
   const assigneeIds = names.flatMap((n) => {
     try {
       return personIds([n]);

@@ -178,7 +178,7 @@ function SignedOut({ status }: { status: AccountStatus }) {
 }
 
 /**
- * The account's picture (D105): its Google picture, or one it uploads (cropped to a square, 96×96); shown on its tasks
+ * The account's picture (D121): its Google picture, or one it uploads (cropped to a square, 96×96); shown on its tasks
  * in every project. Uploading or going back to the Google picture saves at once and syncs.
  */
 function PictureRow({ user }: { user: NonNullable<AccountStatus['user']> }) {

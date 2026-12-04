@@ -126,7 +126,7 @@ pub(crate) fn live_updates(conn: &Connection, task_id: &str) -> Result<Vec<TaskU
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Inserts an update row (stamped by the triggers) by `author` (name, person id on the board; D106). Returns its id.
+/// Inserts an update row (stamped by the triggers) by `author` (name, person id on the board; D122). Returns its id.
 fn insert(
     conn: &Connection,
     ws: &str,
@@ -187,7 +187,7 @@ fn person_on(conn: &Connection, ws: &str, person: &str) -> Result<String> {
     })
 }
 
-/// Records on the timeline of the task `task_id` (board `ws`) that `author` (name, person id; D106) moved it from the
+/// Records on the timeline of the task `task_id` (board `ws`) that `author` (name, person id; D122) moved it from the
 /// column named `from` to the one named `to` (D94). Its text says so in English, for the versions that show it as a
 /// plain update.
 pub(crate) fn record_move(
@@ -251,7 +251,7 @@ pub fn add_task_update(
         }
         let text = valid_text(&input.text)?;
         let at = valid_at(input.at.unwrap_or_else(now_ms))?;
-        // Who writes it (D106): the store's author or the signed-in person; the given name on the local profile.
+        // Who writes it (D122): the store's author or the signed-in person; the given name on the local profile.
         let mut by = crate::projects::actor(tx, author.as_deref(), &ws)?;
         if by.0.is_empty() {
             by.0 = crate::text::collapse_spaces(&input.author);

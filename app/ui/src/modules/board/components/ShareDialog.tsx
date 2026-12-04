@@ -48,7 +48,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
 }
 
 function MainStep({ project, onClose, onStep }: { project: Project; onClose: () => void; onStep: (s: Step) => void }) {
-  // Members' pictures: their people on the project's board (member person ids are the project's own, D105).
+  // Members' pictures: their people on the project's board (member person ids are the project's own, D121).
   const people = useBoard((s) => peopleOf(s, project.id));
   const avatarOf = (m: ProjectMember) => people.find((p) => p.id === m.personId)?.avatar;
   const owner = project.role === 'owner';

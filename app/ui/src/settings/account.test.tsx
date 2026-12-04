@@ -181,7 +181,7 @@ describe('Settings → Account, signed in', () => {
   });
 });
 
-describe('Settings → Account, the picture (D105)', () => {
+describe('Settings → Account, the picture (D121)', () => {
   it('uploads a picture and syncs it', async () => {
     mockApi.accountStatus.mockResolvedValue(fx.signedIn);
     render(<AccountSection />);

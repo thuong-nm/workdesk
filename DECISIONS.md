@@ -714,7 +714,7 @@ and rewritten many tests.
 
 ## After 1.3.0: task codes, source detail, pictures, members-only assignees and who did what
 
-**D103 — Every task has a number on its board, and a code.** Asked by the user: "GBI-00011", the board's code and the
+**D119 — Every task has a number on its board, and a code.** Asked by the user: "GBI-00011", the board's code and the
 task's number, counting up. Numbers are per board (a project's code names it, so `WEB-00011` and `DSN-00011` can both
 exist), padded to five digits (more when needed), and a board without a code — the personal board, a project from
 before codes — shows `#00011`. A number is never given twice on a board, trashed tasks included, and a task moved to
@@ -729,7 +729,7 @@ of a board, win when they arrive). A code is a task reference like an id or a ti
 search box finds a task by its code; the code is on the card's row of marks and at the top of the panel, where a
 click copies it.
 
-**D104 — A task's source detail.** Asked by the user: the task as its source has it (a ticket's text, an email…),
+**D120 — A task's source detail.** Asked by the user: the task as its source has it (a ticket's text, an email…),
 Markdown, under the description as a button only — "Show source detail", or "Add source detail" when there is none —
 that opens it in a wide dialog, rendered and edited in place like a note. It is a field of the task (a new key, no
 protocol bump, D89), at most 100,000 characters, which Claude reads and writes through the MCP tools (task lists say
@@ -737,7 +737,7 @@ only whether there is one). Developers edit it on their own tasks like the rest.
 of the properties (asked by the user after the first build): under the description sit the source's link field and,
 on the same line, the source detail's button, since the two say the same thing about the task.
 
-**D105 — People's pictures come from the members' accounts.** Asked by the user: an account's picture is its Google
+**D121 — People's pictures come from the members' accounts.** Asked by the user: an account's picture is its Google
 picture, taken by the server at sign-in, or one the user uploads in Settings → Account; it shows on the account's
 member person in every project, on the cards and in the panel. The app shrinks an upload to 96×96 (WebP, else JPEG;
 at most 32 KB); the server keeps both pictures and writes the one in use into the member's person on every project, so
@@ -745,13 +745,13 @@ a picture syncs like any other field, with no file storage (like a project's ico
 personal board have no picture: nobody owns them. A task's assignees carry no picture; the UI looks it up among the
 board's people, so a task list doesn't repeat it.
 
-**D106 — Who created a task, wrote an update or moved a task is recorded.** Asked by the user, for the history in the
+**D122 — Who created a task, wrote an update or moved a task is recorded.** Asked by the user, for the history in the
 panel. A task keeps its creator and an update its author, each as a name and, on a project, the member's person (for
 the picture and so a renamed member still matches); a column change is now signed too. The name is the signed-in
 account's, "Claude" through the MCP server (the store's author), and nobody on the local profile, where there is one
 person anyway. The panel says "Created … by Ada" and puts the name under each status change and update.
 
-**D107 — A project assigns tasks to its members only.** Asked by the user: typing a free name on a project is gone;
+**D123 — A project assigns tasks to its members only.** Asked by the user: typing a free name on a project is gone;
 its Assignees field lists the members not yet assigned, and core refuses any other name with a message that lists
 the members ("invite them first"). The personal board keeps typed names. The server enforces it for every version: it
 refuses a person a client creates in a project, drops ids that aren't the project's people from a pushed task, and
@@ -759,7 +759,7 @@ once at start removed the free-text people that projects had (their tasks lost t
 former member stays on the tasks they had until someone removes them, but can't be given new ones; moving a task to
 a project keeps the assignees who are members there.
 
-**D108 — The description is edited like a note.** Asked by the user ("Markdown like the notes"): it already was
+**D124 — The description is edited like a note.** Asked by the user ("Markdown like the notes"): it already was
 Markdown, rendered and edited on click; it now uses the note's editor — prose-sized, the caret where you click, saved
 a moment after you stop typing and when you leave it — instead of the smaller field that saved only on leaving. The
 source detail's dialog works the same way.

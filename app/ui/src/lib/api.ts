@@ -32,9 +32,9 @@ export interface TaskType {
 export interface Person {
   id: string;
   name: string;
-  /** `boardListPeople` only: the person's picture, a `data:image/…` URL (a member's account picture; DECISIONS D105). */
+  /** `boardListPeople` only: the person's picture, a `data:image/…` URL (a member's account picture; DECISIONS D121). */
   avatar?: string;
-  /** `boardListPeople` only: a member of the project, so tasks can be given to them (D107). Never set on the personal board. */
+  /** `boardListPeople` only: a member of the project, so tasks can be given to them (D123). Never set on the personal board. */
   member?: boolean;
 }
 /** A task's priority, most urgent first; null = none. */
@@ -53,13 +53,13 @@ export interface Task {
   source: string;
   /** Markdown. */
   description: string;
-  /** Markdown: the task as its source has it (a ticket's text…); "" = none (D104). */
+  /** Markdown: the task as its source has it (a ticket's text…); "" = none (D120). */
   sourceDetail: string;
-  /** Its number on its board; null until it has one (D103). */
+  /** Its number on its board; null until it has one (D119). */
   number: number | null;
   /** Its code: the board's code and number, `WEB-00011`, or `#00011` on a board without a code; "" without a number. */
   code: string;
-  /** Who created it (a name); "" = unknown (D106). */
+  /** Who created it (a name); "" = unknown (D122). */
   createdBy: string;
   /** That person's id on the board (a project member's person); "" = none. */
   createdByPerson: string;
@@ -88,7 +88,7 @@ export interface NewTask {
   taskType?: string;
   source?: string;
   description?: string;
-  /** Markdown (D104). */
+  /** Markdown (D120). */
   sourceDetail?: string;
   assignees?: string[];
   position?: Position;
@@ -105,9 +105,9 @@ export interface TaskPatch {
   taskType?: string;
   source?: string;
   description?: string;
-  /** Markdown; "" clears it (D104). */
+  /** Markdown; "" clears it (D120). */
   sourceDetail?: string;
-  /** Replaces the list; names or ids. On the personal board new names create people; on a project, members only (D107). */
+  /** Replaces the list; names or ids. On the personal board new names create people; on a project, members only (D123). */
   assignees?: string[];
   /** `YYYY-MM-DD`; "" clears it. */
   startDate?: string;
@@ -166,7 +166,7 @@ export interface TaskUpdate {
   /** Who wrote it, or moved the task for a column change (the signed-in account's name, "Claude"…); may be "". Filled
    *  in by Rust, never sent by the UI. */
   author: string;
-  /** The author's person id on the board (a project member's person; D106); "" = none. */
+  /** The author's person id on the board (a project member's person; D122); "" = none. */
   authorPerson: string;
   createdAt: number;
   updatedAt: number;
@@ -270,7 +270,7 @@ export interface AccountUser {
   id: string;
   email: string;
   name: string;
-  /** The account's picture, a `data:image/…` URL: one it uploaded, else its Google picture; "" = none (D105). */
+  /** The account's picture, a `data:image/…` URL: one it uploaded, else its Google picture; "" = none (D121). */
   avatar: string;
   /** `avatar` is one the account uploaded (not its Google picture). */
   avatarCustom: boolean;
@@ -693,9 +693,9 @@ export const api = {
   accountFinishSignIn: (importLocal: boolean) => call<AccountStatus>('account_finish_sign_in', { importLocal }),
   /** Signs out (works offline); the app goes back to the local profile. */
   accountSignOut: () => call<AccountStatus>('account_sign_out'),
-  /** Uploads the signed-in account's picture (a `data:image/(png|jpeg|webp)` URL of at most 32 KB; D105). */
+  /** Uploads the signed-in account's picture (a `data:image/(png|jpeg|webp)` URL of at most 32 KB; D121). */
   accountSetAvatar: (avatar: string) => call<AccountStatus>('account_set_avatar', { avatar }),
-  /** Back to the account's Google picture (D105). */
+  /** Back to the account's Google picture (D121). */
   accountRemoveAvatar: () => call<AccountStatus>('account_remove_avatar'),
   syncStatus: () => call<SyncStatus>('sync_status'),
   /** Starts a sync; progress arrives as `workdesk://sync-status`. */

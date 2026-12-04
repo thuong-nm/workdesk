@@ -646,7 +646,7 @@ impl ApiClient {
     }
 
     /// `PUT /v1/me/avatar {avatar}` with `Some(data URL)` (the picture the account uploads), `DELETE /v1/me/avatar`
-    /// with `None` (back to its Google picture; D105). Answers the account as the server now describes it, and keeps it
+    /// with `None` (back to its Google picture; D121). Answers the account as the server now describes it, and keeps it
     /// as [`Self::user`].
     pub async fn set_avatar(&self, avatar: Option<&str>) -> Result<User, ApiError> {
         let resp = match avatar {

@@ -171,7 +171,7 @@ pub(crate) fn is_project(conn: &Connection, ws: &str) -> Result<bool> {
         .is_some())
 }
 
-/// The people tasks of the board `ws` may be given to (D107): on a project, its members' people (this account's
+/// The people tasks of the board `ws` may be given to (D123): on a project, its members' people (this account's
 /// own included, even before the project is registered); `None` on the personal workspace, where anyone goes.
 pub(crate) fn member_people(conn: &Connection, ws: &str) -> Result<Option<Vec<String>>> {
     let members: Option<String> = conn
@@ -193,7 +193,7 @@ pub(crate) fn member_people(conn: &Connection, ws: &str) -> Result<Option<Vec<St
     Ok(Some(ids))
 }
 
-/// Who acts on the board `ws` (D106): the name written as a task's creator, an update's author or a column change's,
+/// Who acts on the board `ws` (D122): the name written as a task's creator, an update's author or a column change's,
 /// and that person's id on the board. `author` (set on the store, e.g. "Claude") wins, with no person; else the
 /// signed-in account (its name, else its address), whose person is its member person on a project and none on the
 /// personal workspace; the local profile has neither.
@@ -1360,7 +1360,7 @@ mod tests {
         };
         refused(board::create_column(&mut store, Some(P), "Mine", None, None).unwrap_err());
         refused(board::create_type(&mut store, Some(P), "Spike", None).unwrap_err());
-        // Nobody outside the project can be named (D107).
+        // Nobody outside the project can be named (D123).
         let e = board::create_task(
             &mut store,
             Some(P),

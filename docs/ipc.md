@@ -20,8 +20,8 @@ interface Column {
 interface TaskType { id: string; name: string; color: Color; sortKey: string }
 interface Person {
   id: string; name: string;
-  avatar?: string;   // board_list_people only: a data:image URL, a member's account picture (DECISIONS D105); absent = none
-  member?: boolean;  // board_list_people only: a member of the project, so tasks can be given to them (D107)
+  avatar?: string;   // board_list_people only: a data:image URL, a member's account picture (DECISIONS D121); absent = none
+  member?: boolean;  // board_list_people only: a member of the project, so tasks can be given to them (D123)
 }
 type Priority = 'urgent' | 'high' | 'medium' | 'low';
 interface Task {
@@ -29,10 +29,10 @@ interface Task {
   title: string; columnId: string; columnName: string;
   typeId: string | null; typeName: string | null; typeColor: Color | null;
   source: string; description: string /* markdown */; assignees: Person[] /* no avatar: look it up in the people */;
-  sourceDetail: string;  // markdown: the task as its source has it; "" = none (D104)
-  number: number | null; // its number on its board; null until it has one (D103)
+  sourceDetail: string;  // markdown: the task as its source has it; "" = none (D120)
+  number: number | null; // its number on its board; null until it has one (D119)
   code: string;          // "WEB-00011", "#00011" on a board without a code; "" without a number
-  createdBy: string;     // who created it (a name); "" = unknown (D106)
+  createdBy: string;     // who created it (a name); "" = unknown (D122)
   createdByPerson: string; // that person's id on the board (a project member's person); "" = none
   sortKey: string;
   startDate: string | null; dueDate: string | null; // calendar dates "YYYY-MM-DD" (no time, no zone); null = not set
@@ -75,7 +75,7 @@ interface TaskUpdate { // one entry of a task's Updates timeline
   at: number /* ms epoch UTC: when it happened */; text: string /* plain text */;
   author: string /* who wrote it, or moved the task (a column change): the signed-in account's name, "Claude" for the
                     MCP server, filled in by Rust; may be "" */;
-  authorPerson: string /* the author's person id on the board (a project member's person); "" = none (D106) */;
+  authorPerson: string /* the author's person id on the board (a project member's person); "" = none (D122) */;
   createdAt: number; updatedAt: number;
   kind: '' | 'move';    // 'move': a column change the app recorded (board_move_task to another column); read-only
   fromColumn: string;   // a column change: the columns' names as they were then; '' otherwise
@@ -205,8 +205,8 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
 
 - `assignees` (NewTask/TaskPatch) take names or ids, matched case-insensitively. On the personal board an unknown name
   creates a person; on a project only its members can be named (and the task's current assignees kept), else `invalid`
-  with the members listed (D107).
-- A task is named by its id, its code (`WEB-00011`, `WEB-11`, `#11` on its board; D103) or its exact title, wherever a
+  with the members listed (D123).
+- A task is named by its id, its code (`WEB-00011`, `WEB-11`, `#11` on its board; D119) or its exact title, wherever a
   command takes a task. `TaskFilter.text` that is a code of the board also finds that task.
 - A new task gets the board's next number; on a synced board the server may replace it with a free one (it arrives with
   the next sync, `workdesk://data-changed`).
@@ -248,7 +248,7 @@ Sign-in, profiles and sync (wire protocol and client rules: `docs/sync-protocol.
 interface AccountUser {
   id: string; email: string; name: string;
   avatar: string;        // the account's picture, a data:image URL: the uploaded one, else its Google picture; "" = none
-  avatarCustom: boolean; // `avatar` is one the account uploaded (D105)
+  avatarCustom: boolean; // `avatar` is one the account uploaded (D121)
 }
 interface AccountStatus {
   signedIn: boolean;                 // an account's database is active (= profile 'account'), also when its session
@@ -280,7 +280,7 @@ type SignInResult =
 | `account_sign_in_google` | `{ serverUrl }` | `SignInResult`. Opens the system browser and waits (up to 5 minutes) for Google; rejects with `cancelled`, `offline`, `server`, `auth`; `invalid` for a bad URL, while another sign-in is open, or while an account is signed in and syncing (sign out first); `storage` / `wrong_account` when the account's database can't be created or opened (nothing switched, the new session is ended) |
 | `account_cancel_sign_in` | — | `null`; a waiting `account_sign_in_google` rejects with `cancelled`; after `askImport` it drops that sign-in (its session is ended on the server in the background) |
 | `account_finish_sign_in` | `{ importLocal: boolean }` | `AccountStatus` (after `askImport`; `importLocal: true` copies the local data into the account); `invalid` when no sign-in waits for the answer |
-| `account_set_avatar` | `{ avatar }` | `AccountStatus`. Uploads the account's picture: a `data:image/(png|jpeg|webp);base64,…` URL of at most 32 KB (the UI shrinks a picture to 96×96 first). The server writes it into the account's person on every project; it reaches the boards with the next sync. `invalid` for another type or size, `needs_account` signed out (D105). |
+| `account_set_avatar` | `{ avatar }` | `AccountStatus`. Uploads the account's picture: a `data:image/(png|jpeg|webp);base64,…` URL of at most 32 KB (the UI shrinks a picture to 96×96 first). The server writes it into the account's person on every project; it reaches the boards with the next sync. `invalid` for another type or size, `needs_account` signed out (D121). |
 | `account_remove_avatar` | — | `AccountStatus`. Back to the account's Google picture. |
 | `account_sign_out` | — | `AccountStatus` (signed out, local profile). Returns as soon as sync has stopped (at most a couple of seconds) and this device is signed out: it never waits for the server, which is told in the background (best effort), so it works offline and on a network that silently drops packets. |
 | `sync_status` | — | `SyncStatus` |
