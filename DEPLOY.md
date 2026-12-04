@@ -435,5 +435,5 @@ Checks afterwards, all passed:
   and nginx was not touched.
 
 Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
-migration only adds tables) and simply has no `/v1/admin/*` or `/v1/stats/event` (the page then cannot sign in, and
-the beacons get `404`, which the pages ignore).
+migration only adds tables) and simply has no `/v1/admin/*` or `/v1/stats/event`: it answers them `426` (it versions
+every `/v1/` path), so the admin page cannot sign in and the beacons are lost, which the pages ignore.
