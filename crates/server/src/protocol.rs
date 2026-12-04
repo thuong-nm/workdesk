@@ -1,7 +1,7 @@
 //! The `Workdesk-Protocol` header (docs/sync-protocol.md → Versioning).
 //!
 //! The server speaks [`PROTOCOL_VERSION`] (`N`) and still serves every version down to [`MIN_PROTOCOL_VERSION`] (at
-//! least `N − 1`; version 4 keeps serving 2, which costs nothing). A `/v1/*` request without the header is version 1;
+//! least `N − 1`; version 5 keeps serving 3 and 2, which costs nothing). A `/v1/*` request without the header is version 1;
 //! any value outside `[MIN, N]` is answered with
 //! `426 unsupported_protocol`. The accepted version is stored in the request extensions as [`ClientProtocol`], so the
 //! handlers keep the `N − 1` behaviour for `N − 1` clients (see [`crate::sync`]: entities newer than the client's
@@ -16,6 +16,7 @@
 //! | 2 | Entity `notes`. |
 //! | 3 | Projects (`/v1/projects`, `GET /v1/sync/pull?workspace=`) and per-field merge (record `fields`, push outcomes `merged` and `refused`). A version-2 client reaches its personal workspace only, without field stamps. |
 //! | 4 | Project roles: managers and developers (who see only the tasks assigned to them: `hidden` pull records, push refusals `forbidden` and `not_visible`), member people, an invitation's role, its email and `PATCH /v1/projects/{id}/members/{user_id}`. A version-3 client sees `editor` for both roles; as a developer it gets `426` for that project. |
+//! | 5 | Entities `drawings` and `drawing_elements` (personal workspace only). A version-4 client is served without them. |
 
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -26,7 +27,7 @@ use axum::response::{IntoResponse, Response};
 use crate::error::ApiError;
 
 /// The server's current protocol version `N`.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 /// The oldest version still served: version 2 (Workdesk 0.1.1), at least `N − 1`.
 pub const MIN_PROTOCOL_VERSION: u32 = 2;
 /// The version assumed for a request without the header.
@@ -37,6 +38,8 @@ pub const FIELDS_SINCE: u32 = 3;
 pub const PROJECTS_SINCE: u32 = 3;
 /// The first version with project roles (manager, developer), hidden pull records and member people.
 pub const ROLES_SINCE: u32 = 4;
+/// The first version with drawings (entities `drawings` and `drawing_elements`).
+pub const DRAWINGS_SINCE: u32 = 5;
 /// Paths under `/v1/` that a browser opens (the Google sign-in): never versioned.
 pub const UNVERSIONED_PATHS: [&str; 2] = ["/v1/auth/google/start", "/v1/auth/google/callback"];
 /// `Workdesk-Protocol` (header names are case-insensitive; HTTP/1 sends it as written here).
@@ -112,13 +115,14 @@ mod tests {
 
     #[test]
     fn supported_range() {
-        assert_eq!((MIN_PROTOCOL_VERSION, PROTOCOL_VERSION), (2, 4));
+        assert_eq!((MIN_PROTOCOL_VERSION, PROTOCOL_VERSION), (2, 5));
         const {
             assert!(
                 MIN_PROTOCOL_VERSION < PROTOCOL_VERSION
                     && FIELDS_SINCE < PROTOCOL_VERSION
                     && PROJECTS_SINCE < PROTOCOL_VERSION
-                    && ROLES_SINCE == PROTOCOL_VERSION
+                    && ROLES_SINCE < PROTOCOL_VERSION
+                    && DRAWINGS_SINCE == PROTOCOL_VERSION
             )
         };
         // No header is version 1, which is no longer served.
@@ -129,11 +133,12 @@ mod tests {
         assert_eq!(v(" 3"), Some(3));
         assert_eq!(v("4"), Some(4));
         assert_eq!(v(" 4 "), Some(4));
+        assert_eq!(v("5"), Some(5));
         for bad in [
             "0",
             "1",
             " 1 ",
-            "5",
+            "6",
             "-1",
             "abc",
             "",
@@ -142,6 +147,7 @@ mod tests {
             "3.0",
             "+4",
             "4.0",
+            "5.0",
             "99999999999",
         ] {
             assert_eq!(v(bad), None, "{bad:?}");
