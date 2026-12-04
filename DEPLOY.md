@@ -437,3 +437,34 @@ Checks afterwards, all passed:
 Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
 migration only adds tables) and simply has no `/v1/admin/*` or `/v1/stats/event`: it answers them `426` (it versions
 every `/v1/` path), so the admin page cannot sign in and the beacons are lost, which the pages ignore.
+
+## Deployment record: sync protocol 5, drawings and notifications (2026-12-04, 06:56 UTC)
+
+Workdesk 1.4.0's server (commit `f8abb22` on `feat/notifications`, CI run 47284275415 green: 503 Rust tests on
+PostgreSQL with `WORKDESK_TEST_REQUIRE_DB=1`, the server API and e2e tests included). Protocol 5: the entities
+`drawings` and `drawing_elements` and `GET /v1/notifications`; versions 2–4 are still served. One migration,
+`20261204200000_notifications` (the table `notifications` and its indexes). Deployed before any app that speaks
+protocol 5 was released. No nginx, PostgreSQL, systemd, `.env` or website change.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active since the
+   admin deploy, `/healthz` → `{"protocol":4,"status":"ok"}`, no warnings or errors in its log for 6 hours; glibc 2.39
+   like the build machine; 76 GB free; `nginx -t` passed; the status codes of the host's six server names were noted.
+2. **`scripts/deploy-server.sh`:** pre-deploy dump `workdesk-predeploy-20261204-065611.dump`, binary swapped (the
+   previous one kept as `workdesk-server.previous`), only `workdesk-server` restarted, healthy at once with
+   `{"protocol":5,"status":"ok"}` (log: `starting workdesk-server 1.4.0`, `database migrated`, no warnings or
+   errors). The database lists `20261204200000` as applied; the table `notifications` is owned by `workdesk`.
+
+Checks afterwards, all passed:
+
+- `/healthz` → `{"protocol":5,"status":"ok"}`. `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol`
+  2, 3, 4 or 5 (each answer carrying `Workdesk-Protocol: 5`), and `426` with none, 1 or 6.
+  `GET /v1/notifications?after=0` without a token → `401` with 3, 4 and 5. `/v1/auth/providers` →
+  `{"providers":["google"]}`.
+- Installed 1.3 copies kept syncing (`/v1/sync/pull` and `/v1/projects` → `200` in the log right after the restart).
+- The admin API without a cookie → `401`; `POST /v1/stats/event` → `204`; `/`, `/admin` and `/invite` → `200`.
+- Rocketly's `/healthz` → 200; the host's other sites answer with the same status codes as before; `nginx -t` passes
+  and nginx was not touched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
+migration only adds a table). Before 1.4.0 is released nothing notices. After it, 1.4 copies get `426` (the previous
+server does not know protocol 5) and stop syncing until the protocol-5 server is back; 1.3 copies are not affected.
