@@ -73,7 +73,7 @@ Without the header the request counts as protocol 1, which is no longer served (
 
 ### Invitation emails
 
-The server emails invitations (DECISIONS D97) when `/opt/workdesk/.env` has SMTP settings. The public server sends
+The server emails invitations (DECISIONS D99) when `/opt/workdesk/.env` has SMTP settings. The public server sends
 through a Gmail account with an app password (Google account → Security → App passwords; the account needs 2-Step
 Verification). Add them on the host without printing them, then restart:
 

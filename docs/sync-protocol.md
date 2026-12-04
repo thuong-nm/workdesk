@@ -215,7 +215,7 @@ the project's `workspaces` record.
 
 ### Roles
 
-Since version 4 (DECISIONS D98):
+Since version 4 (DECISIONS D100):
 
 | Role | Pulls | May push |
 |---|---|---|
@@ -251,7 +251,7 @@ removed stays removed, and a member who leaves keeps their person (and the tasks
 
 ### Invitation emails
 
-Since version 4 (DECISIONS D97), a server with SMTP settings (`SMTP_HOST`, see the server's configuration) emails the
+Since version 4 (DECISIONS D99), a server with SMTP settings (`SMTP_HOST`, see the server's configuration) emails the
 invited address when the owner invites it, and again when the owner invites it again. The email (HTML and text, in
 the `locale` of the request) names the project, the inviter (name and address; replies go to them) and the role, and
 links to `<PUBLIC_URL>/invite#<project id>`: the website's page that opens `workdesk://project/<project id>` in the

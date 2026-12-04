@@ -1,4 +1,4 @@
-// /invite#<project id>: the page the invitation email links to (DECISIONS D99). It asks the browser to open
+// /invite#<project id>: the page the invitation email links to (DECISIONS D101). It asks the browser to open
 // workdesk://project/<id>, which the installed app handles; if the page is still in front a moment later (no app took
 // the link, or the browser still waits for an answer), it goes on to the download section. Nothing is sent anywhere:
 // the project id stays in the fragment, which never reaches a server.

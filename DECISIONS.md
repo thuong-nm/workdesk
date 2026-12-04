@@ -648,7 +648,7 @@ server still has no tool to delete a field, so it gets none to purge one.
 
 ## After 1.2.0: invitation emails, links and project roles (protocol 4)
 
-**D97 — The sync server emails invitations.** Asked by the user, replacing D68's "the server sends no email". With
+**D99 — The sync server emails invitations.** Asked by the user, replacing D68's "the server sends no email". With
 `SMTP_*` set (the operator's Gmail account through an app password), inviting an address sends it one email: HTML and
 text, in the inviter's app language (`locale` in the request: en, vi, zh), naming the project, the inviter (replies go
 to them) and the role, with one button to `<PUBLIC_URL>/invite#<project id>`. The template is the app's paper look in
@@ -660,7 +660,7 @@ Inviting the same address again sends the email again (the owner's "resend"), wi
 project, never an address; an SMTP failure is logged by kind and reply code only (a server's text may quote the
 address). `workdesk-server --send-test-email` checks the settings on a host. Without `SMTP_HOST` nothing changes.
 
-**D98 — Project roles: owner, manager, developer; developers only see their tasks (protocol 4).** Asked by the user,
+**D100 — Project roles: owner, manager, developer; developers only see their tasks (protocol 4).** Asked by the user,
 who chose the details: a developer changes everything on the tasks assigned to it and creates tasks (assigned to
 itself), but deletes none and can't change columns, types, people or fields; a manager does everything an editor did
 (editors become managers); only the owner manages the project and its members. "Only sees" is enforced by the server:
@@ -676,7 +676,7 @@ a version-3 developer gets `426` ("update Workdesk") rather than data it would m
 managers keep the role `editor` and developers get `project_members.developer`, so the previous server binary still
 runs after a rollback, at the cost of reading developers as managers until it is redeployed (DEPLOY.md).
 
-**D99 — `workdesk://project/<id>` links through a page on the website.** Asked by the user: the email's link opens the
+**D101 — `workdesk://project/<id>` links through a page on the website.** Asked by the user: the email's link opens the
 project when Workdesk is installed and goes to the download otherwise. An email can't know what is installed, so it
 links to `https://workdesk.thuongnm.info.vn/invite#<id>`, a static page that asks the browser to open
 `workdesk://project/<id>` and goes on to `/#download` when the page is still in front 2.5 s later (the app, or the
@@ -688,7 +688,7 @@ builds, so a link reaches the running app, which comes to the front. Opening a l
 account is invited (the button was the yes) and shows its board once the sync brings it; signed out, it asks to sign
 in and opens it afterwards.
 
-**D100 — The server keeps serving protocol 2.** The rule is to serve `N` and `N − 1`; serving 2 as well cost nothing
+**D102 — The server keeps serving protocol 2.** The rule is to serve `N` and `N − 1`; serving 2 as well cost nothing
 (the code paths and their tests stay as they are), while dropping it would only have cut off very old copies (0.1.x)
 and rewritten many tests.
 

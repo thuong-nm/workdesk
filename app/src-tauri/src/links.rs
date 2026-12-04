@@ -1,4 +1,4 @@
-//! `workdesk://` links (DECISIONS D99, docs/ipc.md → Links). The invitation email links to the website's `/invite`
+//! `workdesk://` links (DECISIONS D101, docs/ipc.md → Links). The invitation email links to the website's `/invite`
 //! page, which opens `workdesk://project/<project id>`; the operating system hands that to Workdesk: at start (the
 //! deep-link plugin's current URL), to the running app (macOS: an "opened" event; Windows and Linux: a second process
 //! whose arguments the single-instance plugin passes on). The project id waits here until the UI takes it

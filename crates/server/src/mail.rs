@@ -1,4 +1,4 @@
-//! Invitation emails (DECISIONS D97; docs/sync-protocol.md → Projects → Invitation emails).
+//! Invitation emails (DECISIONS D99; docs/sync-protocol.md → Projects → Invitation emails).
 //!
 //! When an owner invites an address, the server emails it a link to `<PUBLIC_URL>/invite#<project id>`: the
 //! website's page that opens the project in Workdesk (`workdesk://project/<id>`) or, on a computer without the app,

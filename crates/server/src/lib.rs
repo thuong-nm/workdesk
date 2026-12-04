@@ -28,7 +28,7 @@
 //! | `BIND_ADDR` | Listen address, default `127.0.0.1:8790`. |
 //! | `PUBLIC_URL` | The externally visible base URL, e.g. `https://workdesk.example.com`. The Google redirect URI is `<PUBLIC_URL>/v1/auth/google/callback`. Required when Google is configured; otherwise defaults to `http://<BIND_ADDR>`. |
 //! | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client of type *Web application*. Both or neither: with neither, `/v1/auth/providers` is `[]` and the Google routes answer 404. |
-//! | `SMTP_HOST` | Invitation emails (DECISIONS D97): the SMTP server, e.g. `smtp.gmail.com`. Unset = the server sends no email. With it: |
+//! | `SMTP_HOST` | Invitation emails (DECISIONS D99): the SMTP server, e.g. `smtp.gmail.com`. Unset = the server sends no email. With it: |
 //! | `SMTP_PORT`, `SMTP_TLS` | `starttls` (default, port 587), `tls` (port 465) or `none` (port 25, a relay on the same host); `SMTP_PORT` overrides the port. |
 //! | `SMTP_USERNAME`, `SMTP_PASSWORD` | Both or neither. The password is used verbatim (spaces included) and never logged. |
 //! | `SMTP_FROM` | **Required with `SMTP_HOST`.** The sender, e.g. `Workdesk <noreply@example.com>`. Replies go to the inviter. Check the settings with `workdesk-server --send-test-email <address> [en\|vi\|zh]`. |

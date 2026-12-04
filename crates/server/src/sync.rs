@@ -12,7 +12,7 @@
 //! only those. A version-2 request reaches the personal workspace only, never sends or receives field stamps, and
 //! gets `accepted` / `rejected` answers only (docs/sync-protocol.md → Version-2 requests).
 //!
-//! A project's developer (version 4, DECISIONS D98) pulls the tasks assigned to its member person, their updates and
+//! A project's developer (version 4, DECISIONS D100) pulls the tasks assigned to its member person, their updates and
 //! field values, and everything else of the board; any other record reaches it as a `hidden` record (no data), so a
 //! copy it holds goes away. Its pushes may only change those tasks (never delete them) and create tasks assigned to
 //! it; anything else is `rejected` or `refused` ([`developer_may_write`]). A version-3 request of a developer gets

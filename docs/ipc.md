@@ -173,7 +173,7 @@ Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
 
 ## Links
 
-`workdesk://project/<project id>` (DECISIONS D99) is the link the website's `/invite#<id>` page opens: the button of an
+`workdesk://project/<project id>` (DECISIONS D101) is the link the website's `/invite#<id>` page opens: the button of an
 invitation email. The installers register the scheme (Windows: NSIS and the Store package; macOS: the app bundle;
 Linux: the AppImage registers itself at start). A link starts the app or reaches the running one (one instance; it
 comes to the front), and Rust keeps the project id until the UI takes it:

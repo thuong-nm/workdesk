@@ -11,7 +11,7 @@
 //! A project the caller is not a member of answers `404` (it is not told apart from one that does not exist); a
 //! member calling an owner's route gets `403`.
 //!
-//! Roles (version 4, DECISIONS D98): the owner; managers (stored as `editor`, the only role version 3 knows), who
+//! Roles (version 4, DECISIONS D100): the owner; managers (stored as `editor`, the only role version 3 knows), who
 //! change every record but the project's own; developers (`project_members.developer`), who see and change only the
 //! tasks assigned to their member person ([`member_person_id`], see [`crate::sync`]). A version-3 request sees
 //! `editor` for both.
@@ -184,7 +184,7 @@ pub struct ProjectEnvelope {
 pub struct InviteEnvelope {
     pub invite: InviteJson,
     /// An email with a link to the project is on its way to the invited address (the server is set up for email,
-    /// and no sending limit was reached). Since version 4 (DECISIONS D97).
+    /// and no sending limit was reached). Since version 4 (DECISIONS D99).
     pub emailed: bool,
 }
 
@@ -201,7 +201,7 @@ pub struct InviteBody {
     #[serde(default)]
     pub role: Option<String>,
     /// The inviter's app language (`en`, `vi`, `zh`, or a tag such as `vi-VN`) for the invitation email; English
-    /// when absent or unknown. Since version 4 (DECISIONS D97).
+    /// when absent or unknown. Since version 4 (DECISIONS D99).
     #[serde(default)]
     pub locale: Option<String>,
 }
