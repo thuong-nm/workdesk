@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
-  <!-- Workdesk: a small kanban board on an ink tile. Three columns of hand-drawn highlighter cards with hard shadows;
+  <!-- Workdesk: a small kanban board on a dark warm-grey tile. Three columns of hand-drawn highlighter cards with hard shadows;
        the done card carries an ink tick. The tile's lighter rim keeps it apart from a dark taskbar or dock.
        Regenerate the app's icon set with `pnpm tauri icon ../app-icon.svg` from app/ (DESIGN.md → App icon). -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3d3630"/>
-      <stop offset="1" stop-color="#211d1a"/>
+      <stop offset="0" stop-color="#5a5148"/>
+      <stop offset="1" stop-color="#3a342e"/>
     </linearGradient>
     <path id="todo-1" d="M210.7 234.0 Q286.1 235.6 361.7 237.6 Q386.0 236.0 383.7 259.5 Q386.5 331.7 387.0 401.7 Q386.0 426.0 362.9 425.3 Q288.9 427.4 213.8 428.3 Q190.0 426.0 192.0 403.5 Q188.5 330.4 187.9 260.3 Q190.0 236.0 210.7 234.0 Z"/>
     <path id="todo-2" d="M210.7 450.4 Q288.4 452.5 365.2 453.8 Q386.0 452.0 387.1 474.2 Q386.8 529.5 384.2 582.3 Q386.0 602.0 365.4 601.6 Q290.0 603.9 211.1 602.8 Q190.0 602.0 191.9 579.2 Q188.6 524.5 189.1 473.6 Q190.0 452.0 210.7 450.4 Z"/>
@@ -14,7 +14,7 @@
     <path id="doing-2" d="M434.7 511.8 Q510.4 511.3 589.4 514.3 Q610.0 512.0 611.1 535.5 Q611.7 599.6 609.7 661.0 Q610.0 682.0 587.1 682.5 Q513.3 684.1 436.9 683.0 Q414.0 682.0 415.5 658.5 Q416.7 597.8 416.5 535.6 Q414.0 512.0 434.7 511.8 Z"/>
     <path id="done-1" d="M658.8 236.2 Q734.2 233.7 811.8 233.5 Q834.0 236.0 833.4 258.2 Q836.0 337.8 835.8 414.6 Q834.0 436.0 813.6 436.7 Q734.4 434.6 658.2 435.5 Q638.0 436.0 639.4 412.3 Q638.3 334.9 636.6 257.0 Q638.0 236.0 658.8 236.2 Z"/>
   </defs>
-  <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#tile)" stroke="#5a5047" stroke-width="10"/>
+  <rect x="72" y="72" width="880" height="880" rx="200" fill="url(#tile)" stroke="#776b60" stroke-width="10"/>
   <use xlink:href="#todo-1" fill="#15120f" transform="translate(14 16)"/><use xlink:href="#todo-1" fill="#ffe27a" stroke="#26221f" stroke-width="10"/>
   <use xlink:href="#todo-2" fill="#15120f" transform="translate(14 16)"/><use xlink:href="#todo-2" fill="#ffc98a" stroke="#26221f" stroke-width="10"/>
   <use xlink:href="#todo-3" fill="#15120f" transform="translate(14 16)"/><use xlink:href="#todo-3" fill="#ffb8c6" stroke="#26221f" stroke-width="10"/>

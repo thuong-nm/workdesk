@@ -527,9 +527,9 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 ## App icon
 
 `app-icon.svg` (1024 × 1024) is the source of every icon the app ships and of the website's favicon. It is a small
-kanban board on an ink tile: three columns of hand-drawn highlighter cards (`highlight-yellow`, `-orange`, `-pink`;
+kanban board on a dark warm-grey tile: three columns of hand-drawn highlighter cards (`highlight-yellow`, `-orange`, `-pink`;
 `-blue`, `surface`; `-green` with an ink tick) with a 10px `ink` outline and a hard near-black shadow, on a rounded
-tile (880 × 880, radius 200, a top-to-bottom gradient from `#3d3630` to `#211d1a`) with a lighter `#5a5047` rim so it
+tile (880 × 880, radius 200, a top-to-bottom gradient from `#5a5148` to `#3a342e`) with a lighter `#776b60` rim so it
 stays apart from a dark taskbar or dock. A filled tile reads the same on every background; at 16px the cards are
 colour blocks on dark, which is still the board.
 
