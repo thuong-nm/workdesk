@@ -8,7 +8,7 @@ use workdesk_core::board::Position;
 
 use crate::ToolError;
 
-/// What Claude sends: `"top"`, `"bottom"`, a number (`3`) or a number as text (`"3"`).
+/// What the AI app sends: `"top"`, `"bottom"`, a number (`3`) or a number as text (`"3"`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum PositionArg {

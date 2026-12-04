@@ -1,5 +1,5 @@
 //! `notes_*` tools: the user's notes (Markdown documents with a one-line title) and their trash. Every tool is a thin
-//! call into `workdesk_core::notes`; this file only shapes parameters and results for Claude.
+//! call into `workdesk_core::notes`; this file only shapes parameters and results for the AI app.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;

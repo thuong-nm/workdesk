@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // `workdesk --mcp`: run the MCP server on stdin/stdout instead of opening a window. Claude is configured
+    // `workdesk --mcp`: run the MCP server on stdin/stdout instead of opening a window. AI apps are configured
     // with this binary's path, which stays the same across updates (DECISIONS.md, "MCP server path").
     if std::env::args_os().skip(1).any(|a| a == "--mcp") {
         if let Err(e) = workdesk_mcp::run_stdio(None) {
