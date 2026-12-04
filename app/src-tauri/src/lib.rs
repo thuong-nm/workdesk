@@ -118,9 +118,7 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Workdesk");
                 // The window starts hidden (tauri.conf.json): started with the computer, it stays in the tray.
-                if !background::started_hidden() {
-                    let _ = w.show();
-                }
+                background::show_at_start(app.handle(), &w);
             }
             Ok(())
         })

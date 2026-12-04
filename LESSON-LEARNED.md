@@ -17,6 +17,37 @@ Entry format:
 
 ---
 
+## 2026-12-04 — Background preferences: a failed save still changed behaviour; start-up waited on the profile lock (fix after eb56eab)
+
+- **Symptom:** found in review. `background_set` changed the in-memory switch before saving it, so a failed save left
+  Workdesk acting on a value the UI had put back. `load_preferences` ran `block_on(profiles.device_setting(…))`,
+  which takes the profile lock, during `setup`, so a stopping sync or a sign-in could hold up the first window.
+- **Root cause:** state was updated optimistically, and start-up reused the async, locked accessor made for commands.
+- **Fix:** `background::set_preference` saves first and sets the flag only on success;
+  `Profiles::device_settings_now` / `set_device_setting_now` read and write the local database on their own
+  connection, without the lock.
+- **Verified by:** clippy, the app crate's tests, a start on a scratch `WORKDESK_DB`. A failing save was not
+  reproduced.
+- **Lesson:** change in-memory state only after the write that backs it succeeded; nothing on the start-up path may
+  wait on a lock that background work holds.
+
+## 2026-12-04 — Started with the computer, Workdesk could be unreachable or stay hidden after an update (fix after eb56eab)
+
+- **Symptom:** found in review. With `--background` and no tray (Linux without AppIndicator), the window was never
+  shown and nothing could bring it back. After an update installed from a copy started with the computer, the
+  restarted app stayed hidden in the tray, as if the update had closed it.
+- **Root cause:** `show_at_start` only checked the argument, not whether a tray exists. A restart passes the old
+  arguments on: `app.restart()` on Linux/macOS, and on Windows the updater hands them to the NSIS installer
+  (`/ARGS`), which relaunches the app. A first fix with an environment variable set after `install` could never work
+  on Windows, where `install` exits the process.
+- **Fix:** `background::show_at_start` shows and minimises the window when there is no tray. Before installing,
+  `updater::install_and_restart` sets `background.showAtNextStart` in the local database (cleared again if the
+  install fails); `load_preferences` reads it, shows the window once and clears it.
+- **Verified by:** clippy; on a scratch `WORKDESK_DB`, a `--background` start with the marker set cleared it. The
+  window, the tray and a real update restart were not seen (WSL), and not tried on Windows or macOS.
+- **Lesson:** a flag meant for one start must survive however the next process is launched; on Windows an update
+  goes through the installer, so only state on disk reaches the new copy.
+
 ## 2026-12-04 — A long notification history was announced as news (fix after 39c1cfe)
 
 - **Symptom:** found in review. On a new device, only the first page of the server's notification feed was treated

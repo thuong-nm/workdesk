@@ -19,7 +19,7 @@ use chrono::Timelike;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent, Wry};
 use tauri_plugin_notification::NotificationExt;
 use workdesk_core::board::{self, DueTask};
 use workdesk_core::notifications::{self, GeneralNotification, NotificationKind};
@@ -43,6 +43,9 @@ const LOCALE: &str = "background.locale";
 const HINT_SHOWN: &str = "background.hintShown";
 /// The local day (`YYYY-MM-DD`) of the last due reminder.
 const DUE_REMINDED_ON: &str = "background.dueRemindedOn";
+/// Set just before a restart the person asked for (into an update), cleared by the next start, which then shows its
+/// window even when given `--background`: the restart passes the old arguments on (on Windows, through the installer).
+const SHOW_AT_NEXT_START: &str = "background.showAtNextStart";
 
 /// The due reminder comes at this local hour (or at the first check after it, when Workdesk starts later).
 const DUE_REMINDER_HOUR: u32 = 9;
@@ -122,6 +125,8 @@ pub struct Background {
     notify_invitations: AtomicBool,
     notify_due: AtomicBool,
     hint_shown: AtomicBool,
+    /// This start shows the window whatever its arguments ([`SHOW_AT_NEXT_START`]).
+    show_once: AtomicBool,
     /// The tray icon exists (without one, closing the window minimises it instead of hiding it).
     has_tray: AtomicBool,
     locale: Mutex<Locale>,
@@ -143,6 +148,7 @@ impl Default for Background {
             notify_invitations: AtomicBool::new(true),
             notify_due: AtomicBool::new(true),
             hint_shown: AtomicBool::new(false),
+            show_once: AtomicBool::new(false),
             has_tray: AtomicBool::new(false),
             locale: Mutex::new(Locale::En),
             due_reminded_on: Mutex::new(None),
@@ -204,14 +210,15 @@ pub async fn set_preference(
     key: &'static str,
     value: bool,
 ) -> crate::error::CmdResult<()> {
-    let bg = app.state::<Background>();
-    if let Some(flag) = bg.flag(key) {
-        flag.store(value, Ordering::Relaxed);
-    }
     let profiles = app.state::<AppState>().profiles.clone();
     profiles
         .set_device_setting(key, if value { "true" } else { "false" })
-        .await
+        .await?;
+    // Only once it is kept: a failed save leaves Workdesk behaving as the switch the UI puts back says.
+    if let Some(flag) = app.state::<Background>().flag(key) {
+        flag.store(value, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// The language notifications and the tray menu use (`app_set_locale`).
@@ -232,8 +239,36 @@ pub async fn set_locale(app: &AppHandle, tag: &str) -> crate::error::CmdResult<(
 // ------------------------------------------------------------------------------------------------- start-up
 
 /// Whether this process was started by the autostart entry (it then stays in the tray).
-pub fn started_hidden() -> bool {
+fn started_hidden() -> bool {
     std::env::args().any(|a| a == START_HIDDEN_ARG)
+}
+
+/// Before installing an update (`show = true`), and again if installing failed (`false`): the restarted Workdesk
+/// shows its window, also when this copy was started by the autostart entry ([`SHOW_AT_NEXT_START`]).
+pub fn show_window_after_restart<R: Runtime>(app: &AppHandle<R>, show: bool) {
+    let value = if show { "true" } else { "false" };
+    let saved = app
+        .state::<AppState>()
+        .profiles
+        .set_device_setting_now(SHOW_AT_NEXT_START, value);
+    if let Err(e) = saved {
+        tracing::warn!(
+            "can't note that the window should show after the restart: {}",
+            e.message
+        );
+    }
+}
+
+/// Shows the main window at start, unless the autostart entry started Workdesk: then it stays in the tray, or, where
+/// there is no tray to bring it back from, starts minimised.
+pub fn show_at_start(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let bg = app.state::<Background>();
+    if !started_hidden() || bg.show_once.load(Ordering::Relaxed) {
+        let _ = window.show();
+    } else if !bg.has_tray.load(Ordering::Relaxed) {
+        let _ = window.show();
+        let _ = window.minimize();
+    }
 }
 
 /// After the app's state exists: reads the preferences, builds the tray, seeds the known invitations, listens to
@@ -275,27 +310,42 @@ pub fn setup(app: &AppHandle) {
 }
 
 fn load_preferences(app: &AppHandle) {
-    let profiles = app.state::<AppState>().profiles.clone();
     let bg = app.state::<Background>();
-    let read = |key: &str| {
-        tauri::async_runtime::block_on(profiles.device_setting(key)).unwrap_or_else(|e| {
-            tracing::warn!("can't read the setting {key}: {}", e.message);
-            None
-        })
+    let flags = preference_keys().into_iter().chain([HINT_SHOWN]);
+    let keys: Vec<&str> = flags
+        .clone()
+        .chain([LOCALE, DUE_REMINDED_ON, SHOW_AT_NEXT_START])
+        .collect();
+    let values = app
+        .state::<AppState>()
+        .profiles
+        .device_settings_now(&keys)
+        .unwrap_or_else(|e| {
+            tracing::warn!("can't read the background settings: {}", e.message);
+            vec![None; keys.len()]
+        });
+    let value = |key: &str| {
+        keys.iter()
+            .position(|k| *k == key)
+            .and_then(|i| values[i].clone())
     };
-    for key in preference_keys().into_iter().chain([HINT_SHOWN]) {
-        if let (Some(flag), Some(value)) = (bg.flag(key), read(key)) {
-            match value.as_str() {
+    for key in flags {
+        if let (Some(flag), Some(v)) = (bg.flag(key), value(key)) {
+            match v.as_str() {
                 "true" => flag.store(true, Ordering::Relaxed),
                 "false" => flag.store(false, Ordering::Relaxed),
                 _ => {}
             }
         }
     }
-    if let Some(tag) = read(LOCALE) {
+    if let Some(tag) = value(LOCALE) {
         *lock(&bg.locale) = Locale::parse(&tag);
     }
-    *lock(&bg.due_reminded_on) = read(DUE_REMINDED_ON);
+    *lock(&bg.due_reminded_on) = value(DUE_REMINDED_ON);
+    if value(SHOW_AT_NEXT_START).as_deref() == Some("true") {
+        bg.show_once.store(true, Ordering::Relaxed);
+        show_window_after_restart(app, false);
+    }
 }
 
 /// The tray icon: a click shows the window, its menu opens or quits Workdesk. On Linux the icon needs the

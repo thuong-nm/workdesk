@@ -847,9 +847,11 @@ notification sẽ show thông báo"). Chosen with the user:
   sync goes on. The first time, a notification says where Workdesk went. The tray menu has Open and Quit. On Linux
   the tray needs the AppIndicator library. Without it, Workdesk runs without a tray and closing the window minimises
   it instead. On macOS a click on the Dock icon brings the window back.
-- **Starting with the computer**, off by default, hidden in the tray (`--background`, `tauri-plugin-autostart`). The
-  Microsoft Store copy does not offer it yet: an MSIX package can't use the registry's Run key and needs a
-  `StartupTask` in its manifest.
+- **Starting with the computer**, off by default, hidden in the tray (`--background`, `tauri-plugin-autostart`);
+  without a tray it starts minimised instead. An update's restart passes `--background` on (on Windows through the
+  installer), so before installing, Workdesk sets `background.showAtNextStart` and the next start shows its window
+  and clears it. The Microsoft Store copy does not offer starting with the computer yet: an MSIX package can't use
+  the registry's Run key and needs a `StartupTask` in its manifest.
 - **System notifications** (`tauri-plugin-notification`), shown by the Rust side so they work while the window is
   hidden: General events, new invitations, and one daily reminder at 9:00 local time (or at the first check after
   it) of the tasks overdue or due today. General events and invitations are announced only while the window is not
