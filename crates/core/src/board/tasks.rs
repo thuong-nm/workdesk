@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{
-    columns, dates, fields, key_for_position, people, types, valid_priority, NewTask, Person,
-    Position, Task, TaskFilter, TaskPatch,
+    columns, dates, fields, key_for_position, number_of_code, people, task_code, types,
+    valid_priority, NewTask, Person, Position, Task, TaskFilter, TaskPatch,
 };
 use crate::projects::{board_name, scope};
 use crate::search::{self, ObjectKind};
@@ -12,18 +12,24 @@ use crate::text::{collapse_spaces, name_key};
 use crate::{now_ms, sortkey, Error, Result, Store};
 
 const MAX_TITLE: usize = 300;
+/// The longest source detail, in characters (D104).
+pub const MAX_SOURCE_DETAIL: usize = 100_000;
 
 const SELECT: &str =
     "SELECT t.id, t.title, t.column_id, c.name, t.type_id, ty.name, ty.color, t.source,
         t.description, t.sort_key, t.created_at, t.updated_at, t.deleted, t.start_date, t.due_date,
-        t.workspace_id, t.priority
+        t.workspace_id, t.priority, t.number, t.source_detail, t.created_by, t.created_by_person,
+        coalesce(w.code, '')
      FROM board_tasks t
      JOIN board_columns c ON c.id = t.column_id
+     LEFT JOIN workspaces w ON w.id = t.workspace_id
      LEFT JOIN board_task_types ty ON ty.id = t.type_id AND ty.deleted = 0";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let type_id: Option<String> = r.get(4)?;
     let type_name: Option<String> = r.get(5)?;
+    let number: Option<i64> = r.get(17)?;
+    let board_code: String = r.get(21)?;
     Ok(Task {
         id: r.get(0)?,
         project_id: r.get(15)?,
@@ -43,6 +49,11 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         start_date: r.get(13)?,
         due_date: r.get(14)?,
         priority: r.get(16)?,
+        number,
+        code: task_code(&board_code, number),
+        source_detail: r.get(18)?,
+        created_by: r.get(19)?,
+        created_by_person: r.get(20)?,
         assignees: Vec::new(),
         values: Default::default(),
     })
@@ -64,6 +75,8 @@ fn assignees_by_task(conn: &Connection, ws: &str) -> Result<HashMap<String, Vec<
             Person {
                 id: r.get(1)?,
                 name: r.get(2)?,
+                avatar: String::new(),
+                member: false,
             },
         ))
     })?;
@@ -83,6 +96,8 @@ fn assignees_of(conn: &Connection, task_id: &str) -> Result<Vec<Person>> {
         Ok(Person {
             id: r.get(0)?,
             name: r.get(1)?,
+            avatar: String::new(),
+            member: false,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -110,8 +125,43 @@ fn task_workspace(conn: &Connection, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Finds a task of the board `ws` by id (trashed ones included) or by exact, case-insensitive title (live tasks
-/// only). The id of a task on another board is an error that names that board.
+/// The code of the board `ws` (`""` = none).
+fn board_code(conn: &Connection, ws: &str) -> Result<String> {
+    Ok(conn
+        .prepare_cached("SELECT code FROM workspaces WHERE id = ?1")?
+        .query_row([ws], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// The board whose code a task code starts with (`WEB-11` → the board coded `WEB`), when one is.
+fn board_of_code(conn: &Connection, key: &str) -> Result<Option<String>> {
+    let Some((prefix, _)) = key.trim().rsplit_once('-') else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = conn
+        .prepare_cached("SELECT id FROM workspaces WHERE code <> '' AND upper(code) = upper(?1)")?
+        .query_map([prefix.trim()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(match ids.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    })
+}
+
+/// The next number on the board `ws` (D103): one above the highest any of its tasks has, trashed ones included, so a
+/// number is not given twice here. On a synced board the server keeps it or gives another one.
+pub(crate) fn next_number(conn: &Connection, ws: &str) -> Result<i64> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT coalesce(max(number), 0) + 1 FROM board_tasks WHERE workspace_id = ?1",
+        )?
+        .query_row([ws], |r| r.get(0))?)
+}
+
+/// Finds a task of the board `ws` by id (trashed ones included), by code (`WEB-00011`, `WEB-11`, `#11`; D103) or by
+/// exact, case-insensitive title (live tasks only). The id of a task on another board is an error that names that
+/// board.
 pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
     let key = key.trim();
     if let Some(t) = load(conn, key)? {
@@ -125,6 +175,17 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
             )));
         }
         return Ok(t);
+    }
+    if let Some(number) = number_of_code(&board_code(conn, ws)?, key) {
+        let id: Option<String> = conn
+            .prepare_cached(
+                "SELECT id FROM board_tasks WHERE workspace_id = ?1 AND number = ?2 ORDER BY deleted, created_at, id",
+            )?
+            .query_row(params![ws, number], |r| r.get(0))
+            .optional()?;
+        if let Some(id) = id {
+            return Ok(load(conn, &id)?.expect("the task exists"));
+        }
     }
     let mut stmt = conn.prepare_cached(&format!(
         "{SELECT} WHERE t.workspace_id = ?1 AND t.deleted = 0"
@@ -152,9 +213,16 @@ pub(crate) fn resolve(conn: &Connection, ws: &str, key: &str) -> Result<Task> {
     }
 }
 
-/// A task of `project` (`None` = the current project) by id or exact title.
+/// A task of `project` (`None` = the current project) by id, code or exact title. Without a project, a code that
+/// starts with another board's code (`WEB-11`) names a task of that board.
 pub fn resolve_task(store: &Store, project: Option<&str>, key: &str) -> Result<Task> {
-    let ws = scope(store.conn(), store.workspace_id(), project)?;
+    let ws = match project {
+        None => match board_of_code(store.conn(), key)? {
+            Some(ws) => ws,
+            None => scope(store.conn(), store.workspace_id(), None)?,
+        },
+        Some(_) => scope(store.conn(), store.workspace_id(), project)?,
+    };
     resolve(store.conn(), &ws, key)
 }
 
@@ -190,11 +258,22 @@ pub fn list_tasks(store: &Store, project: Option<&str>, filter: &TaskFilter) -> 
         None => None,
     };
     let matching: Option<HashSet<String>> = match filter.text.as_deref().map(str::trim) {
-        Some(text) if !text.is_empty() => Some(
-            search::matching_ids(conn, ws, ObjectKind::Task, text)?
+        Some(text) if !text.is_empty() => {
+            let mut ids: HashSet<String> = search::matching_ids(conn, ws, ObjectKind::Task, text)?
                 .into_iter()
-                .collect(),
-        ),
+                .collect();
+            // A task code finds its task too (D103).
+            if let Some(number) = number_of_code(&board_code(conn, ws)?, text) {
+                let found: Vec<String> = conn
+                    .prepare_cached(
+                        "SELECT id FROM board_tasks WHERE workspace_id = ?1 AND number = ?2",
+                    )?
+                    .query_map(params![ws, number], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                ids.extend(found);
+            }
+            Some(ids)
+        }
         _ => None,
     };
 
@@ -440,6 +519,20 @@ pub(crate) fn key_at(
         .ok_or_else(|| Error::Invalid("could not compute a task position".into()))
 }
 
+/// A source detail as stored (D104): Markdown, at most [`MAX_SOURCE_DETAIL`] characters; blank = none.
+fn valid_source_detail(text: &str) -> Result<String> {
+    if text.trim().is_empty() {
+        return Ok(String::new());
+    }
+    if text.chars().count() > MAX_SOURCE_DETAIL {
+        return Err(Error::Invalid(format!(
+            "A source detail can be at most {MAX_SOURCE_DETAIL} characters; keep the part that matters and link the \
+             rest from the source."
+        )));
+    }
+    Ok(text.to_string())
+}
+
 fn valid_title(title: &str) -> Result<String> {
     let title = collapse_spaces(title);
     if title.is_empty() {
@@ -463,7 +556,35 @@ fn type_id(conn: &Connection, ws: &str, key: &str) -> Result<Option<String>> {
 }
 
 fn set_assignees(conn: &Connection, ws: &str, task_id: &str, names: &[String]) -> Result<()> {
-    let people = people::resolve_or_create(conn, ws, names)?;
+    let current: Vec<String> = assignees_of(conn, task_id)?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    let people = people::resolve_or_create(conn, ws, names, &current)?;
+    write_assignees(conn, task_id, &people)
+}
+
+/// The assignees a task moved to the board `ws` keeps: on a project, the people named like one of its members (D107);
+/// on the personal board, everyone (people are created for names it lacks).
+fn carried_assignees(conn: &Connection, ws: &str, names: &[String]) -> Result<Vec<Person>> {
+    let mut out = Vec::new();
+    for name in names {
+        match people::resolve_or_create(conn, ws, std::slice::from_ref(name), &[]) {
+            Ok(found) => {
+                for p in found {
+                    if !out.iter().any(|o: &Person| o.id == p.id) {
+                        out.push(p);
+                    }
+                }
+            }
+            Err(Error::Invalid(_)) if crate::projects::is_project(conn, ws)? => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+fn write_assignees(conn: &Connection, task_id: &str, people: &[Person]) -> Result<()> {
     conn.execute(
         "DELETE FROM board_task_assignees WHERE task_id = ?1",
         [task_id],
@@ -477,9 +598,11 @@ fn set_assignees(conn: &Connection, ws: &str, task_id: &str, names: &[String]) -
     Ok(())
 }
 
-/// Creates a task on `project`'s board (default column: "Pending"; default position: top of the column).
+/// Creates a task on `project`'s board (default column: "Pending"; default position: top of the column), with the
+/// board's next number (D103) and who created it (D106).
 pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> Result<Task> {
     let personal = store.workspace_id().to_string();
+    let author = store.author().map(str::to_string);
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
         let title = valid_title(&input.title)?;
@@ -495,13 +618,16 @@ pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> 
         let due_date = dates::parse("Due date", input.due_date.as_deref().unwrap_or(""))?;
         dates::check_order(start_date.as_deref(), due_date.as_deref())?;
         let priority = valid_priority(input.priority.as_deref().unwrap_or(""))?;
+        let source_detail = valid_source_detail(&input.source_detail)?;
         let key = key_at(tx, &ws, &column.id, None, &input.position)?;
         let id = crate::new_id();
+        let number = next_number(tx, &ws)?;
+        let (created_by, created_by_person) = crate::projects::actor(tx, author.as_deref(), &ws)?;
         tx.execute(
             "INSERT INTO board_tasks
                (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key,
-                start_date, due_date, priority)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                start_date, due_date, priority, number, source_detail, created_by, created_by_person)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 id,
                 ws,
@@ -514,7 +640,11 @@ pub fn create_task(store: &mut Store, project: Option<&str>, input: NewTask) -> 
                 key,
                 start_date,
                 due_date,
-                priority
+                priority,
+                number,
+                source_detail,
+                created_by,
+                created_by_person
             ],
         )?;
         set_assignees(tx, &ws, &id, &input.assignees)?;
@@ -583,6 +713,10 @@ pub fn update_task(
             .unwrap_or(&t.source)
             .to_string();
         let description = patch.description.clone().unwrap_or(t.description.clone());
+        let source_detail = match &patch.source_detail {
+            Some(v) => valid_source_detail(v)?,
+            None => t.source_detail.clone(),
+        };
         let start_date = match &patch.start_date {
             Some(v) => dates::parse("Start date", v)?,
             None => t.start_date.clone(),
@@ -598,7 +732,7 @@ pub fn update_task(
         };
         tx.execute(
             "UPDATE board_tasks SET title = ?2, type_id = ?3, source = ?4, description = ?5, updated_at = ?6,
-                 start_date = ?7, due_date = ?8, priority = ?9
+                 start_date = ?7, due_date = ?8, priority = ?9, source_detail = ?10
              WHERE id = ?1",
             params![
                 t.id,
@@ -609,7 +743,8 @@ pub fn update_task(
                 now_ms(),
                 start_date,
                 due_date,
-                priority
+                priority,
+                source_detail
             ],
         )?;
         if let Some(names) = &patch.assignees {
@@ -629,6 +764,7 @@ pub fn move_task(
     position: Position,
 ) -> Result<Task> {
     let personal = store.workspace_id().to_string();
+    let author = store.author().map(str::to_string);
     let (ws, id) = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
         let t = resolve(tx, &ws, task)?;
@@ -652,7 +788,8 @@ pub fn move_task(
         )?;
         // Another column: the timeline records it (D94); a new place in the same column does not.
         if let Some(to) = target.filter(|c| c.id != t.column_id) {
-            super::updates::record_move(tx, &ws, &t.id, &t.column_name, &to.name)?;
+            let by = crate::projects::actor(tx, author.as_deref(), &ws)?;
+            super::updates::record_move(tx, &ws, &t.id, &t.column_name, &to.name, &by)?;
         }
         Ok((ws, t.id))
     })?;
@@ -814,11 +951,17 @@ pub fn move_task_to_project(
         let key = key_at(tx, &to, &column.id, None, &Position::Top)?;
         let id = crate::new_id();
         let now = now_ms();
+        let number = next_number(tx, &to)?;
+        // Its creator stays; on a project its person is the creator's member person there, if they are a member.
+        let created_by_person = crate::projects::member_people(tx, &to)?
+            .filter(|m| m.contains(&t.created_by_person))
+            .map(|_| t.created_by_person.clone())
+            .unwrap_or_default();
         tx.execute(
             "INSERT INTO board_tasks
                (id, workspace_id, created_at, updated_at, column_id, title, type_id, source, description, sort_key,
-                start_date, due_date, priority)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                start_date, due_date, priority, number, source_detail, created_by, created_by_person)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 id,
                 to,
@@ -832,11 +975,16 @@ pub fn move_task_to_project(
                 key,
                 t.start_date,
                 t.due_date,
-                t.priority
+                t.priority,
+                number,
+                t.source_detail,
+                t.created_by,
+                created_by_person
             ],
         )?;
         let names: Vec<String> = t.assignees.iter().map(|p| p.name.clone()).collect();
-        set_assignees(tx, &to, &id, &names)?;
+        let people = carried_assignees(tx, &to, &names)?;
+        write_assignees(tx, &id, &people)?;
         super::updates::copy_live(tx, &t.id, &to, &id)?;
         let values = fields::values_to_carry(tx, &t.id)?;
         fields::TargetFields::of(tx, &to)?.carry(tx, &id, &values)?;

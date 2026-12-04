@@ -14,8 +14,12 @@ fn fnv(s: &str) -> u64 {
     })
 }
 
-/// The `field_hlcs` migration 0006 gives a task that had no field stamps.
-const UNSET_PRIORITY: &str = r#"{"priority":"000000000000000-00000/server"}"#;
+/// The `field_hlcs` migrations 0006 and 0008 give a task that had no field stamps.
+const UNSET_PRIORITY: &str = concat!(
+    r#"{"priority":"000000000000000-00000/server","number":"000000000000000-00000/server","#,
+    r#""source_detail":"000000000000000-00000/server","created_by":"000000000000000-00000/server","#,
+    r#""created_by_person":"000000000000000-00000/server"}"#
+);
 
 /// Hashes of migrations that shipped (or are about to ship) in a release. When you add a migration, add
 /// its hash here; never change an existing entry — write a new migration instead.
@@ -541,7 +545,14 @@ fn a_database_from_before_codes_and_priorities_upgrades_and_keeps_its_data() {
         .unwrap();
     assert_eq!(
         fields("board_tasks", &task),
-        serde_json::json!({"title": "001731340800000-00001/dev", "priority": UNSET}),
+        serde_json::json!({
+            "title": "001731340800000-00001/dev",
+            "priority": UNSET,
+            "number": UNSET,
+            "source_detail": UNSET,
+            "created_by": UNSET,
+            "created_by_person": UNSET
+        }),
         "the stamps it had are kept"
     );
     assert_eq!(
@@ -663,7 +674,8 @@ fn a_database_from_before_column_history_upgrades_and_keeps_its_data() {
             "text": "001731340800000-00002/dev",
             "kind": UNSET,
             "from_column": UNSET,
-            "to_column": UNSET
+            "to_column": UNSET,
+            "author_person": UNSET
         }),
         "the stamps it had are kept"
     );
@@ -714,6 +726,149 @@ fn a_database_from_before_column_history_upgrades_and_keeps_its_data() {
         ),
         ("move", t.column_name.as_str(), other.name.as_str())
     );
+}
+
+fn v7_database(path: &std::path::Path) {
+    v6_database(path);
+    let mut conn = Connection::open(path).unwrap();
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+    conn.create_scalar_function("wd_sync_suppressed", 0, flags, |_| Ok(1))
+        .unwrap();
+    conn.create_scalar_function("wd_sync_hlc", 1, flags, |_| Ok(String::new()))
+        .unwrap();
+    workdesk_core::sync::stamp::register_fields_function(&conn).unwrap();
+    Migrations::new(
+        MIGRATION_SOURCES[..7]
+            .iter()
+            .map(|sql| M::up(sql))
+            .collect(),
+    )
+    .to_latest(&mut conn)
+    .unwrap();
+    conn.execute_batch(
+        "UPDATE sync_state SET value = '31' WHERE key = 'last_pulled_seq';
+         UPDATE projects SET last_pulled_seq = 31;",
+    )
+    .unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 7);
+}
+
+/// Migration 0008 numbers the tasks of each board in the order they were created (D103) and adds the new keys (source
+/// detail, creator, update author's person, people's avatars) at the lowest stamp, without stamping anything else;
+/// every pull cursor starts again. A new task then gets the next number and its code.
+#[test]
+fn a_database_from_before_task_codes_upgrades_and_numbers_its_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workdesk.db");
+    v7_database(&path);
+    let rows = |conn: &Connection| -> Vec<(String, String, i64, i64)> {
+        conn.prepare("SELECT id, hlc, dirty, version FROM board_tasks ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let before = rows(&Connection::open(&path).unwrap());
+    assert!(!before.is_empty(), "the fixture has tasks");
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), latest_schema_version());
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        rows(&conn),
+        before,
+        "no stamp, version or dirty flag changed"
+    );
+
+    // Numbers follow the creation order on each board, from 1.
+    let numbered: Vec<(String, i64, String, Option<i64>)> = conn
+        .prepare("SELECT workspace_id, created_at, id, number FROM board_tasks ORDER BY workspace_id, created_at, id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut expected = 0;
+    let mut board = String::new();
+    for (ws, _, _, number) in &numbered {
+        if *ws != board {
+            board.clone_from(ws);
+            expected = 0;
+        }
+        expected += 1;
+        assert_eq!(*number, Some(expected));
+    }
+
+    const UNSET: &str = "000000000000000-00000/server";
+    let fields: Vec<String> = conn
+        .prepare("SELECT field_hlcs FROM board_tasks")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for f in fields {
+        let f: serde_json::Value = serde_json::from_str(&f).unwrap();
+        for key in ["number", "source_detail", "created_by", "created_by_person"] {
+            assert_eq!(f[key], UNSET, "{key}");
+        }
+    }
+    let people: Vec<String> = conn
+        .prepare("SELECT field_hlcs FROM people")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for f in people {
+        let f: serde_json::Value = serde_json::from_str(&f).unwrap();
+        assert_eq!(f["avatar"], UNSET);
+    }
+    let update: String = conn
+        .query_row(
+            "SELECT field_hlcs FROM board_task_updates WHERE id = 'u1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let update: serde_json::Value = serde_json::from_str(&update).unwrap();
+    assert_eq!(update["author_person"], UNSET);
+    assert_eq!(
+        update["text"], "001731340800000-00002/dev",
+        "the stamps it had are kept"
+    );
+    assert_eq!(
+        workdesk_core::sync::state::last_pulled_seq(&store).unwrap(),
+        0
+    );
+    let cursor: i64 = conn
+        .query_row("SELECT last_pulled_seq FROM projects", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cursor, 0);
+
+    // The next task of the personal board gets the next number.
+    let personal = store.workspace_id().to_string();
+    let highest = numbered
+        .iter()
+        .filter(|(ws, ..)| *ws == personal)
+        .filter_map(|(.., n)| *n)
+        .max()
+        .unwrap_or(0);
+    let t = board::create_task(
+        &mut store,
+        None,
+        board::NewTask {
+            title: "After the upgrade".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(t.number, Some(highest + 1));
+    assert_eq!(t.code, format!("#{:05}", highest + 1));
 }
 
 /// Upgrading marks the columns named "Done" (trimmed, case-insensitive) done, and stamps nothing: every device derives

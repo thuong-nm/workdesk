@@ -121,6 +121,7 @@ fn new_user(email: &str) -> User {
         name: email.split('@').next().unwrap_or("").to_string(),
         workspace_id: uuid::Uuid::now_v7().to_string(),
         created_at: 1,
+        ..Default::default()
     }
 }
 

@@ -162,6 +162,60 @@ pub fn member_person_id(project_id: &str, user_id: &str) -> Option<String> {
     Some(uuid::Uuid::new_v5(&namespace, format!("people/member/{user_id}").as_bytes()).to_string())
 }
 
+/// Whether the board `ws` is a project (shared or to be shared), not the personal workspace.
+pub(crate) fn is_project(conn: &Connection, ws: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM projects WHERE workspace_id = ?1")?
+        .query_row([ws], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// The people tasks of the board `ws` may be given to (D107): on a project, its members' people (this account's
+/// own included, even before the project is registered); `None` on the personal workspace, where anyone goes.
+pub(crate) fn member_people(conn: &Connection, ws: &str) -> Result<Option<Vec<String>>> {
+    let members: Option<String> = conn
+        .prepare_cached("SELECT members FROM projects WHERE workspace_id = ?1")?
+        .query_row([ws], |r| r.get(0))
+        .optional()?;
+    let Some(members) = members else {
+        return Ok(None);
+    };
+    let mut ids: Vec<String> = parse_list::<ServerMember>(&members)
+        .iter()
+        .filter_map(|m| member_person_id(ws, &m.user_id))
+        .collect();
+    if let Some(me) = account_user(conn)?.and_then(|u| member_person_id(ws, &u.id)) {
+        if !ids.contains(&me) {
+            ids.push(me);
+        }
+    }
+    Ok(Some(ids))
+}
+
+/// Who acts on the board `ws` (D106): the name written as a task's creator, an update's author or a column change's,
+/// and that person's id on the board. `author` (set on the store, e.g. "Claude") wins, with no person; else the
+/// signed-in account (its name, else its address), whose person is its member person on a project and none on the
+/// personal workspace; the local profile has neither.
+pub(crate) fn actor(conn: &Connection, author: Option<&str>, ws: &str) -> Result<(String, String)> {
+    if let Some(name) = author.map(collapse_spaces).filter(|n| !n.is_empty()) {
+        return Ok((name, String::new()));
+    }
+    let Some(user) = account_user(conn)? else {
+        return Ok((String::new(), String::new()));
+    };
+    let name = match collapse_spaces(&user.name) {
+        n if n.is_empty() => user.email.trim().to_string(),
+        n => n,
+    };
+    let person = if is_project(conn, ws)? {
+        member_person_id(ws, &user.id).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok((name, person))
+}
+
 /// This account's role on the board `ws`: the owner of the personal workspace and of anything not a project here.
 pub(crate) fn role_on(conn: &Connection, ws: &str) -> Result<Role> {
     let role: Option<String> = conn
@@ -1235,6 +1289,7 @@ mod tests {
             name: "Bo".into(),
             workspace_id: personal.clone(),
             created_at: 1,
+            ..Default::default()
         };
         state::set(
             store.conn(),
@@ -1305,17 +1360,22 @@ mod tests {
         };
         refused(board::create_column(&mut store, Some(P), "Mine", None, None).unwrap_err());
         refused(board::create_type(&mut store, Some(P), "Spike", None).unwrap_err());
-        refused(
-            board::create_task(
-                &mut store,
-                Some(P),
-                NewTask {
-                    title: "For someone new".into(),
-                    assignees: vec!["Someone".into()],
-                    ..Default::default()
-                },
-            )
-            .unwrap_err(),
+        // Nobody outside the project can be named (D107).
+        let e = board::create_task(
+            &mut store,
+            Some(P),
+            NewTask {
+                title: "For someone new".into(),
+                assignees: vec!["Someone".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            e.to_string().starts_with(
+                "Tasks on “Shared” go to its members, and “Someone” isn't one. Its members: Bo."
+            ),
+            "{e}"
         );
 
         // Bo's new task is assigned to Bo; Bo edits it but never deletes it.

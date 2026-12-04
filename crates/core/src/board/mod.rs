@@ -113,6 +113,14 @@ pub struct TaskType {
 pub struct Person {
     pub id: String,
     pub name: String,
+    /// [`list_people`] only: the person's picture, a `data:image/…;base64,…` URL (a member's account picture, D105);
+    /// left out when there is none, and on a task's assignees (look it up among the board's people).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub avatar: String,
+    /// [`list_people`] only: a member of the project, so tasks can be given to them (D107). Always `false` on the
+    /// personal board, where anyone can be assigned.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub member: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -130,6 +138,18 @@ pub struct Task {
     pub source: String,
     /// Markdown.
     pub description: String,
+    /// Markdown: the task as its source has it (a ticket's text, an email…); `""` = none (D104).
+    pub source_detail: String,
+    /// The task's number on its board (D103); `None` until it has one (a task an older version created, before the
+    /// server numbered it).
+    pub number: Option<i64>,
+    /// The task's code: its board's code and number, `WEB-00011`, or `#00011` on a board without a code; `""` without
+    /// a number ([`task_code`]).
+    pub code: String,
+    /// Display name of who created it; `""` = unknown (before 1.4, the local profile).
+    pub created_by: String,
+    /// That person's id on the board (a project member's person); `""` = none.
+    pub created_by_person: String,
     pub assignees: Vec<Person>,
     pub sort_key: String,
     /// Calendar date `YYYY-MM-DD` (no time, no zone); `None` = not set.
@@ -144,6 +164,37 @@ pub struct Task {
     pub deleted: bool,
     /// Custom field values by field id: active fields only, empty values left out (see [`FieldValue`]).
     pub values: std::collections::BTreeMap<String, FieldValue>,
+}
+
+/// A task's code (D103): its board's code and its number padded to five digits (`WEB-00011`, `WEB-123456`), `#00011`
+/// on a board without a code, `""` without a number.
+pub fn task_code(board_code: &str, number: Option<i64>) -> String {
+    match number {
+        None => String::new(),
+        Some(n) if board_code.is_empty() => format!("#{n:05}"),
+        Some(n) => format!("{board_code}-{n:05}"),
+    }
+}
+
+/// The number a task code names on a board whose code is `board_code`: `WEB-00011`, `web-11` or `#11` (`#` works on
+/// any board). `None` when `key` is not a code of that board.
+pub(crate) fn number_of_code(board_code: &str, key: &str) -> Option<i64> {
+    let key = key.trim();
+    let digits = match key.strip_prefix('#') {
+        Some(rest) => rest,
+        None => {
+            let (prefix, rest) = key.rsplit_once('-')?;
+            if board_code.is_empty() || !prefix.trim().eq_ignore_ascii_case(board_code) {
+                return None;
+            }
+            rest
+        }
+    };
+    let digits = digits.trim();
+    if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|n| *n > 0)
 }
 
 /// Where to put a task or column in its list.
@@ -173,7 +224,10 @@ pub struct NewTask {
     pub source: String,
     #[serde(default)]
     pub description: String,
-    /// Names or ids; unknown names create people.
+    /// Markdown (D104).
+    #[serde(default)]
+    pub source_detail: String,
+    /// Names or ids; unknown names create people on the personal board. On a project, members only (D107).
     #[serde(default)]
     pub assignees: Vec<String>,
     #[serde(default)]
@@ -198,7 +252,10 @@ pub struct TaskPatch {
     pub task_type: Option<String>,
     pub source: Option<String>,
     pub description: Option<String>,
-    /// Replaces the whole list (names or ids; unknown names create people); `[]` clears it.
+    /// Markdown (D104); "" clears it.
+    pub source_detail: Option<String>,
+    /// Replaces the whole list (names or ids; unknown names create people on the personal board, members only on a
+    /// project, D107); `[]` clears it.
     pub assignees: Option<Vec<String>>,
     /// `YYYY-MM-DD`; "" clears it.
     pub start_date: Option<String>,
@@ -228,6 +285,9 @@ pub struct TaskUpdate {
     pub from_column: String,
     /// A column change: the name of the column it went to, as it was then; `""` otherwise.
     pub to_column: String,
+    /// The author's person id on the board (a project member's person; D106); `""` = none (the personal board, the
+    /// local profile, Claude, or before 1.4).
+    pub author_person: String,
 }
 
 /// The `kind` of a task update that records a column change (D94).
@@ -241,7 +301,9 @@ pub struct NewTaskUpdate {
     pub at: Option<i64>,
     /// Markdown; trimmed, not empty, at most [`MAX_UPDATE_TEXT`] characters.
     pub text: String,
-    /// Display name of who writes it; may be empty.
+    /// Display name of who writes it, used only when the store has no author and nobody is signed in (the local
+    /// profile); may be empty. Otherwise the author is the store's ([`crate::Store::set_author`]) or the signed-in
+    /// person (D106).
     #[serde(default)]
     pub author: String,
 }
@@ -353,7 +415,7 @@ pub(crate) fn bottom_task_key(
 
 pub(crate) use columns::restore_one_if_none_left as restore_a_column_if_none_left;
 pub(crate) use fields::{values_to_carry, CarriedValue, Matched, TargetFields};
-pub(crate) use tasks::rehome_orphan_tasks;
+pub(crate) use tasks::{next_number, rehome_orphan_tasks};
 
 /// Finds the place for an item in `ordered` (sort keys, ascending, without the item itself) and returns a
 /// sort key for it, or `None` when the list must be re-spread first.

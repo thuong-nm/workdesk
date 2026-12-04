@@ -37,6 +37,7 @@ pub const MIGRATION_SOURCES: &[&str] = &[
     include_str!("../migrations/0005_projects.sql"),
     include_str!("../migrations/0006_project_code_icon_priority.sql"),
     include_str!("../migrations/0007_task_update_moves.sql"),
+    include_str!("../migrations/0008_task_codes_authors_avatars.sql"),
 ];
 
 /// The database the app and the MCP server open: the **active** one ([`crate::profile::active_db_path`]).
@@ -79,6 +80,9 @@ pub struct Store {
     workspace_id: String,
     /// Read by `wd_sync_suppressed()` on this connection (see [`crate::sync::stamp`]).
     suppression: Suppression,
+    /// Who acts through this connection when it is not the signed-in person (the MCP server: "Claude"): the name
+    /// written as a task's creator and an update's author (D106).
+    author: Option<String>,
 }
 
 /// What [`Store::init`] does about the workspace row.
@@ -167,6 +171,7 @@ impl Store {
             conn,
             workspace_id,
             suppression,
+            author: None,
         })
     }
 
@@ -190,6 +195,18 @@ impl Store {
     /// see [`crate::projects`]).
     pub fn workspace_id(&self) -> &str {
         &self.workspace_id
+    }
+
+    /// Writes made through this connection are credited to `name` (e.g. "Claude" for the MCP server) instead of the
+    /// signed-in person: a task's creator, an update's author, a column change (D106).
+    pub fn set_author(&mut self, name: &str) {
+        let name = crate::text::collapse_spaces(name);
+        self.author = (!name.is_empty()).then_some(name);
+    }
+
+    /// The name set with [`Store::set_author`], if any.
+    pub fn author(&self) -> Option<&str> {
+        self.author.as_deref()
     }
 
     pub(crate) fn conn(&self) -> &Connection {
@@ -367,7 +384,7 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations().validate().unwrap();
-        assert_eq!(MIGRATION_SOURCES.len(), 7);
+        assert_eq!(MIGRATION_SOURCES.len(), 8);
     }
 
     #[test]

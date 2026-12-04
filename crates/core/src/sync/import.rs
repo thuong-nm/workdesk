@@ -185,6 +185,8 @@ struct LocalTask {
     start_date: Option<String>,
     due_date: Option<String>,
     priority: Option<String>,
+    source_detail: String,
+    created_by: String,
     created_at: i64,
     updated_at: i64,
     deleted: bool,
@@ -273,7 +275,7 @@ fn read_local(local: &Store) -> Result<LocalData> {
     let tasks = {
         let mut stmt = conn.prepare(
             "SELECT id, column_id, title, type_id, source, description, sort_key, created_at, updated_at, deleted,
-                    start_date, due_date, priority
+                    start_date, due_date, priority, source_detail, created_by
              FROM board_tasks WHERE workspace_id = ?1 ORDER BY deleted, column_id, sort_key, id",
         )?;
         let rows = stmt.query_map([ws], |r| {
@@ -291,6 +293,8 @@ fn read_local(local: &Store) -> Result<LocalData> {
                 start_date: r.get(10)?,
                 due_date: r.get(11)?,
                 priority: r.get(12)?,
+                source_detail: r.get(13)?,
+                created_by: r.get(14)?,
                 assignees: Vec::new(),
             })
         })?;
@@ -529,6 +533,16 @@ fn copy_into(
         &mut r.people_merged,
     )?;
     let default_column = crate::board::default_column_id(conn, ws)?;
+    // The copies are numbered after the account board's tasks, in the order they were created (D103).
+    let mut numbers: HashMap<&str, i64> = HashMap::new();
+    {
+        let mut by_age: Vec<&LocalTask> = src.tasks.iter().collect();
+        by_age.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        let first = crate::board::next_number(conn, ws)?;
+        for (number, t) in (first..).zip(by_age) {
+            numbers.insert(t.id.as_str(), number);
+        }
+    }
     for t in &src.tasks {
         if exists(conn, "board_tasks", &t.id)? {
             r.tasks_skipped += 1;
@@ -557,8 +571,9 @@ fn copy_into(
         };
         conn.execute(
             "INSERT INTO board_tasks (id, workspace_id, created_at, updated_at, deleted, column_id, title, type_id,
-                                      source, description, sort_key, start_date, due_date, priority)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                      source, description, sort_key, start_date, due_date, priority, number,
+                                      source_detail, created_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 t.id,
                 ws,
@@ -573,7 +588,10 @@ fn copy_into(
                 key,
                 t.start_date,
                 t.due_date,
-                t.priority
+                t.priority,
+                numbers.get(t.id.as_str()).copied(),
+                t.source_detail,
+                t.created_by
             ],
         )?;
         let mut position = 0i64;

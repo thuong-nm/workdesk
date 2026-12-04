@@ -387,8 +387,15 @@ async fn moving_a_task_to_another_project_makes_a_new_one_there() {
     assert_eq!(moved.column_name, "Done", "the column of the same name");
     assert_eq!(moved.type_name.as_deref(), Some("Spike"), "created there");
     assert_eq!(moved.type_color.as_deref(), Some("orange"));
-    let names: Vec<&str> = moved.assignees.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["An", "Bình"]);
+    assert!(
+        moved.assignees.is_empty(),
+        "a project's tasks go to its members only, and An and Bình aren't (D107)"
+    );
+    assert_eq!(
+        (moved.number, moved.code.as_str()),
+        (Some(1), "WEBSITE-00001"),
+        "the project's first number (D103)"
+    );
     assert_eq!(moved.start_date.as_deref(), Some("2026-03-01"));
     assert_eq!(moved.due_date.as_deref(), Some("2026-03-14"));
     assert_eq!(moved.created_at, t.created_at);

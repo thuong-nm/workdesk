@@ -23,6 +23,8 @@ pub(crate) enum Kind {
     Text(&'static str),
     /// `INTEGER NOT NULL` (0 when missing).
     Int,
+    /// Nullable `INTEGER` (`null` when missing).
+    OptInt,
     /// Nullable `TEXT` (`null` when missing).
     OptText,
     /// `TEXT NOT NULL` holding a JSON value (any JSON on the wire); the JSON text written when the field is missing.
@@ -76,6 +78,8 @@ static SPECS: [EntitySpec; 9] = [
             f("name", Kind::Text("")),
             f("created_at", Kind::Int),
             f("updated_at", Kind::Int),
+            // '' or a data:image URL; written by the server on a member's person (migration 0008, D105).
+            f("avatar", Kind::Text("")),
         ],
         assignees: false,
     },
@@ -122,6 +126,12 @@ static SPECS: [EntitySpec; 9] = [
             f("due_date", Kind::OptText),
             // "urgent" | "high" | "medium" | "low" (null = none); since migration 0006, no protocol bump.
             f("priority", Kind::OptText),
+            // Since migration 0008, no protocol bump: the task's number on its board (null = none yet; D103), its
+            // source detail (Markdown; D104), and who created it (name, and person id on the board; D106).
+            f("number", Kind::OptInt),
+            f("source_detail", Kind::Text("")),
+            f("created_by", Kind::Text("")),
+            f("created_by_person", Kind::Text("")),
         ],
         assignees: true,
     },
@@ -155,6 +165,8 @@ static SPECS: [EntitySpec; 9] = [
             f("kind", Kind::Text("")),
             f("from_column", Kind::Text("")),
             f("to_column", Kind::Text("")),
+            // The author's person id on the board ('' = none); since migration 0008 (D106).
+            f("author_person", Kind::Text("")),
         ],
         assignees: false,
     },
@@ -345,6 +357,9 @@ pub(crate) fn encode(
                 let v = match field.kind {
                     Kind::Text(_) => Value::String(replace_nul(r.get::<_, String>(FIRST + i)?)),
                     Kind::Int => Value::from(r.get::<_, i64>(FIRST + i)?),
+                    Kind::OptInt => r
+                        .get::<_, Option<i64>>(FIRST + i)?
+                        .map_or(Value::Null, Value::from),
                     Kind::OptText => match r.get::<_, Option<String>>(FIRST + i)? {
                         Some(s) => Value::String(replace_nul(s)),
                         None => Value::Null,
@@ -436,6 +451,10 @@ pub(crate) fn field_value(field: &Field, data: &Map<String, Value>) -> SqlValue 
     match field.kind {
         Kind::Text(default) => SqlValue::Text(text(v, default)),
         Kind::Int => SqlValue::Integer(int(v)),
+        Kind::OptInt => match v {
+            None | Some(Value::Null) => SqlValue::Null,
+            v => SqlValue::Integer(int(v)),
+        },
         Kind::OptText => opt_text(v).map_or(SqlValue::Null, SqlValue::Text),
         Kind::Json(default) => match v {
             None | Some(Value::Null) => SqlValue::Text(default.to_string()),
@@ -655,15 +674,19 @@ mod tests {
                 "assignees",
                 "column_id",
                 "created_at",
+                "created_by",
+                "created_by_person",
                 "description",
                 "due_date",
+                "number",
                 "priority",
                 "sort_key",
                 "source",
+                "source_detail",
                 "start_date",
                 "title",
                 "type_id",
-                "updated_at"
+                "updated_at",
             ]
         );
         assert_eq!(data["title"], "Ship\u{FFFD}it", "NUL is sent as U+FFFD");
@@ -697,6 +720,11 @@ mod tests {
                 SqlValue::Null,
                 SqlValue::Null,
                 SqlValue::Null,
+                // number, source_detail, created_by, created_by_person (migration 0008)
+                SqlValue::Null,
+                SqlValue::Text(String::new()),
+                SqlValue::Text(String::new()),
+                SqlValue::Text(String::new()),
             ]
         );
         assert_eq!(assignees_of(&data), ["p1", "p2"]);
@@ -754,6 +782,7 @@ mod tests {
                 "task_id": t.id,
                 "at": 1_773_446_400_000i64,
                 "text": "Kick-off with \"Huế\" team\n- notes",
+                "author_person": "",
                 "author": "Ada",
                 "created_at": u.created_at,
                 "updated_at": u.updated_at,

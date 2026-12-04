@@ -3,7 +3,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// An account. `workspace_id` is issued by the server when the account is created (one workspace per account).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
     pub email: String,
@@ -13,6 +13,13 @@ pub struct User {
     /// ms since the Unix epoch.
     #[serde(default)]
     pub created_at: i64,
+    /// The account's picture (D105): a `data:image/(png|jpeg|webp);base64,…` URL, the one it uploaded or else its
+    /// Google picture; `""` = none. Servers before 1.4 don't send it.
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub avatar: String,
+    /// The picture is one the account uploaded, not its Google picture.
+    #[serde(default)]
+    pub avatar_custom: bool,
 }
 
 /// The answer of `google/exchange` and `refresh`. Stays inside [`super::ApiClient`]; its `Debug` redacts the tokens.
@@ -107,6 +114,7 @@ mod tests {
                 name: "Ada".into(),
                 workspace_id: "w".into(),
                 created_at: 0,
+                ..Default::default()
             },
             access_token: "access-SECRET".into(),
             refresh_token: "refresh-SECRET".into(),

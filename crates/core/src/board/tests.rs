@@ -630,6 +630,36 @@ fn a_move_between_two_tasks_with_the_same_key_respreads_the_column() {
     assert_eq!(sorted.len(), 3, "keys are distinct again: {keys:?}");
 }
 
+/// Makes `name` a member of the project `ws` as the server would (its member person and the member list; D107).
+fn add_member(s: &Store, ws: &str, user: &str, name: &str) -> String {
+    let person = crate::projects::member_person_id(ws, user).unwrap();
+    s.conn()
+        .execute(
+            "INSERT INTO people (id, workspace_id, created_at, updated_at, name) VALUES (?1, ?2, 0, 0, ?3)",
+            rusqlite::params![person, ws, name],
+        )
+        .unwrap();
+    let members: String = s
+        .conn()
+        .query_row(
+            "SELECT members FROM projects WHERE workspace_id = ?1",
+            [ws],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut list: Vec<serde_json::Value> = serde_json::from_str(&members).unwrap();
+    list.push(serde_json::json!({
+        "user_id": user, "name": name, "email": format!("{user}@example.com"), "role": "editor"
+    }));
+    s.conn()
+        .execute(
+            "UPDATE projects SET members = ?2 WHERE workspace_id = ?1",
+            rusqlite::params![ws, serde_json::to_string(&list).unwrap()],
+        )
+        .unwrap();
+    person
+}
+
 fn account() -> Store {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.db");
@@ -984,6 +1014,7 @@ fn my_board_lists_the_tasks_of_every_board_matched_by_name() {
         create_column(&mut s, None, name, None, Some(Position::Bottom)).unwrap();
     }
     create_task(&mut s, None, new("Mine")).unwrap();
+    add_member(&s, &web.id, "u-an", "An");
     create_task(
         &mut s,
         Some("WEB"),
@@ -1602,4 +1633,268 @@ fn moving_a_task_to_another_project_carries_its_field_values() {
         again.values.get(&priority.id),
         Some(&json!(priority.options[1].id))
     );
+}
+
+// ------------------------------------------------------------------ task codes, source detail, authors (D103–D107)
+
+/// Signs `user` in on `s` as the sync engine would (its name is the author of what the store writes, D106).
+fn sign_in(s: &Store, user: &str, name: &str) {
+    let u = crate::account::User {
+        id: user.into(),
+        email: format!("{}@example.com", name.to_lowercase()),
+        name: name.into(),
+        workspace_id: s.workspace_id().into(),
+        created_at: 1,
+        ..Default::default()
+    };
+    crate::sync::state::set(
+        s.conn(),
+        crate::projects::ACCOUNT_USER,
+        &serde_json::to_string(&u).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn tasks_are_numbered_per_board_and_found_by_their_code() {
+    let mut s = account();
+    create_column(&mut s, None, "Pending", None, None).unwrap();
+    crate::projects::create_project(&mut s, "Website", "WEB", "").unwrap();
+    let first = create_task(&mut s, None, new("First")).unwrap();
+    let second = create_task(&mut s, None, new("Second")).unwrap();
+    let web = create_task(&mut s, Some("WEB"), new("Web one")).unwrap();
+    assert_eq!((first.number, first.code.as_str()), (Some(1), "#00001"));
+    assert_eq!((second.number, second.code.as_str()), (Some(2), "#00002"));
+    assert_eq!(
+        (web.number, web.code.as_str()),
+        (Some(1), "WEB-00001"),
+        "each board counts on its own"
+    );
+
+    for key in ["#2", "#00002", " #2 "] {
+        assert_eq!(get_task(&s, None, key).unwrap().id, second.id, "{key}");
+    }
+    for key in ["WEB-00001", "web-1", "#1"] {
+        assert_eq!(get_task(&s, Some("WEB"), key).unwrap().id, web.id, "{key}");
+    }
+    assert_eq!(
+        get_task(&s, None, "WEB-1").unwrap().id,
+        web.id,
+        "without a board, a code names its board"
+    );
+    assert!(get_task(&s, None, "#9").is_err());
+
+    // A number is never given twice on a board, even after its task went to the trash.
+    delete_task(&mut s, None, &second.id).unwrap();
+    assert_eq!(
+        create_task(&mut s, None, new("Third")).unwrap().number,
+        Some(3)
+    );
+
+    // Searching for a code finds its task.
+    let found = |project: Option<&str>, text: &str| -> Vec<String> {
+        let filter = TaskFilter {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        list_tasks(&s, project, &filter)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect()
+    };
+    assert_eq!(found(None, "#1"), ["First"]);
+    assert_eq!(found(Some("WEB"), "web-00001"), ["Web one"]);
+}
+
+#[test]
+fn a_source_detail_is_kept_changed_and_limited() {
+    let mut s = store();
+    let t = create_task(
+        &mut s,
+        None,
+        NewTask {
+            source: "JIRA-12".into(),
+            source_detail: "## Steps\n1. Open it".into(),
+            ..new("Bug")
+        },
+    )
+    .unwrap();
+    assert_eq!(t.source_detail, "## Steps\n1. Open it");
+    let patch = |v: &str| TaskPatch {
+        source_detail: Some(v.into()),
+        ..Default::default()
+    };
+    let t = update_task(&mut s, None, &t.id, patch("Fixed upstream")).unwrap();
+    assert_eq!(t.source_detail, "Fixed upstream");
+    let t = update_task(&mut s, None, &t.id, patch("  \n")).unwrap();
+    assert_eq!(t.source_detail, "", "blank clears it");
+    let long = "x".repeat(super::tasks::MAX_SOURCE_DETAIL + 1);
+    let e = update_task(&mut s, None, &t.id, patch(&long)).unwrap_err();
+    assert_eq!(e.code(), "invalid");
+}
+
+#[test]
+fn who_creates_and_moves_a_task_is_recorded() {
+    // The local profile knows nobody.
+    let mut local = store();
+    let t = create_task(&mut local, None, new("Local")).unwrap();
+    assert_eq!(
+        (t.created_by.as_str(), t.created_by_person.as_str()),
+        ("", "")
+    );
+
+    let mut s = account();
+    create_column(&mut s, None, "Pending", None, None).unwrap();
+    let ada = "0190a5d0-0000-7000-8000-0000000000a0";
+    sign_in(&s, ada, "Ada");
+    let web = crate::projects::create_project(&mut s, "Website", "WEB", "").unwrap();
+    let ada_on_web = add_member(&s, &web.id, ada, "Ada");
+
+    let mine = create_task(&mut s, None, new("Mine")).unwrap();
+    assert_eq!(
+        (mine.created_by.as_str(), mine.created_by_person.as_str()),
+        ("Ada", ""),
+        "on the personal board, a name only"
+    );
+    let shared = create_task(&mut s, Some("WEB"), new("Shared")).unwrap();
+    assert_eq!(
+        (
+            shared.created_by.as_str(),
+            shared.created_by_person.as_str()
+        ),
+        ("Ada", ada_on_web.as_str()),
+        "on a project, the member's person too"
+    );
+
+    // A column change and an update say who.
+    let other = list_columns(&s, Some("WEB"))
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id != shared.column_id)
+        .unwrap();
+    move_task(
+        &mut s,
+        Some("WEB"),
+        &shared.id,
+        Some(&other.id),
+        Position::Top,
+    )
+    .unwrap();
+    add_task_update(
+        &mut s,
+        Some("WEB"),
+        &shared.id,
+        NewTaskUpdate {
+            text: "Started".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let updates = list_task_updates(&s, Some("WEB"), &shared.id).unwrap();
+    assert_eq!(updates.len(), 2);
+    for u in &updates {
+        assert_eq!(
+            (u.author.as_str(), u.author_person.as_str()),
+            ("Ada", ada_on_web.as_str()),
+            "{}",
+            u.kind
+        );
+    }
+
+    // Writes through a store with an author (the MCP server) are its.
+    s.set_author("Claude");
+    let by_claude = create_task(&mut s, Some("WEB"), new("From Claude")).unwrap();
+    assert_eq!(
+        (
+            by_claude.created_by.as_str(),
+            by_claude.created_by_person.as_str()
+        ),
+        ("Claude", "")
+    );
+}
+
+#[test]
+fn a_project_gives_tasks_to_its_members_only() {
+    let mut s = account();
+    create_column(&mut s, None, "Pending", None, None).unwrap();
+    let web = crate::projects::create_project(&mut s, "Website", "WEB", "").unwrap();
+    let an = add_member(&s, &web.id, "u-an", "An");
+    s.conn()
+        .execute(
+            "UPDATE people SET avatar = 'data:image/png;base64,iVBORw0KGgo=' WHERE id = ?1",
+            [&an],
+        )
+        .unwrap();
+
+    let t = create_task(
+        &mut s,
+        Some("WEB"),
+        NewTask {
+            assignees: vec!["an".into()],
+            ..new("For An")
+        },
+    )
+    .unwrap();
+    assert_eq!(t.assignees[0].id, an);
+    let people = list_people(&s, Some("WEB")).unwrap();
+    assert_eq!(people.len(), 1);
+    assert!(people[0].member);
+    assert_eq!(people[0].avatar, "data:image/png;base64,iVBORw0KGgo=");
+
+    // Nobody else can be named, and nobody is created.
+    let e = create_task(
+        &mut s,
+        Some("WEB"),
+        NewTask {
+            assignees: vec!["Bob".into()],
+            ..new("For Bob")
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "invalid");
+    assert!(e.to_string().contains("Its members: An."), "{e}");
+    assert_eq!(list_people(&s, Some("WEB")).unwrap().len(), 1);
+
+    // The personal board still takes any name.
+    let mine = create_task(
+        &mut s,
+        None,
+        NewTask {
+            assignees: vec!["Bob".into()],
+            ..new("For Bob")
+        },
+    )
+    .unwrap();
+    assert_eq!(mine.assignees[0].name, "Bob");
+    assert!(!list_people(&s, None).unwrap()[0].member);
+
+    // A former member stays on the tasks they had, and can't be given new ones.
+    s.conn()
+        .execute(
+            "UPDATE projects SET members = '[]' WHERE workspace_id = ?1",
+            [&web.id],
+        )
+        .unwrap();
+    let kept = update_task(
+        &mut s,
+        Some("WEB"),
+        &t.id,
+        TaskPatch {
+            title: Some("For An, still".into()),
+            assignees: Some(vec![an.clone()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(kept.assignees[0].id, an);
+    assert!(create_task(
+        &mut s,
+        Some("WEB"),
+        NewTask {
+            assignees: vec![an.clone()],
+            ..new("For An again")
+        },
+    )
+    .is_err());
 }

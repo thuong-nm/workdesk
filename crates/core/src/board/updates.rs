@@ -18,7 +18,7 @@ const MAX_AT: i64 = 253_402_300_799_999;
 
 const SELECT: &str =
     "SELECT id, task_id, at, text, author, created_at, updated_at, deleted, workspace_id, kind, from_column,
-            to_column
+            to_column, author_person
      FROM board_task_updates";
 
 /// An update with its soft-delete flag and workspace.
@@ -41,6 +41,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
             kind: r.get(9)?,
             from_column: r.get(10)?,
             to_column: r.get(11)?,
+            author_person: r.get(12)?,
         },
         deleted: r.get::<_, i64>(7)? != 0,
         workspace_id: r.get(8)?,
@@ -125,20 +126,21 @@ pub(crate) fn live_updates(conn: &Connection, task_id: &str) -> Result<Vec<TaskU
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Inserts an update row (stamped by the triggers). Returns its id.
+/// Inserts an update row (stamped by the triggers) by `author` (name, person id on the board; D106). Returns its id.
 fn insert(
     conn: &Connection,
     ws: &str,
     task_id: &str,
     at: i64,
     text: &str,
-    author: &str,
+    author: &(String, String),
 ) -> Result<String> {
     let id = crate::new_id();
     conn.execute(
-        "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-        params![id, ws, task_id, at, text, author, now_ms()],
+        "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, author_person, created_at,
+                                         updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![id, ws, task_id, at, text, author.0, author.1, now_ms()],
     )?;
     Ok(id)
 }
@@ -151,8 +153,8 @@ pub(crate) fn copy_live(conn: &Connection, from: &str, ws: &str, to: &str) -> Re
     for u in &updates {
         conn.execute(
             "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
-                                             kind, from_column, to_column)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                             kind, from_column, to_column, author_person)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 crate::new_id(),
                 ws,
@@ -164,33 +166,51 @@ pub(crate) fn copy_live(conn: &Connection, from: &str, ws: &str, to: &str) -> Re
                 now,
                 u.kind,
                 u.from_column,
-                u.to_column
+                u.to_column,
+                // A member's person is the same on the new board only if it is a member there too.
+                person_on(conn, ws, &u.author_person)?
             ],
         )?;
     }
     Ok(updates.len())
 }
 
-/// Records on the timeline of the task `task_id` (board `ws`) that it went from the column named `from` to the one
-/// named `to` (D94). Its text says so in English, for the versions that show it as a plain update.
+/// `person` when it is a person of the board `ws` that tasks there can name (a member's person on a project), else
+/// `""`.
+fn person_on(conn: &Connection, ws: &str, person: &str) -> Result<String> {
+    if person.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(match crate::projects::member_people(conn, ws)? {
+        Some(members) if members.iter().any(|m| m == person) => person.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// Records on the timeline of the task `task_id` (board `ws`) that `author` (name, person id; D106) moved it from the
+/// column named `from` to the one named `to` (D94). Its text says so in English, for the versions that show it as a
+/// plain update.
 pub(crate) fn record_move(
     conn: &Connection,
     ws: &str,
     task_id: &str,
     from: &str,
     to: &str,
+    author: &(String, String),
 ) -> Result<()> {
     let now = now_ms();
     conn.execute(
-        "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, created_at, updated_at,
-                                         kind, from_column, to_column)
-         VALUES (?1, ?2, ?3, ?4, ?5, '', ?4, ?4, ?6, ?7, ?8)",
+        "INSERT INTO board_task_updates (id, workspace_id, task_id, at, text, author, author_person, created_at,
+                                         updated_at, kind, from_column, to_column)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?4, ?8, ?9, ?10)",
         params![
             crate::new_id(),
             ws,
             task_id,
             now,
             format!("Moved from \u{201c}{from}\u{201d} to \u{201c}{to}\u{201d}."),
+            author.0,
+            author.1,
             UPDATE_KIND_MOVE,
             from,
             to
@@ -219,6 +239,7 @@ pub fn add_task_update(
     input: NewTaskUpdate,
 ) -> Result<TaskUpdate> {
     let personal = store.workspace_id().to_string();
+    let author = store.author().map(str::to_string);
     let id = store.write(|tx| {
         let ws = scope(tx, &personal, project)?;
         let t = tasks::resolve(tx, &ws, task)?;
@@ -230,7 +251,12 @@ pub fn add_task_update(
         }
         let text = valid_text(&input.text)?;
         let at = valid_at(input.at.unwrap_or_else(now_ms))?;
-        insert(tx, &ws, &t.id, at, &text, input.author.trim())
+        // Who writes it (D106): the store's author or the signed-in person; the given name on the local profile.
+        let mut by = crate::projects::actor(tx, author.as_deref(), &ws)?;
+        if by.0.is_empty() {
+            by.0 = crate::text::collapse_spaces(&input.author);
+        }
+        insert(tx, &ws, &t.id, at, &text, &by)
     })?;
     load(store.conn(), &id)
 }
