@@ -63,7 +63,7 @@ an internal error or SQL.
 
 | HTTP | code | when |
 |---|---|---|
-| 400 | `validation` | bad input: malformed JSON, unknown entity (or one newer than the request's version), a `workspace_id` other than the account's in a version-2 push, bad HLC or field stamp, more than 500 records, bad query parameters, a project request outside the [limits](#limits) |
+| 400 | `validation` | bad input: malformed JSON, unknown entity (or one newer than the request's version), a `workspace_id` other than the account's in a version-2 push, bad HLC or field stamp, more than 500 records, bad query parameters, a project request outside the [limits](#limits), an [avatar](#avatars) that is not a PNG, JPEG or WebP `data:` URL of at most 32 KB |
 | 401 | `unauthorized` | missing / malformed / expired access token, or its session was revoked |
 | 401 | `invalid_token` | unknown, expired or revoked refresh token; unknown / used / expired Google exchange code; PKCE verifier mismatch |
 | 401 | `token_reused` | an already-rotated refresh token was presented; the whole session is revoked |
@@ -80,8 +80,10 @@ an internal error or SQL.
 
 ```jsonc
 // User. workspace_id (the personal workspace) is issued by the server when the account is created: one per account.
-// Projects are further workspaces, see Projects.
-{ "id": "uuid", "email": "a@gmail.com", "name": "Ada", "workspace_id": "uuid", "created_at": 1731340800000 }
+// Projects are further workspaces, see Projects. avatar: the account's avatar as a data: URL, "" = none;
+// avatar_custom: whether it is one the account uploaded (else it is its Google picture). See Avatars.
+{ "id": "uuid", "email": "a@gmail.com", "name": "Ada", "workspace_id": "uuid", "created_at": 1731340800000,
+  "avatar": "data:image/jpeg;base64,/9j/4AAQ…", "avatar_custom": false }
 
 // Tokens (returned by google/exchange and refresh)
 { "user": User, "access_token": "jwt", "refresh_token": "opaque", "expires_in": 900, "session_id": "uuid" }
@@ -111,6 +113,16 @@ There is no email/password sign-in; the only sign-in is Google. The only email t
 `device_id` (≤ 64 chars) and `device_name` (≤ 100 chars) are optional and informational; the server stores them with
 the session.
 
+### Account endpoints (`/v1/me/*`)
+
+| Method & path | Auth | Input | Response |
+|---|---|---|---|
+| `PUT /v1/me/avatar` | Bearer | `{"avatar": "data:image/png;base64,…"}` | `200 {"user": User}`: the account's avatar is now this picture, instead of its Google picture. The picture must be PNG, JPEG or WebP (`data:image/png`, `data:image/jpeg`, `data:image/webp`; the prefix in any case), standard base64 with padding and nothing else after `base64,`, at most **32 KB** (32,768 bytes) decoded, and its bytes must be of the type it names; `400 validation` naming `avatar` otherwise. |
+| `DELETE /v1/me/avatar` | Bearer | – | `200 {"user": User}`: the uploaded avatar is removed; the account shows its Google picture again (or none). |
+
+Both bring the account's member people in line before they answer (see [Avatars](#avatars)); a repeat changes
+nothing.
+
 ### Sign in with Google
 
 Enabled when the server has both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (a Google OAuth client of type
@@ -137,7 +149,8 @@ exists only on the server; the app has no Google client id or secret.
      `email` is updated to the Google account's current address on each sign-in; it is informational and not
      unique. Then redirects to `redirect_uri?code=<one-time code>&state=<app state>`.
      The one-time code is random (32 bytes, base64url), stored hashed, bound to the app's `code_challenge`, valid
-     2 minutes, single use.
+     2 minutes, single use. The account's picture (the ID token's optional `picture` claim) is fetched afterwards, on
+     the side: the sign-in never waits for it and never fails because of it (see [Avatars](#avatars)).
    - Failure: redirects to `redirect_uri?error=<access_denied | email_not_verified | provider_error>&state=<app state>`.
 4. The app checks that `state` equals its own (else it ignores the request and keeps waiting), answers the browser
    with a small "You can close this tab" page, and calls `POST /google/exchange` with the code and its
@@ -246,8 +259,95 @@ Every member has a `people` record in the project, so a task is assigned to a me
 name, which every client computes. The server writes it when the member joins (the owner: at registration; members
 who joined before version 4: once, at the server's start), with the lowest stamp (`000000000000000-00000/server`,
 version 0), like a project's `workspaces` record, so any change by a member wins. Its `name` is the account's name,
-else its email address; when a live person of the project already has that name, "Name (address)". A person someone
-removed stays removed, and a member who leaves keeps their person (and the tasks assigned to it).
+else its email address; when a live person of the project already has that name, "Name (address)". Its `avatar` is
+the account's avatar (a `data:` URL, `""` = none; see [Avatars](#avatars)). A person someone removed stays removed, and
+a member who leaves keeps their person (and the tasks assigned to it).
+
+### Project people
+
+A project's people are its members' people, and only the server writes them (Workdesk 1.4; no protocol bump: the
+outcomes below are ones every version handles). Typing a free name to assign a task is a personal workspace's
+feature only.
+
+- A pushed `people` record of a project that the server does not hold (or holds purged) is **refused** with
+  `reason: "forbidden"`, from any member, in version 3 as in version 4; nothing is stored. A version-4 client (1.3)
+  removes the row as it does for a developer (or only marks it clean while a task still points at it); a version-3
+  client (1.2) leaves it dirty, so it is pushed and refused again every cycle (and makes the client refresh its
+  projects at once), visible on that device only. A person the server holds merges as before.
+- A pushed `board_tasks` record of a project keeps in `assignees` only the ids of the project's **live** `people`
+  records (not deleted, not purged), in their order; anything else (a free-text person, an unknown id, a value that
+  is not a string; a value that is not a list becomes `[]`) is dropped from the stored result with a server stamp
+  (see [Changes the server makes](#changes-the-server-makes)), so the push is `merged` and the client takes the list.
+  The developer rules apply as before, and when the stored `assignees` change the task's updates and field values get
+  new `server_seq`s (see [Roles](#roles)).
+- At its start (once; idempotent), the server **deletes** every live person of a project that is not the member person
+  of an account (a current member's or a former member's) — the free-text people clients created before — the way a
+  client deletes a row (`deleted: true`; the record stays, so clients keep the assignee rows pointing at it), and
+  every task of such a project keeps only the project's live people in its `assignees`. Each change has a server
+  stamp and a new `server_seq`; a task whose assignees changed re-numbers its updates and field values. It logs
+  counts only.
+
+### Task numbers
+
+Every `board_tasks` record has a `number` (an integer ≥ 1), from which clients make task codes such as `GBI-00011`
+(Workdesk 1.4; a new key, no protocol bump). The server decides them, per stream (an account's personal workspace,
+each project):
+
+- A task's number is unique among all the tasks the stream ever held (trashed and purged ones included) and is never
+  reused: the server keeps the number of every task id, also after a purge.
+- Once the server has a number for a task id, that number **never changes**, whatever a client pushes later (a task
+  created again after a purge gets it back).
+- A client gives a task it creates a provisional number: the board's highest + 1, as that client sees it (a developer
+  sees part of a project only, so its provisional numbers often collide). A new task **keeps** the pushed number when
+  it is an integer from 1 to 999,999,999 that no task of the stream has; the push is then `accepted` as before.
+  Otherwise — no `number` (a client that does not know the key), not such an integer, or taken — the task gets the
+  stream's **highest number ever + 1**.
+- A number the server puts in place of a pushed one carries a server stamp (see
+  [Changes the server makes](#changes-the-server-makes)): the push is `merged` (version 2: `rejected`) and the client
+  takes it. A number given to a version without the key (an older client's push) gets that version's own record stamp
+  instead, so such a push is still `accepted` and nothing else of the record changes.
+- Pushes into one stream are serialized (the account's row, or the project's, is locked for the push), so two pushes
+  at the same moment never get the same number.
+- At its start (idempotent), the server numbers every stored task that has none, or not the one it holds for it
+  (written by a previous binary after a rollback), per stream: first the tasks whose valid number no other task holds
+  keep it, then the others get the next numbers in the order of `created_at` (as a number) then id, after the stream's
+  highest. Each change has a server stamp, newer than `000000000000000-00000/server` (clients number the tasks they
+  hold at that lowest stamp, so the server's numbers win), and a new `server_seq`, so every client pulls the task
+  again.
+
+### Avatars
+
+An account's avatar is the picture of its Google account, taken at each sign-in, or a picture its owner uploads
+instead (Workdesk 1.4). Both are kept as `data:image/(png|jpeg|webp);base64,…` URLs; the avatar shown is the uploaded
+one, else Google's. Every answer that holds the signed-in user (`User`: the Tokens of `google/exchange` and `refresh`,
+`GET /v1/auth/me`, `PUT` / `DELETE /v1/me/avatar`) carries it in `avatar` (`""` = none) with `avatar_custom`.
+
+- **Google picture.** After a sign-in the server fetches the ID token's `picture` claim on the side: only an `https`
+  URL (default port, no user info) on a subdomain of `googleusercontent.com` — any other URL is never fetched — with
+  its size option (the last path segment's `=…` suffix) set to `=s96-c` (a 96 px square), without following
+  redirects, within 5 seconds, at most 64 KB, answered as `image/png`, `image/jpeg` or `image/webp` and holding such a
+  picture. A sign-in without the claim clears the Google picture; one that can't be fetched keeps the previous one.
+  The answer of that sign-in may still hold the previous avatar: a client that wants the new one reads
+  `GET /v1/auth/me` a moment later (or takes it from its next refresh).
+- **Uploaded picture.** `PUT /v1/me/avatar` / `DELETE /v1/me/avatar` (see
+  [Account endpoints](#account-endpoints-v1me)).
+- **Member people.** Whenever the avatar an account shows changes, the server writes it into the `avatar` key of the
+  account's member person in every project it is a member of, with a server stamp (see
+  [Changes the server makes](#changes-the-server-makes)) and a new `server_seq`, so every member pulls it. A member
+  person created later gets it at creation. At its start (idempotent) the server brings every member person's
+  `avatar` in line with its account's (a person without the key counts as having none).
+- Logs never contain an address, a token, a picture URL or image data.
+
+### Changes the server makes
+
+The server changes some keys itself: a task's `number`, a project task's `assignees`, a member person's `avatar`, the
+`deleted` of a free-text project person. Such a change carries a **server stamp**: `<the HLC right after the record's
+stamp>/server` (the counter + 1; after counter 99999 the next millisecond at counter 0) — newer than every stamp the
+record holds, so it wins over every version merged so far, and only one HLC later, so a purge or an edit made after
+that version still wins. It becomes both the changed key's field stamp and the record's stamp (`hlc`, `device_id:
+"server"`; no field stamp is ever newer than its record's). A client that pushed the record gets `merged` with the
+result; merging it into its own row, it takes the server's value (newer stamp) and the server's record stamp, so the row
+ends clean and nothing is pushed back.
 
 ### Invitation emails
 
@@ -421,10 +521,14 @@ For each record, atomically per (workspace, entity, id), the server first decide
   (whoever pushes it; a project is deleted with `DELETE /v1/projects/{id}`) → **rejected**; nothing is stored.
   Registration stores that record (see below), so there is always one to return;
 - a record a developer may not write (version 4, see [Roles](#roles)) → **rejected** with the stored version it may
-  see, or **refused** with `reason: "not_visible"` or `"forbidden"`; nothing is stored.
+  see, or **refused** with `reason: "not_visible"` or `"forbidden"`; nothing is stored;
+- a `people` record of a project that the server does not hold (or holds purged), whoever pushes it → **refused** with
+  `reason: "forbidden"` (see [Project people](#project-people)); nothing is stored.
 
 Otherwise it stores the pushed version when there is none, else the [merge](#fields-and-conflicts) of the stored and
-the pushed version. Whenever the stored version changes it gets a new, strictly increasing `server_seq`. Then:
+the pushed version — for a task, with the server's [number](#task-numbers) and, in a project, only the project's live
+people in `assignees` ([Project people](#project-people)), each [change the server makes](#changes-the-server-makes)
+with a server stamp. Whenever the stored version changes it gets a new, strictly increasing `server_seq`. Then:
 
 - **accepted** `{entity, id, server_seq}`: the stored result has the pushed record stamp and, for every key the push
   names (in `data`, and `deleted`), the pushed value and stamp — the pushed version won everything it sent. An
@@ -507,6 +611,9 @@ endpoint takes a user id that selects whose personal data is read.
 | Projects an account owns | 100 (`400 validation` on `POST /v1/projects`) |
 | Members and pending invitations of a project, together | 50 (`400 validation` on `POST /v1/projects/{id}/invites`) |
 | Project name | 1–100 characters after trimming |
+| Uploaded avatar | 32 KB decoded, PNG / JPEG / WebP (`400 validation` on `PUT /v1/me/avatar`) |
+| Google picture kept | 64 KB, PNG / JPEG / WebP, fetched within 5 s (else the previous one stays) |
+| A task's proposed `number` | an integer from 1 to 999,999,999 (else the server gives the next one) |
 | `GET /v1/auth/google/start`, `GET /v1/auth/google/callback` | 20 per minute per client IP |
 | `POST /v1/auth/google/exchange` | 10 per minute per client IP |
 | `POST /v1/auth/refresh` | 30 per minute per client IP |
@@ -517,8 +624,8 @@ Each row is its own bucket (`start` and `callback` are counted separately). `429
 
 ## Other routes
 
-- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":3}` when the database answers, else
-  `503 {"status":"unavailable","protocol":3}` (`protocol` = the server's current version). Not versioned (no `426`).
+- `GET /healthz` (and `HEAD`) → `200 {"status":"ok","protocol":4}` when the database answers, else
+  `503 {"status":"unavailable","protocol":4}` (`protocol` = the server's current version). Not versioned (no `426`).
   Used by deploy checks and by clients to probe connectivity.
 
 ---
