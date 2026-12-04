@@ -9,6 +9,7 @@ pub mod board;
 pub mod drawings;
 mod error;
 pub mod notes;
+pub mod notifications;
 pub mod packaged;
 pub mod profile;
 pub mod projects;

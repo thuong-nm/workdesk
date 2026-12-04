@@ -31,7 +31,7 @@ use super::transport::SyncTransport;
 use super::wire::SyncRecord;
 use super::{BATCH_SIZE, PROTOCOL_VERSION};
 use crate::account::User;
-use crate::projects;
+use crate::{notifications, projects};
 use crate::{Error, Result, Store};
 
 /// Push requests are also limited in size: their JSON body (`{"records":[…]}`) is at most this many bytes (the
@@ -89,6 +89,8 @@ pub struct SyncReport {
     pub projects_changed: bool,
     /// The database holds a project with another member (the scheduler then syncs more often).
     pub shared: bool,
+    /// Events of the server's notification feed stored here (the bell's General tab).
+    pub notifications_added: usize,
 }
 
 impl SyncReport {
@@ -333,6 +335,8 @@ impl SyncEngine {
                 self.apply(&mut report).await?;
             }
         }
+        // After the pull, so a task someone assigned this account is usually here when its notification is.
+        self.fetch_notifications(&mut report).await?;
         let now = crate::now_ms();
         self.last_sync_at.store(now, Ordering::SeqCst);
         let changed = report.changed_anything();
@@ -389,6 +393,40 @@ impl SyncEngine {
         report.projects_changed |= refresh.changed;
         for id in refresh.delete_on_server {
             self.delete_on_server(id).await?;
+        }
+        Ok(())
+    }
+
+    /// `GET /v1/notifications` after the stored cursor, a few pages at most per cycle, into the bell's General tab
+    /// ([`notifications::store_page`]). Nothing is written when nothing came (every commit makes the app reload). A
+    /// failure other than a lost session or an outdated app is only logged: the events wait for the next cycle.
+    async fn fetch_notifications(&self, report: &mut SyncReport) -> Result<()> {
+        for _ in 0..notifications::FETCH_PAGES_PER_CYCLE {
+            self.check_session()?;
+            let after = self.blocking(|s| notifications::cursor(s.conn())).await?;
+            let page = match self.transport.notifications(after.unwrap_or(0)).await {
+                Ok(page) => page,
+                Err(e) if e.is_fatal() => return Err(e.into()),
+                Err(e) => {
+                    tracing::warn!(code = e.code(), "can't fetch the notifications: {e}");
+                    return Ok(());
+                }
+            };
+            // The first fetch records its cursor even when empty: what comes later is news, not history.
+            if page.notifications.is_empty() && after.is_some() {
+                return Ok(());
+            }
+            let more = page.has_more && !page.notifications.is_empty();
+            let first = after.is_none();
+            let events = page.notifications;
+            report.notifications_added += self
+                .blocking(move |s| {
+                    s.write(|tx| notifications::store_page(tx, &events, first, crate::now_ms()))
+                })
+                .await?;
+            if !more {
+                break;
+            }
         }
         Ok(())
     }

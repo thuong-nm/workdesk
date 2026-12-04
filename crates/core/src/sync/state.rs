@@ -21,6 +21,9 @@ pub const PENDING_IMPORT: &str = "pending_import";
 /// The account workspace an account database is bound to. Absent in the local profile's database.
 pub const ACCOUNT_WORKSPACE_ID: &str = "account_workspace_id";
 
+/// The `seq` of the newest server notification fetched (`GET /v1/notifications?after=`); absent = never fetched.
+pub const NOTIFICATIONS_CURSOR: &str = "notifications_cursor";
+
 /// Value of [`PENDING_IMPORT`] asking for the local profile to be copied.
 pub const IMPORT_LOCAL: &str = "local";
 
