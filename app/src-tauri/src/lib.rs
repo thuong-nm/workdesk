@@ -180,6 +180,8 @@ pub fn run() {
             commands::account::account_cancel_sign_in,
             commands::account::account_finish_sign_in,
             commands::account::account_sign_out,
+            commands::account::account_set_avatar,
+            commands::account::account_remove_avatar,
             commands::account::sync_status,
             commands::account::sync_now,
             commands::updater::update_support,

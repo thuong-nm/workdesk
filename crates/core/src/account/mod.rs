@@ -645,6 +645,26 @@ impl ApiClient {
         Ok(user)
     }
 
+    /// `PUT /v1/me/avatar {avatar}` with `Some(data URL)` (the picture the account uploads), `DELETE /v1/me/avatar`
+    /// with `None` (back to its Google picture; D105). Answers the account as the server now describes it, and keeps it
+    /// as [`Self::user`].
+    pub async fn set_avatar(&self, avatar: Option<&str>) -> Result<User, ApiError> {
+        let resp = match avatar {
+            Some(avatar) => {
+                let body = serde_json::json!({ "avatar": avatar });
+                self.authed(Method::PUT, "/v1/me/avatar", Some(json_body(&body)?))
+                    .await?
+            }
+            None => self.authed(Method::DELETE, "/v1/me/avatar", None).await?,
+        };
+        let user = decode::<UserEnvelope>(resp).await?.user;
+        let mut s = self.lock_session();
+        if s.user_id.as_deref() == Some(user.id.as_str()) {
+            s.user = Some(user.clone());
+        }
+        Ok(user)
+    }
+
     /// The signed-in account as the server last described it (from the sign-in, the last refresh or [`Self::me`]);
     /// `None` before the first of them since the app started.
     pub fn user(&self) -> Option<User> {

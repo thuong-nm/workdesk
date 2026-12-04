@@ -48,6 +48,21 @@ pub async fn account_sign_out(state: State<'_, AppState>) -> CmdResult<AccountSt
     state.profiles.sign_out().await
 }
 
+/// The account's picture: a `data:image/(png|jpeg|webp);base64,…` URL of at most 32 KB (D105).
+#[tauri::command]
+pub async fn account_set_avatar(
+    state: State<'_, AppState>,
+    avatar: String,
+) -> CmdResult<AccountStatus> {
+    state.profiles.set_avatar(Some(&avatar)).await
+}
+
+/// Back to the account's Google picture (D105).
+#[tauri::command]
+pub async fn account_remove_avatar(state: State<'_, AppState>) -> CmdResult<AccountStatus> {
+    state.profiles.set_avatar(None).await
+}
+
 #[tauri::command]
 pub async fn sync_status(state: State<'_, AppState>) -> CmdResult<SyncStatus> {
     Ok(state.profiles.sync_status())

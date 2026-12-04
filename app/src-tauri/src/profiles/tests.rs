@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use workdesk_core::account::{ClientOptions, CredentialStore, MemoryCredentialStore};
@@ -263,6 +263,33 @@ async fn me(State(m): State<Mock>, headers: HeaderMap) -> Response {
     }
 }
 
+/// `PUT /v1/me/avatar` / `DELETE /v1/me/avatar`: the account with the uploaded picture, or with none.
+async fn put_avatar(
+    State(m): State<Mock>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    match bearer(&m, &headers) {
+        Ok((_, mut user)) => {
+            user["avatar"] = body["avatar"].clone();
+            user["avatar_custom"] = json!(true);
+            Json(json!({ "user": user })).into_response()
+        }
+        Err(r) => r,
+    }
+}
+
+async fn delete_avatar(State(m): State<Mock>, headers: HeaderMap) -> Response {
+    match bearer(&m, &headers) {
+        Ok((_, mut user)) => {
+            user["avatar"] = json!("");
+            user["avatar_custom"] = json!(false);
+            Json(json!({ "user": user })).into_response()
+        }
+        Err(r) => r,
+    }
+}
+
 async fn push(State(m): State<Mock>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let user = match bearer(&m, &headers) {
         Ok((_, u)) => u,
@@ -511,6 +538,7 @@ async fn spawn_mock(m: &Mock) -> String {
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/auth/me", get(me))
+        .route("/v1/me/avatar", put(put_avatar).delete(delete_avatar))
         .route("/v1/sync/push", post(push))
         .route("/v1/sync/pull", get(pull))
         .route("/v1/projects", get(list_projects).post(register_project))
@@ -889,6 +917,31 @@ async fn a_stored_sign_in_of_another_account_never_syncs_this_one() {
 }
 
 // --------------------------------------------------------------------------------------------- sign-in
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_account_uploads_its_picture_and_goes_back_to_google() {
+    const PICTURE: &str = "data:image/webp;base64,UklGRg==";
+    let env = Env::new().await;
+    let p = env.open();
+    // Signed out: no picture to change.
+    assert_eq!(
+        p.set_avatar(Some(PICTURE)).await.unwrap_err().code,
+        "needs_account"
+    );
+
+    env.mock.google_signs_in(ada());
+    signed_in(p.sign_in_google(&format!("{}/", env.url)).await);
+    let status = p.set_avatar(Some(PICTURE)).await.unwrap();
+    let user = status.user.unwrap();
+    assert_eq!((user.avatar.as_str(), user.avatar_custom), (PICTURE, true));
+    assert_eq!(env.mock.requests("PUT /v1/me/avatar"), 1);
+
+    let status = p.set_avatar(None).await.unwrap();
+    let user = status.user.unwrap();
+    assert_eq!((user.avatar.as_str(), user.avatar_custom), ("", false));
+    assert_eq!(env.mock.requests("DELETE /v1/me/avatar"), 1);
+    p.shutdown().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_sign_in_without_local_data_switches_at_once() {

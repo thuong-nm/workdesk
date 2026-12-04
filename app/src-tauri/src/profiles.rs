@@ -838,6 +838,45 @@ impl Profiles {
         self.stop_sync(&mut inner).await;
     }
 
+    /// `account_set_avatar` / `account_remove_avatar` (D105): uploads the account's picture (a `data:` URL, checked by
+    /// the server), or with `None` goes back to its Google picture. The server writes it into the account's person on
+    /// every project; the sync asked for here brings that to the boards.
+    pub async fn set_avatar(&self, avatar: Option<&str>) -> CmdResult<AccountStatus> {
+        let client = {
+            let inner = self.inner.lock().await;
+            if inner.profile.active_account().is_none() {
+                return Err(CmdError::new(
+                    "needs_account",
+                    "Sign in to Workdesk to have a picture: it shows on your tasks in the projects you share.",
+                ));
+            }
+            inner
+                .client
+                .clone()
+                .filter(|c| c.is_signed_in())
+                .ok_or_else(|| {
+                    CmdError::new(
+                        "auth",
+                        "Sign in again to change your picture: the sign-in has ended.",
+                    )
+                })?
+        };
+        let user = client.set_avatar(avatar).await.map_err(|e| {
+            let code = match &e {
+                ApiError::Validation { .. } => "invalid",
+                other => other.category(),
+            };
+            CmdError::new(code, e.to_string())
+        })?;
+        tracing::info!(custom = user.avatar_custom, "changed the account's picture");
+        {
+            let mut inner = self.inner.lock().await;
+            inner.user = Some(user);
+        }
+        self.sync_now().await;
+        Ok(self.account_status().await)
+    }
+
     /// "Sync now": a cycle as soon as possible (nothing when no account syncs).
     pub async fn sync_now(&self) {
         let inner = self.inner.lock().await;
