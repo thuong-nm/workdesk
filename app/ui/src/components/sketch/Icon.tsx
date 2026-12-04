@@ -163,6 +163,58 @@ const ICONS = {
     g.line(12, 16, 12, 4, o(98)),
     g.linearPath([[7.5, 8.5], [12, 4], [16.5, 8.5]], o(99)),
   ],
+  // Drawing tools (Drawings module).
+  /** Pan: an open hand. */
+  hand: (g) => [
+    g.linearPath([[8, 13], [8, 6], [10, 4.5], [12, 6], [12, 12]], o(100)),
+    g.linearPath([[12, 6], [12, 4], [14, 3], [16, 4.5], [16, 12]], o(101)),
+    g.linearPath([[16, 7], [18, 6], [19.5, 7.5], [19, 15], [16, 20.5], [10, 20.5], [6, 15.5], [4.5, 12.5], [6.5, 11.5], [8, 13]], o(102)),
+  ],
+  /** Select: an arrow pointer. */
+  pointer: (g) => [g.polygon([[6, 3.5], [18, 13], [12.5, 13.5], [15.5, 20], [13, 21], [10, 14.5], [6, 18]], o(103))],
+  square: (g) => [g.rectangle(4.5, 5.5, 15, 13, o(104))],
+  diamond: (g) => [g.polygon([[12, 3.5], [20.5, 12], [12, 20.5], [3.5, 12]], o(105))],
+  circle: (g) => [g.ellipse(12, 12, 16, 15, o(106))],
+  /** Arrow tool: a line ending in a head. */
+  arrowRight: (g) => [g.line(4, 18, 19, 6, o(107)), g.linearPath([[12, 5.5], [19.5, 5.5], [19, 13]], o(108))],
+  line: (g) => [g.line(4.5, 19, 19.5, 5, o(109))],
+  /** Highlighter: a chisel marker over a swash. */
+  highlighter: (g) => [
+    g.polygon([[13, 4], [19.5, 10.5], [12, 18], [6, 18], [6, 12]], o(110)),
+    g.line(6, 12, 12, 18, o(111, { strokeWidth: 1.5 })),
+    g.line(3.5, 21, 20.5, 21, o(112, { strokeWidth: 2.5 })),
+  ],
+  /** Eraser: a tilted block. */
+  eraser: (g) => [
+    g.polygon([[9, 19.5], [3.5, 14], [13, 4.5], [20, 11.5], [12, 19.5]], o(113)),
+    g.line(8.5, 9, 15.5, 16, o(114, { strokeWidth: 1.5 })),
+    g.line(12, 20, 20.5, 20, o(115, { strokeWidth: 1.5 })),
+  ],
+  /** More shapes: a triangle, a circle and a square. */
+  shapes: (g) => [
+    g.polygon([[7, 3.5], [11.5, 10.5], [2.5, 10.5]], o(116, { strokeWidth: 1.5 })),
+    g.circle(17, 7.5, 7, o(117, { strokeWidth: 1.5 })),
+    g.rectangle(4, 14, 16, 6.5, o(118, { strokeWidth: 1.5 })),
+  ],
+  undo: (g) => [g.curve([[5, 10], [11, 6], [17, 7.5], [19.5, 13], [16, 18.5]], o(119)), g.linearPath([[4.5, 4.5], [5, 10], [10.5, 10.5]], o(120))],
+  redo: (g) => [g.curve([[19, 10], [13, 6], [7, 7.5], [4.5, 13], [8, 18.5]], o(121)), g.linearPath([[19.5, 4.5], [19, 10], [13.5, 10.5]], o(122))],
+  minus: (g) => [g.line(4, 12, 20, 12, o(123))],
+  lock: (g) => [g.rectangle(5, 11, 14, 9.5, o(124)), g.curve([[8, 11], [8, 5.5], [12, 4], [16, 5.5], [16, 11]], o(125))],
+  /** The list beside the sheet: a panel with its left column. */
+  sidebar: (g) => [g.rectangle(3.5, 4.5, 17, 15, o(126)), g.line(9.5, 4.5, 9.5, 19.5, o(127))],
+  /** Fit to content: four corners. */
+  fit: (g) => [
+    g.linearPath([[4, 9], [4, 4], [9, 4]], o(128)),
+    g.linearPath([[15, 4], [20, 4], [20, 9]], o(129)),
+    g.linearPath([[20, 15], [20, 20], [15, 20]], o(130)),
+    g.linearPath([[9, 20], [4, 20], [4, 15]], o(131)),
+  ],
+  /** Snap to grid: a 3 × 3 grid of dots. */
+  grid: (g) => [6, 12, 18].flatMap((y, i) => [6, 12, 18].map((x, j) => g.circle(x, y, 2.5, o(132 + i * 3 + j, { fill: 'currentColor', fillStyle: 'solid' })))),
+  /** Bring to front: a box rising over another. */
+  toFront: (g) => [g.rectangle(9, 9, 11, 11, o(141, { strokeWidth: 1.5 })), g.rectangle(4, 4, 11, 11, o(142, { fill: 'currentColor', fillStyle: 'hachure', hachureGap: 3 }))],
+  /** Send to back: a box under another. */
+  toBack: (g) => [g.rectangle(4, 4, 11, 11, o(143, { fill: 'currentColor', fillStyle: 'hachure', hachureGap: 3 })), g.rectangle(9, 9, 11, 11, o(144, { strokeWidth: 1.5 }))],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;
