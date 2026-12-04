@@ -23,13 +23,13 @@ describe('app shell', () => {
     expect(await screen.findByText('Sửa lỗi tiếng Việt')).toBeInTheDocument();
   });
 
-  it('settings are split into tabs: Account first, then Appearance, Board (Types), Claude (MCP) and About', async () => {
+  it('settings are split into tabs: Account first, then Appearance, Board (Types), MCP and About', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
     const tabs = within(tablist).getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Account', 'Appearance', 'Board', 'Claude', 'About']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Account', 'Appearance', 'Board', 'MCP', 'About']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: 'Account' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
@@ -41,12 +41,15 @@ describe('app shell', () => {
     expect(await screen.findByDisplayValue('Bug')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
 
-    fireEvent.click(within(tablist).getByRole('tab', { name: 'Claude' }));
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'MCP' }));
     expect(screen.getByRole('heading', { name: 'MCP server' })).toBeInTheDocument();
     expect(await screen.findByLabelText('Claude Code')).toHaveTextContent(
       "claude mcp add workdesk -- '/opt/Workdesk App/workdesk-mcp' --db '/home/me/My Data/workdesk.db'",
     );
     expect(screen.getByLabelText('Claude Desktop')).toHaveTextContent('"mcpServers"');
+    expect(screen.getByLabelText('Grok Build (Cursor)')).toHaveTextContent('"mcpServers"');
+    expect(screen.getByLabelText('VS Code')).toHaveTextContent('"servers"');
+    expect(screen.getByLabelText('Command')).toHaveTextContent('/opt/Workdesk App/workdesk-mcp');
 
     fireEvent.click(within(tablist).getByRole('tab', { name: 'About' }));
     expect(await screen.findByText("Development builds don't update themselves.")).toBeInTheDocument();

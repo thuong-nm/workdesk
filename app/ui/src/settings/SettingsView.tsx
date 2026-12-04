@@ -19,7 +19,7 @@ interface SettingsTab {
 }
 
 /**
- * Account, Appearance (theme, language), one tab per module with settings (Board → Types), Claude (MCP), About.
+ * Account, Appearance (theme, language), one tab per module with settings (Board → Types), MCP, About.
  * Built while rendering so the titles are in the language in use.
  */
 const settingsTabs = (): SettingsTab[] => [
@@ -33,7 +33,7 @@ const settingsTabs = (): SettingsTab[] => [
     ],
   },
   ...MODULES.filter((m) => m.settings?.length).map((m) => ({ id: m.id, title: m.name, sections: m.settings ?? [] })),
-  { id: 'claude', title: S.settings.claude, sections: [{ id: 'mcp', title: S.settings.mcp, Component: McpSection }] },
+  { id: 'claude', title: S.settings.mcpTab, sections: [{ id: 'mcp', title: S.settings.mcp, Component: McpSection }] },
   { id: 'about', title: S.settings.about, sections: [{ id: 'about', title: S.settings.about, Component: AboutSection }] },
 ];
 

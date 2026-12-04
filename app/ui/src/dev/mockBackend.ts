@@ -287,7 +287,7 @@ add('Thử bảng màu cũ cho chế độ tối', 'c2', 't2', 'DESIGN.md', ['p1
   description: 'Bảng màu thử nghiệm, **đã thay** bằng bảng màu đêm mới.\n\n- [x] Đo độ tương phản\n- [ ] Chụp màn hình',
 });
 toTrash(rows[rows.length - 1], 2 * 60 * MIN);
-add('Old onboarding checklist', 'c1', 't4', '', [], { ago: 9 * DAY, description: 'Replaced by the MCP setup guide in Settings → Claude.' });
+add('Old onboarding checklist', 'c1', 't4', '', [], { ago: 9 * DAY, description: 'Replaced by the MCP setup guide in Settings → MCP.' });
 toTrash(rows[rows.length - 1], 4 * DAY);
 
 // Notes: Vietnamese and English, headings, task lists, code, links; one pinned, one in the trash.
