@@ -301,10 +301,10 @@ fn workspace_name(conn: &Connection, id: &str) -> Result<Option<String>> {
 }
 
 /// A board as a reference names it: its id, name and code.
-struct BoardRef {
-    id: String,
-    name: String,
-    code: String,
+pub(crate) struct BoardRef {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) code: String,
 }
 
 impl BoardRef {
@@ -319,7 +319,8 @@ impl BoardRef {
 }
 
 /// Every board of the database: the personal workspace first, then the projects (oldest first).
-fn boards(conn: &Connection, personal: &str) -> Result<Vec<BoardRef>> {
+/// Every board of the database: the personal workspace first, then the projects (oldest first).
+pub(crate) fn boards(conn: &Connection, personal: &str) -> Result<Vec<BoardRef>> {
     let mut out = vec![BoardRef {
         id: personal.to_string(),
         name: workspace_name(conn, personal)?.unwrap_or_else(|| "Personal".into()),

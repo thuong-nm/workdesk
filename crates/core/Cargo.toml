@@ -25,6 +25,8 @@ url = "2"
 sha2 = "0.11"
 base64 = "0.23"
 getrandom = "0.4"
+# Local days, weeks and months of activity reports (`report`); the version and features the app already uses.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # The Microsoft Store package identity (`packaged`: GetCurrentPackageFamilyName); the version Cargo.lock already has.
 [target.'cfg(windows)'.dependencies]

@@ -13,6 +13,7 @@ pub mod notifications;
 pub mod packaged;
 pub mod profile;
 pub mod projects;
+pub mod report;
 pub mod search;
 pub mod settings;
 pub mod sortkey;

@@ -7,7 +7,7 @@
 //! personal workspace included, e.g. "Personal"), or `None` for the current project (see [`crate::projects`]).
 
 mod columns;
-mod dates;
+pub(crate) mod dates;
 mod due;
 mod fields;
 mod people;
