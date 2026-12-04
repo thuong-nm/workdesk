@@ -468,3 +468,49 @@ Checks afterwards, all passed:
 Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
 migration only adds a table). Before 1.4.0 is released nothing notices. After it, 1.4 copies get `426` (the previous
 server does not know protocol 5) and stop syncing until the protocol-5 server is back; 1.3 copies are not affected.
+
+## Deployment record: task numbers, avatars and members-only project people (2026-12-04, 08:09 UTC)
+
+The server of the task details work, for Workdesk 1.5 (commit `7f5619a` on `main`, CI run 47292463932 green: 537 Rust
+tests on PostgreSQL with `WORKDESK_TEST_REQUIRE_DB=1`, the server API and e2e tests included). Protocol 5 unchanged
+(new `data` keys and server behaviour only): task numbers, account pictures (`PUT` / `DELETE /v1/me/avatar`) and a
+project's people kept to its members (DECISIONS D119–D123). One migration, `20261204300000_numbers_avatars` (the
+tables `task_numbers` and `project_task_numbers`, the columns `users.google_avatar` and `users.custom_avatar`).
+Deployed before any app that knows these keys was released. No nginx, PostgreSQL, systemd or `.env` change.
+
+1. **Read-only checks.** The domain still resolves to the SSH host's address; `workdesk-server` active since the
+   protocol-5 deploy, `/healthz` → `{"protocol":5,"status":"ok"}`, no warnings or errors in its log for 6 hours; glibc
+   2.39; 76 GB free; `nginx -t` passed; the status codes of the host's six server names were noted. The database held
+   4 accounts, 1 project, 55 personal and 49 project tasks, and 3 live people in that project that were no member's
+   person, assigned 8 times: the user agreed to their removal before the deploy.
+2. **`scripts/deploy-server.sh`** (from a clean worktree at `7f5619a`): pre-deploy dump
+   `workdesk-predeploy-20261204-080903.dump`, binary swapped (the protocol-5 one of 1.4.0 kept as
+   `workdesk-server.previous`), only `workdesk-server` restarted, healthy at once. Log: `starting workdesk-server
+   1.4.0` (built before the version bump), `database migrated`, `people of projects who are not members deleted
+   people=3 tasks=8`, `tasks numbered numbered=104`, no warnings or errors.
+
+Checks afterwards, all passed:
+
+- `/healthz` → `{"protocol":5,"status":"ok"}`. `GET /v1/sync/pull` without a token → `401` with `Workdesk-Protocol`
+  2, 3, 4 or 5 (each answer carrying `Workdesk-Protocol: 5`), and `426` with none, 1 or 6. `PUT` and
+  `DELETE /v1/me/avatar` and `GET /v1/notifications` without a token → `401`. `/v1/auth/providers` →
+  `{"providers":["google"]}`.
+- The database lists `20261204300000` as applied; both tables are owned by `workdesk` and hold 55 and 49 numbers;
+  no live non-member person is left in a project.
+- Installed copies kept syncing (`/v1/projects` and `/v1/sync/pull` → `200` in the log within 4 s of the restart).
+- The admin API without a cookie → `401`; `/`, `/admin`, `/invite` and `/privacy` → `200`.
+- Rocketly's `/healthz` → 200; the host's other sites answer with the same status codes as before; `nginx -t` passes
+  and nginx was not touched.
+
+Rollback, if ever needed: put `workdesk-server.previous` back and restart; it runs on the migrated database (the
+migration only adds tables and columns) and stores pushed task numbers as they come, which the next newer binary
+checks again at its start. The removed people stay removed: only the pre-deploy dump brings them back (losing what
+the server received since).
+
+## Website update: privacy policy for pictures and task codes (2026-12-04, 08:10 UTC)
+
+`scripts/deploy-site.sh` from the same worktree: release `20261204-081012` (website `7f5619a`; the previous one was
+built from `3ba9d8c`), the oldest kept release `20261203-092110` removed. Only `site/privacy.html` changed: the Google
+profile picture and an uploaded picture, task numbers, a task's source detail and who created or moved a task. The
+script's checks passed (`/`, `/privacy`, `/invite`, `/admin`, an asset and `/healthz` → `200`, a missing page →
+`404`), and `/privacy` serves the new text with `?v=7f5619a`. nginx was not touched.
