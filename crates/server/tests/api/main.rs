@@ -3,10 +3,13 @@
 //! `SKIPPED: no PostgreSQL (…)` and pass; set `WORKDESK_TEST_REQUIRE_DB=1` to make them fail instead.
 
 mod auth;
+mod avatars;
 mod common;
 mod google;
 mod migrations;
 mod misc;
+mod numbers;
+mod people;
 mod projects;
 mod roles;
 mod sync;

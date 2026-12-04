@@ -9,6 +9,8 @@ use reqwest::StatusCode;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use workdesk_server::projects::member_person_id;
+
 use crate::common::*;
 
 const LOWEST: &str = "000000000000000-00000";
@@ -834,6 +836,9 @@ async fn members_merge_each_others_changes() {
     let editor = api.new_user().await;
     let p = api.new_project(&owner, "Board").await;
     api.add_member(&owner, &p, &editor).await;
+    // A project's tasks are assigned to its members' people.
+    let editor_person =
+        member_person_id(Uuid::parse_str(&p).expect("project id"), editor.user_id()).to_string();
     let h0 = hlc(1_000, 0);
     let at0 = fstamp(&h0, "dev-o");
     api.push_ok(
@@ -865,7 +870,7 @@ async fn members_merge_each_others_changes() {
             "t",
             &he,
             "dev-e",
-            json!({ "title": "T", "description": "", "column_id": "c1", "assignees": ["p1"] }),
+            json!({ "title": "T", "description": "", "column_id": "c1", "assignees": [editor_person] }),
         ),
         json!({ "title": at0, "column_id": at0, "description": at0, "deleted": at0 }),
     );
@@ -873,9 +878,11 @@ async fn members_merge_each_others_changes() {
     assert_eq!(outcome(&a, "accepted").len(), 1);
     let b = api.push_ok(&editor.access, vec![editor_edit]).await;
     let merged = &b["merged"][0]["server_record"];
+    // (`number` is the server's, given at the first push.)
     assert_eq!(
         merged["data"],
-        json!({ "title": "T", "description": "Spec", "column_id": "c1", "assignees": ["p1"] })
+        json!({ "title": "T", "description": "Spec", "column_id": "c1", "assignees": [editor_person],
+                "number": 1 })
     );
     assert_eq!(merged["workspace_id"], p.as_str());
     let pulled = api.pull_ws(&owner.access, &p, 0, None).await;
@@ -900,7 +907,8 @@ async fn pulls_per_workspace() {
     let q = api.new_project(&owner, "Other").await;
     api.add_member(&owner, &p, &editor).await;
 
-    // Interleaved personal and project pushes, the same id in each workspace.
+    // Interleaved personal and project pushes, the same id in each workspace. (Columns in the projects: only the
+    // server adds a project's people.)
     let mut project_seqs = Vec::new();
     let mut personal_seqs = Vec::new();
     for i in 0..4 {
@@ -919,7 +927,7 @@ async fn pulls_per_workspace() {
                     ),
                     record_in(
                         &p,
-                        "people",
+                        "board_columns",
                         &format!("p{i}"),
                         &h,
                         "dev-o",
@@ -927,7 +935,7 @@ async fn pulls_per_workspace() {
                     ),
                     record_in(
                         &q,
-                        "people",
+                        "board_columns",
                         "same",
                         &h,
                         "dev-o",
