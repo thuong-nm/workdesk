@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workdesk — a kanban board kept like a bullet journal</title>
-  <meta name="description" content="Workdesk is a free, offline-first kanban board with Markdown notes, for Windows, macOS and Linux. Your board and notes live in one local file, Claude can work on them through MCP, and they sync between your computers when you sign in with Google.">
+  <meta name="description" content="Workdesk is a free, offline-first kanban board with Markdown notes, for Windows, macOS and Linux. Your board and notes live in one local file, Claude and other AI apps can work on them through MCP, and they sync between your computers when you sign in with Google.">
   <link rel="canonical" href="https://workdesk.thuongnm.info.vn/">
   <meta name="theme-color" content="#fbf7ee">
   <link rel="icon" href="/favicon.ico?v=__V__" sizes="any">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Workdesk">
   <meta property="og:title" content="Workdesk — a kanban board kept like a bullet journal">
-  <meta property="og:description" content="Offline-first todos and Markdown notes for your desktop. Claude can work on them through MCP, and they sync between your computers when you sign in.">
+  <meta property="og:description" content="Offline-first todos and Markdown notes for your desktop. Claude and other AI apps can work on them through MCP, and they sync between your computers when you sign in.">
   <meta property="og:url" content="https://workdesk.thuongnm.info.vn/">
   <meta property="og:image" content="https://workdesk.thuongnm.info.vn/assets/img/og.png?v=__V__">
   <meta property="og:image:width" content="1200">
@@ -48,8 +48,8 @@
         <p class="eyebrow">todos and notes for your desktop, offline first</p>
         <h1>A kanban board kept like your <span class="hl">bullet journal</span></h1>
         <p class="lead">Cream paper, one ink pen and a few highlighters. Workdesk keeps your board and your notes in a
-          single file on your computer, lets Claude work on them through MCP, and syncs them to your other computers
-          when you sign in.</p>
+          single file on your computer, lets Claude and other AI apps work on them through MCP, and syncs them to your
+          other computers when you sign in.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#download" data-hero-download>
             <svg class="ico" aria-hidden="true"><use href="/assets/doodles.svg#download"/></svg>
@@ -109,8 +109,8 @@
         <article class="card feature">
           <svg class="ico ico-lg" aria-hidden="true"><use href="/assets/doodles.svg#chat"/></svg>
           <h3><span class="hl hl-orange">Claude</span> can help</h3>
-          <p>A built-in MCP server lets Claude Code or Claude Desktop list, create, move and update your tasks, and
-            read and write your notes, even while the window is closed.</p>
+          <p>A built-in MCP server lets Claude, Grok Build (Cursor), VS Code or any app that supports MCP list,
+            create, move and update your tasks, and read and write your notes, even while the window is closed.</p>
         </article>
         <article class="card feature">
           <svg class="ico ico-lg" aria-hidden="true"><use href="/assets/doodles.svg#notebook"/></svg>
@@ -189,14 +189,15 @@
   <section class="section" id="claude" aria-labelledby="claude-title">
     <div class="wrap split">
       <div>
-        <h2 id="claude-title"><span class="hl hl-orange">Claude</span> works on your board and notes</h2>
+        <h2 id="claude-title"><span class="hl hl-orange">Claude</span> and other AI apps work on your board and notes</h2>
         <svg class="ul" viewBox="0 0 200 14" aria-hidden="true"><use href="/assets/doodles.svg#underline"/></svg>
-        <p>Workdesk ships an MCP server: the app itself, started with <code>--mcp</code>. Claude Code or Claude
-          Desktop can then do almost anything you can do in the window, with tasks, columns and notes. It opens the
-          same file, and while the window is open, Claude's changes show up within about a second.</p>
+        <p>Workdesk ships an MCP server: the app itself, started with <code>--mcp</code>. Claude Code, Claude
+          Desktop, Grok Build (Cursor), VS Code or any other app that supports MCP can then do almost anything you can
+          do in the window, with tasks, columns and notes. It opens the same file, and while the window is open, the
+          AI app's changes show up within about a second.</p>
         <div class="stack">
           <div>
-            <p class="term-label">Connect Claude Code (macOS shown; <b>Settings → Claude</b> shows the exact command for your computer):</p>
+            <p class="term-label">Connect Claude Code (macOS shown; <b>Settings → MCP</b> shows the exact command for your computer, and the setup for other apps):</p>
             <div class="term">
               <pre id="mcp-cmd">claude mcp add workdesk -- "/Applications/Workdesk.app/Contents/MacOS/workdesk" --mcp</pre>
               <button class="btn btn-sm copy" type="button" data-copy="mcp-cmd" hidden>
@@ -322,7 +323,7 @@ pnpm tauri build --debug</pre>
       <p class="fineprint">The installers are not code-signed yet. On Windows, SmartScreen asks you to confirm the first
         install. On macOS, right-click the app and choose <em>Open</em> the first time. On Linux, make the AppImage
         executable (<code>chmod +x</code>) and keep it in a fixed place such as <code>~/Applications</code>, because
-        Claude is configured with its path.</p>
+        AI apps are configured with its path.</p>
     </div>
   </section>
 </main>

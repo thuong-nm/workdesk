@@ -91,6 +91,27 @@ development and tests.
 its commands use, so its own writes never trigger it) and emits `workdesk://data-changed`; the UI reloads. Worst
 case ≈ 0.4 s plus a reload, within the 1 s target, with no file watcher.
 
+**D111 — Any MCP app, and updates signed with its name (after 1.3.0).** The server never depended on Claude: it
+speaks plain MCP over stdio, so any app that starts a local MCP server can use `workdesk --mcp` (Claude Code and
+Desktop, Grok Build — Cursor until 2026-11 —, VS Code with Copilot, Gemini CLI, Codex, Windsurf, Zed, Cline, …). Only
+the signature of `board_add_task_update` was Claude's: every update was signed "Claude". It is now taken from the
+`clientInfo` the app sends in `initialize` (`crates/mcp/src/client.rs`): a short table turns the technical names
+apps were seen to send (their source or server logs, 2026-12) into the name people know — every Claude app stays
+"Claude", as before; `cursor-vscode` → "Cursor"; `Visual Studio Code` → "VS Code"; `codex-mcp-client` → "Codex"; … —
+and any other app signs with its `title`, else its `name` (one line, at most 40 characters), else "AI". Considered
+letting the model pass an `author` parameter: rejected, because a model names itself inconsistently and the app that
+connected is what the user configured. The name is the app's, not the model's (MCP doesn't say which model runs;
+Cursor with a GPT model signs "Cursor"). Existing updates keep "Claude". The author is still a free string, so there is
+no migration and no sync protocol change.
+
+**D112 — Settings → MCP, local apps only.** The Settings tab is "MCP" in every language (it was "Claude"; the tab id
+stays `claude`). It keeps the Claude Code command and the Claude Desktop JSON, and adds Grok Build (Cursor) (the same
+`mcpServers` JSON, `~/.cursor/mcp.json`), VS Code (`servers` with `"type": "stdio"`), and for any other app the
+command and the arguments on their own; README lists the files of Gemini CLI, Codex (TOML) and Windsurf too. Text
+the model reads (tool descriptions) no longer says "Claude". Out of scope: AI chats in a browser (claude.ai, ChatGPT,
+Gemini on the web) reach only remote MCP servers over HTTPS with OAuth; serving the board that way would mean an HTTP
+transport and a way to reach a database that lives on the user's computer, a server-side feature of its own.
+
 ## Updates
 
 **D16 — Updater like Rocketly, minus what doesn't apply.** Kept: minisign signatures, `requireSignedVersion`,
