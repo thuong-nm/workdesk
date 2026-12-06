@@ -422,8 +422,9 @@ export const vi: Strings = {
     account: 'Tài khoản',
     appearance: 'Hiển thị',
     theme: 'Giao diện',
-    themeDetail: 'Giấy sáng hoặc trang tối. Theo máy sẽ đổi theo chế độ sáng hay tối của máy tính.',
-    themes: { system: 'Theo máy', light: 'Sáng', dark: 'Tối' },
+    themeDetail:
+      'Giấy sáng hoặc trang tối; Theo máy sẽ đổi theo chế độ sáng hay tối của máy tính. Indigo, Blueprint, Nocturne và Whiteboard đổi cả phong cách: màu, chữ, góc bo và bóng.',
+    themes: { system: 'Theo máy', light: 'Sáng', dark: 'Tối', indigo: 'Indigo', blueprint: 'Blueprint', nocturne: 'Nocturne', whiteboard: 'Whiteboard' },
     language: 'Ngôn ngữ',
     languageDetail: 'Theo máy sẽ dùng ngôn ngữ của máy tính, hoặc tiếng Anh nếu Workdesk chưa có ngôn ngữ đó.',
     languageSystem: 'Theo máy',

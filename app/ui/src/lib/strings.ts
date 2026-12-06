@@ -430,8 +430,9 @@ export const en = {
     account: 'Account',
     appearance: 'Appearance',
     theme: 'Theme',
-    themeDetail: "Light paper or a dark page. System follows your computer's light or dark setting.",
-    themes: { system: 'System', light: 'Light', dark: 'Dark' },
+    themeDetail:
+      "Light paper or a dark page; System follows your computer's light or dark setting. Indigo, Blueprint, Nocturne and Whiteboard restyle the whole app: colours, type, corners and shadows.",
+    themes: { system: 'System', light: 'Light', dark: 'Dark', indigo: 'Indigo', blueprint: 'Blueprint', nocturne: 'Nocturne', whiteboard: 'Whiteboard' },
     language: 'Language',
     languageDetail: "System uses your computer's language, or English when Workdesk doesn't have it.",
     languageSystem: 'System',

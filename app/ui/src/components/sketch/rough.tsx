@@ -1,12 +1,14 @@
 // Hand-drawn strokes with rough.js (DESIGN.md → Shapes / Do's). Every drawing uses fixed seeds and its path data is
 // generated once per key and cached at module level, so re-renders never redraw or "jump" and hundreds of cards
-// stay cheap. Strokes use currentColor (ink); fills use role tokens via CSS variables.
+// stay cheap. Strokes use currentColor (ink); fills use role tokens via CSS variables. A clean theme (DESIGN.md →
+// Themes) gets the same drawings as exact lines.
 import { memo, type CSSProperties } from 'react';
 import rough from 'roughjs';
 import type { Options } from 'roughjs/bin/core';
 import type { RoughGenerator } from 'roughjs/bin/generator';
 import type { Drawable } from 'roughjs/bin/core';
 import { cn } from '@/lib/cn';
+import { THEMES, useTheme } from '@/stores/theme';
 
 const generator = rough.generator();
 const cache = new Map<string, { d: string; stroke: string; strokeWidth: number; fill?: string }[]>();
@@ -14,11 +16,44 @@ const cache = new Map<string, { d: string; stroke: string; strokeWidth: number; 
 /** Base stroke: ink (currentColor), 2px, gentle roughness. Pass `seed` per shape so drawings are stable. */
 export const INK: Options = { stroke: 'currentColor', strokeWidth: 2, roughness: 0.9, bowing: 1, preserveVertices: false };
 
-export function roughPaths(key: string, draw: (g: RoughGenerator) => Drawable[]) {
-  let paths = cache.get(key);
+/** What a clean theme puts over every shape's options: one exact stroke, no wobble, no bowing, and a finer line (an
+ *  exact 2px stroke reads heavier than a wobbly one). */
+const CLEAN: Options = { roughness: 0, bowing: 0, disableMultiStroke: true, disableMultiStrokeFill: true };
+const CLEAN_STROKE = 0.75;
+/** Where each generator method takes its options (roughjs/bin/generator.d.ts). */
+const OPTIONS_AT: Partial<Record<string | symbol, number>> = {
+  line: 4,
+  rectangle: 4,
+  ellipse: 4,
+  circle: 3,
+  linearPath: 1,
+  arc: 7,
+  curve: 1,
+  polygon: 1,
+  path: 1,
+};
+/** The generator a drawing gets in a clean theme: the same calls, with CLEAN over their options. */
+const cleanGenerator = new Proxy(generator, {
+  get(target, prop, receiver) {
+    const value: unknown = Reflect.get(target, prop, receiver);
+    const at = OPTIONS_AT[prop];
+    if (at === undefined || typeof value !== 'function') return value;
+    return (...args: unknown[]) => {
+      const call = Array.from({ length: Math.max(args.length, at + 1) }, (_, i) => args[i]);
+      const options = call[at] as Options | undefined;
+      call[at] = { ...options, ...CLEAN, strokeWidth: (options?.strokeWidth ?? 1) * CLEAN_STROKE };
+      return (value as (...a: unknown[]) => Drawable).apply(target, call);
+    };
+  },
+});
+
+/** The path data of a drawing, cached by key (and by style: hand-drawn or clean). */
+export function roughPaths(key: string, draw: (g: RoughGenerator) => Drawable[], clean = false) {
+  const cacheKey = clean ? `clean:${key}` : key;
+  let paths = cache.get(cacheKey);
   if (!paths) {
-    paths = draw(generator).flatMap((d) => generator.toPaths(d));
-    cache.set(key, paths);
+    paths = draw(clean ? cleanGenerator : generator).flatMap((d) => generator.toPaths(d));
+    cache.set(cacheKey, paths);
   }
   return paths;
 }
@@ -37,7 +72,8 @@ interface RoughSvgProps {
 
 /** Renders a cached rough.js drawing as inline SVG (decorative unless `title` is given). */
 export const RoughSvg = memo(function RoughSvg({ id, viewBox, draw, className, style, stretch, title }: RoughSvgProps) {
-  const paths = roughPaths(id, draw);
+  const clean = useTheme((s) => !THEMES[s.theme].sketch);
+  const paths = roughPaths(id, draw, clean);
   return (
     <svg
       viewBox={`0 0 ${viewBox[0]} ${viewBox[1]}`}

@@ -2,22 +2,47 @@ import { create } from 'zustand';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 /**
- * Theme preference: `system` follows the computer's light/dark setting. It belongs to this computer, not to an
- * account, so it lives in the webview's localStorage (read before the first paint by public/theme-boot.js — keep
- * the key and the logic there in step with this file) instead of the per-account settings table.
+ * Theme preference: `system` follows the computer's light/dark setting (paper or night). It belongs to this computer,
+ * not to an account, so it lives in the webview's localStorage (read before the first paint by public/theme-boot.js —
+ * keep the key, the names and the logic there in step with this file) instead of the per-account settings table.
+ * `light` and `dark` are paper and night (those stored values predate the other themes); the rest name a theme.
  */
-export type ThemePref = 'system' | 'light' | 'dark';
-/** Theme names in CSS (`<html data-theme>`, src/styles/themes.css). */
-export type ThemeName = 'paper' | 'night';
+export type ThemePref = 'system' | 'light' | 'dark' | 'indigo' | 'blueprint' | 'nocturne' | 'whiteboard';
+/** Theme names in CSS (`<html data-theme>`, src/styles/themes.css; DESIGN.md → Themes). */
+export type ThemeName = 'paper' | 'night' | 'indigo' | 'blueprint' | 'nocturne' | 'whiteboard';
 
-export const THEME_PREFS: ThemePref[] = ['system', 'light', 'dark'];
+/**
+ * What the code needs to know about each theme (the rest is CSS): `dark` sets the native window's theme; `sketch`
+ * keeps the rough.js doodles hand-drawn, a clean theme draws them as exact lines (components/sketch/rough.tsx).
+ */
+export const THEMES: Record<ThemeName, { dark: boolean; sketch: boolean }> = {
+  paper: { dark: false, sketch: true },
+  night: { dark: true, sketch: true },
+  indigo: { dark: false, sketch: false },
+  blueprint: { dark: false, sketch: false },
+  nocturne: { dark: true, sketch: false },
+  whiteboard: { dark: false, sketch: false },
+};
+
+export const THEME_PREFS: ThemePref[] = ['system', 'light', 'dark', 'indigo', 'blueprint', 'nocturne', 'whiteboard'];
+const PREF_THEME: Record<Exclude<ThemePref, 'system'>, ThemeName> = {
+  light: 'paper',
+  dark: 'night',
+  indigo: 'indigo',
+  blueprint: 'blueprint',
+  nocturne: 'nocturne',
+  whiteboard: 'whiteboard',
+};
 export const THEME_STORAGE_KEY = 'workdesk.theme';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+const isPref = (value: string | null): value is Exclude<ThemePref, 'system'> =>
+  value !== 'system' && (THEME_PREFS as (string | null)[]).includes(value);
 
 export function readThemePref(): ThemePref {
   try {
     const value = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (value === 'light' || value === 'dark') return value;
+    if (isPref(value)) return value;
   } catch {
     // Storage unavailable: follow the system.
   }
@@ -34,19 +59,20 @@ function storeThemePref(pref: ThemePref) {
 }
 
 export const themeFor = (pref: ThemePref, systemDark: boolean): ThemeName =>
-  pref === 'dark' || (pref === 'system' && systemDark) ? 'night' : 'paper';
+  pref === 'system' ? (systemDark ? 'night' : 'paper') : PREF_THEME[pref];
 
 const darkQuery = () => (typeof window.matchMedia === 'function' ? window.matchMedia(DARK_QUERY) : null);
 
 /**
- * The native window follows too (Windows title bar; the whole app on macOS / Linux). On Windows this also sets the
- * webview's prefers-color-scheme, so `system` goes back to `null` rather than to a fixed value.
+ * The native window follows too (Windows title bar; the whole app on macOS / Linux), light or dark as the theme is.
+ * On Windows this also sets the webview's prefers-color-scheme, so `system` goes back to `null` rather than to a
+ * fixed value.
  */
 function setWindowTheme(pref: ThemePref) {
   if (!('__TAURI_INTERNALS__' in window)) return;
   try {
     void getCurrentWindow()
-      .setTheme(pref === 'system' ? null : pref)
+      .setTheme(pref === 'system' ? null : THEMES[PREF_THEME[pref]].dark ? 'dark' : 'light')
       .catch(() => {});
   } catch {
     // Not inside a Tauri window.

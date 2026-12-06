@@ -12,6 +12,7 @@
  * night — dark mode: the same notebook on dark paper. Ink becomes chalk-cream; highlighters become deep tones that
  *         keep ink (light) text readable on top of them, because swashes sit behind ink text in several places
  *         (`.mark-under`, a focused field, prose headings), so `on-highlight` is ink here too.
+ * indigo, blueprint, nocturne, whiteboard — styles of their own (clean lines, their own type), further down.
  *
  * <html data-theme> is set before the first paint by public/theme-boot.js and kept up to date by src/stores/theme.ts.
  * scripts/check-contrast.mjs checks every theme here.
@@ -85,4 +86,262 @@
   /* A focused field's swash stays below the text: a dark tone behind the grey placeholder would be hard to read. */
   --wd-field-mark: 0.4em;
   color-scheme: dark;
+}
+
+/*
+ * The clean themes below share a frame: 1px strokes, no wobble (rough.js draws exact lines, THEMES in
+ * stores/theme.ts), no dot grid unless the style has one, the theme's own type. CJK text falls back to the system's
+ * Simplified Chinese font in every stack, like paper's.
+ */
+
+/* Indigo — after Stripe (design-md-library `stripe`): white cards on a cool off-white page, deep navy ink, one
+   indigo for the primary button and focus, hairline borders, soft blue-grey shadows, Inter with light titles,
+   pill buttons. */
+[data-theme='indigo'] {
+  --wd-color-canvas: #f6f9fc;
+  --wd-color-surface: #ffffff;
+  --wd-color-surface-sunken: #eef2f7;
+  --wd-color-ink: #10243e;
+  --wd-color-ink-muted: #53637a;
+  --wd-color-ink-faint: #a3b1c2;
+  --wd-color-on-ink: #ffffff;
+  --wd-color-on-highlight: #10243e;
+  --wd-color-line: #d8dfe9;
+  --wd-color-primary: #4f46e5;
+  --wd-color-on-primary: #ffffff;
+  --wd-color-accent: #e6e4fd;
+  --wd-color-highlight-yellow: #fbe5a0;
+  --wd-color-highlight-blue: #cfe2ff;
+  --wd-color-highlight-green: #c6eed6;
+  --wd-color-highlight-pink: #fcd5e8;
+  --wd-color-highlight-orange: #fddab8;
+  --wd-color-highlight-pencil: #e3e8ee;
+  --wd-color-highlight-red: #fdd0d6;
+  --wd-color-tint-yellow: #fef6dc;
+  --wd-color-tint-blue: #edf4ff;
+  --wd-color-tint-green: #eaf8ef;
+  --wd-color-tint-pink: #fef0f6;
+  --wd-color-tint-orange: #fef2e6;
+  --wd-color-tint-red: #fdeef0;
+  --wd-color-pen-blue: #1f5fbf;
+  --wd-color-pen-green: #157347;
+  --wd-color-pen-red: #c0233f;
+  --wd-color-pen-orange: #a14f08;
+  --wd-color-status-red: #e5484d;
+  --wd-color-danger: #c0233f;
+  --wd-color-shadow: #10243e;
+  --wd-color-scrim: #10243e66;
+  --wd-font-hand: 'Inter', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-body: 'Inter', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-hand-scale: 0.82;
+  --wd-font-title-weight: 300;
+  --wd-radius-sketch-1: 8px;
+  --wd-radius-sketch-2: 8px;
+  --wd-radius-sketch-3: 8px;
+  --wd-radius-sketch-4: 8px;
+  --wd-radius-swash: 4px;
+  --wd-radius-blob: 9999px;
+  --wd-radius-sheet: 0px;
+  --wd-button-radius: 9999px;
+  --wd-border: 1px;
+  --wd-border-thin: 1px;
+  --wd-shadow: 0 1px 3px #00377014, 0 1px 1px #0037700d;
+  --wd-shadow-lift: 0 8px 24px #00377014, 0 2px 6px #0037700a;
+  --wd-shadow-press: 0 1px 1px #00377014;
+  --wd-press: 0px;
+  --wd-mark: 0.35em;
+  --wd-heading-mark: 0em;
+  --wd-field-mark: 0em;
+  --wd-focus-style: solid;
+  --wd-grid-dot: transparent;
+  --wd-spine-hole: transparent;
+}
+
+/* Blueprint — after IBM's Carbon (design-md-library `ibm`): a grey page with white tiles, square corners
+   everywhere, 1px rules, no shadows (depth is the surface change), one blue for actions and focus, IBM Plex. */
+[data-theme='blueprint'] {
+  --wd-color-canvas: #f4f4f4;
+  --wd-color-surface: #ffffff;
+  --wd-color-surface-sunken: #e8e8e8;
+  --wd-color-ink: #161616;
+  --wd-color-ink-muted: #525252;
+  --wd-color-ink-faint: #a8a8a8;
+  --wd-color-on-ink: #ffffff;
+  --wd-color-on-highlight: #161616;
+  --wd-color-line: #c6c6c6;
+  --wd-color-primary: #0f62fe;
+  --wd-color-on-primary: #ffffff;
+  --wd-color-accent: #d0e2ff;
+  --wd-color-highlight-yellow: #fddc69;
+  --wd-color-highlight-blue: #d0e2ff;
+  --wd-color-highlight-green: #a7f0ba;
+  --wd-color-highlight-pink: #ffd6e8;
+  --wd-color-highlight-orange: #ffd9be;
+  --wd-color-highlight-pencil: #e0e0e0;
+  --wd-color-highlight-red: #ffd7d9;
+  --wd-color-tint-yellow: #fcf4d6;
+  --wd-color-tint-blue: #edf5ff;
+  --wd-color-tint-green: #defbe6;
+  --wd-color-tint-pink: #fff0f7;
+  --wd-color-tint-orange: #fff2e8;
+  --wd-color-tint-red: #fff1f1;
+  --wd-color-pen-blue: #0043ce;
+  --wd-color-pen-green: #198038;
+  --wd-color-pen-red: #da1e28;
+  --wd-color-pen-orange: #ba4e00;
+  --wd-color-status-red: #da1e28;
+  --wd-color-danger: #a2191f;
+  --wd-color-shadow: #161616;
+  --wd-color-scrim: #16161680;
+  --wd-font-hand: 'IBM Plex Sans', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-body: 'IBM Plex Sans', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-mono: 'IBM Plex Mono', ui-monospace, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace;
+  --wd-font-hand-scale: 0.82;
+  --wd-tracking: 0.16px;
+  --wd-radius-sketch-1: 0px;
+  --wd-radius-sketch-2: 0px;
+  --wd-radius-sketch-3: 0px;
+  --wd-radius-sketch-4: 0px;
+  --wd-radius-swash: 0px;
+  --wd-radius-blob: 0px;
+  --wd-radius-sheet: 0px;
+  --wd-border: 1px;
+  --wd-border-thin: 1px;
+  --wd-shadow: none;
+  --wd-shadow-lift: 0 0 0 1px #8d8d8d;
+  --wd-shadow-press: none;
+  --wd-lift: 0px;
+  --wd-press: 0px;
+  --wd-mark: 0em;
+  --wd-heading-mark: 0em;
+  --wd-field-mark: 0em;
+  --wd-focus-style: solid;
+  --wd-grid-dot: transparent;
+  --wd-spine-hole: transparent;
+}
+
+/* Nocturne — after the Dracula colour scheme (MIT; not in design-md-library): the editor's dark slate, light ink,
+   purple for actions, the scheme's cyan / green / pink / orange / red as deep swashes and bright drawing inks,
+   JetBrains Mono for titles and labels over Inter. */
+[data-theme='nocturne'] {
+  --wd-color-canvas: #282a36;
+  --wd-color-surface: #343746;
+  --wd-color-surface-sunken: #21222c;
+  --wd-color-ink: #f8f8f2;
+  --wd-color-ink-muted: #b4bad3;
+  --wd-color-ink-faint: #6272a4;
+  --wd-color-on-ink: #21222c;
+  --wd-color-on-highlight: #f8f8f2;
+  --wd-color-line: #4d5066;
+  --wd-color-primary: #bd93f9;
+  --wd-color-on-primary: #21222c;
+  --wd-color-accent: #4b3f6e;
+  --wd-color-highlight-yellow: #66642a;
+  --wd-color-highlight-blue: #1f5a6b;
+  --wd-color-highlight-green: #22613a;
+  --wd-color-highlight-pink: #74305e;
+  --wd-color-highlight-orange: #774a1f;
+  --wd-color-highlight-pencil: #44475a;
+  --wd-color-highlight-red: #7a2d32;
+  --wd-color-tint-yellow: #3f4134;
+  --wd-color-tint-blue: #2f4250;
+  --wd-color-tint-green: #2f4840;
+  --wd-color-tint-pink: #463549;
+  --wd-color-tint-orange: #463b39;
+  --wd-color-tint-red: #46333b;
+  --wd-color-pen-blue: #8be9fd;
+  --wd-color-pen-green: #50fa7b;
+  --wd-color-pen-red: #ff7b7b;
+  --wd-color-pen-orange: #ffb86c;
+  --wd-color-status-red: #ff5555;
+  --wd-color-danger: #ff8a8a;
+  --wd-color-shadow: #0b0c10;
+  --wd-color-scrim: #0b0c10b3;
+  --wd-font-hand: 'JetBrains Mono', ui-monospace, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace;
+  --wd-font-body: 'Inter', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  /* Monospace runs wide: a little smaller, so "Waiting confirm" still fits a column's header. */
+  --wd-font-hand-scale: 0.75;
+  --wd-radius-sketch-1: 6px;
+  --wd-radius-sketch-2: 6px;
+  --wd-radius-sketch-3: 6px;
+  --wd-radius-sketch-4: 6px;
+  --wd-radius-swash: 4px;
+  --wd-radius-blob: 9999px;
+  --wd-radius-sheet: 0px;
+  --wd-border: 1px;
+  --wd-border-thin: 1px;
+  --wd-shadow: 0 2px 8px #00000059;
+  --wd-shadow-lift: 0 6px 16px #00000073;
+  --wd-shadow-press: 0 1px 2px #00000059;
+  --wd-press: 0px;
+  --wd-mark: 0.35em;
+  --wd-heading-mark: 0.3em;
+  --wd-field-mark: 0em;
+  --wd-focus-style: solid;
+  --wd-grid-dot: transparent;
+  --wd-spine-hole: transparent;
+  color-scheme: dark;
+}
+
+/* Whiteboard — after Miro (design-md-library `miro`): an infinite light board with its dot grid, white cards with
+   rounded corners and soft shadows, sticky-note pastels, near-black pill buttons, the canary yellow kept for
+   "this one" and the app name, Be Vietnam Pro (for Miro's Roobert). */
+[data-theme='whiteboard'] {
+  --wd-color-canvas: #f5f6f8;
+  --wd-color-surface: #ffffff;
+  --wd-color-surface-sunken: #eceef2;
+  --wd-color-ink: #1c1c1e;
+  --wd-color-ink-muted: #555a6a;
+  --wd-color-ink-faint: #a5a8b5;
+  --wd-color-on-ink: #ffffff;
+  --wd-color-on-highlight: #1c1c1e;
+  --wd-color-line: #d9dce3;
+  --wd-color-primary: #1c1c1e;
+  --wd-color-on-primary: #ffffff;
+  --wd-color-accent: #ffe680;
+  --wd-color-highlight-yellow: #ffd02f;
+  --wd-color-highlight-blue: #cdd7ff;
+  --wd-color-highlight-green: #bff0d8;
+  --wd-color-highlight-pink: #ffd8f4;
+  --wd-color-highlight-orange: #ffd5ab;
+  --wd-color-highlight-pencil: #e6e8ee;
+  --wd-color-highlight-red: #ffc6c6;
+  --wd-color-tint-yellow: #fff6d6;
+  --wd-color-tint-blue: #eef1ff;
+  --wd-color-tint-green: #e9f9f1;
+  --wd-color-tint-pink: #fff0fb;
+  --wd-color-tint-orange: #fff1e3;
+  --wd-color-tint-red: #ffeded;
+  --wd-color-pen-blue: #3047d8;
+  --wd-color-pen-green: #0b7a52;
+  --wd-color-pen-red: #c62f2f;
+  --wd-color-pen-orange: #ad560c;
+  --wd-color-status-red: #f24726;
+  --wd-color-danger: #c62f2f;
+  --wd-color-shadow: #050038;
+  --wd-color-scrim: #1c1c1e66;
+  --wd-font-hand: 'Be Vietnam Pro', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-body: 'Be Vietnam Pro', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --wd-font-hand-scale: 0.82;
+  --wd-font-title-weight: 500;
+  --wd-radius-sketch-1: 12px;
+  --wd-radius-sketch-2: 12px;
+  --wd-radius-sketch-3: 12px;
+  --wd-radius-sketch-4: 12px;
+  --wd-radius-swash: 8px;
+  --wd-radius-blob: 9999px;
+  --wd-radius-sheet: 16px 0px 0px 16px;
+  --wd-button-radius: 9999px;
+  --wd-border: 1px;
+  --wd-border-thin: 1px;
+  --wd-shadow: 0 4px 12px #0500380f, 0 1px 2px #0500380a;
+  --wd-shadow-lift: 0 12px 32px -4px #05003824;
+  --wd-shadow-press: 0 1px 2px #0500380a;
+  --wd-press: 0px;
+  --wd-mark: 0.45em;
+  --wd-heading-mark: 0.3em;
+  --wd-field-mark: 0em;
+  --wd-focus-style: solid;
+  --wd-grid-dot: #c7cad5;
+  --wd-spine-hole: transparent;
 }

@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { S } from '@/lib/strings';
 import { cn } from '@/lib/cn';
-import { THEME_PREFS, useTheme, type ThemePref } from '@/stores/theme';
+import { THEME_PREFS, themeFor, useTheme, type ThemePref } from '@/stores/theme';
 import { radioKeyTarget } from './radioKeys';
 
 /** One column of the miniature board: a highlighter swash for the name, then cards. */
@@ -44,13 +44,13 @@ function Preview({ pref }: { pref: ThemePref }) {
     );
   }
   return (
-    <span data-theme={pref === 'dark' ? 'night' : 'paper'} className="flex">
+    <span data-theme={themeFor(pref, false)} className="flex">
       <MiniBoard />
     </span>
   );
 }
 
-/** Settings → Appearance: System / Light / Dark, each shown as a small board in that theme. */
+/** Settings → Appearance: System / Light / Dark and the other themes, each shown as a small board in that theme. */
 export function AppearanceSection() {
   const pref = useTheme((s) => s.pref);
   const setPref = useTheme((s) => s.setPref);
