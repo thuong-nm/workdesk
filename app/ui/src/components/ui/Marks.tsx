@@ -25,7 +25,7 @@ export function Avatar({ person, className }: { person: Pick<Person, 'name' | 'a
     <span
       title={person.name}
       className={cn(
-        'wd-text-initials inline-flex size-avatar shrink-0 items-center justify-center overflow-hidden rounded-blob border-thin border-ink bg-surface text-ink',
+        'wd-text-initials inline-flex size-avatar shrink-0 items-center justify-center overflow-hidden rounded-blob border-thin border-line bg-surface text-ink',
         className,
       )}
     >
@@ -45,7 +45,7 @@ export function AvatarStack({ people, max = 3 }: { people: Person[]; max?: numbe
         <Avatar key={p.id} person={p} />
       ))}
       {rest > 0 && (
-        <span className="wd-text-initials inline-flex size-avatar items-center justify-center rounded-blob border-thin border-ink bg-surface-sunken text-ink">
+        <span className="wd-text-initials inline-flex size-avatar items-center justify-center rounded-blob border-thin border-line bg-surface-sunken text-ink">
           +{rest}
         </span>
       )}

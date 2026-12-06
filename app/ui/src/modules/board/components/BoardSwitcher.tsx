@@ -131,7 +131,7 @@ function BoardItem({ project: p, onPick }: { project: Project; onPick: () => voi
     <button type="button" data-menu-item data-autofocus={p.current || undefined} aria-current={p.current || undefined} onClick={onPick} className={ITEM}>
       {!p.personal && <ProjectBadge project={p} />}
       <span className="min-w-0 flex-1">
-        <span className={cn('wd-text-body-strong block truncate', p.current && 'w-fit max-w-full rounded-swash bg-highlight-yellow px-1 text-on-highlight')}>
+        <span className={cn('wd-text-body-strong block truncate', p.current && 'w-fit max-w-full rounded-swash bg-accent px-1 text-on-highlight')}>
           {boardName(p)}
         </span>
         {!p.personal && !p.registered && <span className="wd-text-pencil-note block text-ink-muted">{S.projects.notSynced}</span>}

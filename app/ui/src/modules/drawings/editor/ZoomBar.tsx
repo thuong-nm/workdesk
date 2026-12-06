@@ -51,7 +51,7 @@ export function ZoomBar() {
         </button>
         <button
           type="button"
-          className={cn('btn-quiet', grid && 'bg-highlight-yellow')}
+          className={cn('btn-quiet', grid && 'bg-accent')}
           aria-pressed={grid}
           aria-label={S.drawings.grid}
           title={`${S.drawings.grid} — Ctrl '`}

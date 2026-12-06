@@ -57,7 +57,7 @@ export function LanguageSection() {
               onClick={() => choose(p)}
               className={cn('wd-text-label py-1', checked ? 'text-ink' : 'text-ink-muted hover:text-ink')}
             >
-              <span className={cn('rounded-swash px-1', checked && 'bg-highlight-yellow text-on-highlight')}>
+              <span className={cn('rounded-swash px-1', checked && 'bg-accent text-on-highlight')}>
                 {p === 'system' ? S.settings.languageSystem : LOCALE_NAMES[p]}
               </span>
             </button>

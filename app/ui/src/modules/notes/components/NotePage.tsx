@@ -119,7 +119,7 @@ export function NotePage({ note }: { note: Note }) {
               title={note.pinned ? S.notes.unpin : S.notes.pin}
               onClick={() => void setPinned(note.id, !note.pinned)}
             >
-              <span className={cn('rounded-swash p-half', note.pinned && 'bg-highlight-yellow text-on-highlight')}>
+              <span className={cn('rounded-swash p-half', note.pinned && 'bg-accent text-on-highlight')}>
                 <Icon name="pin" />
               </span>
             </Button>

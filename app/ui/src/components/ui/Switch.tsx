@@ -24,7 +24,7 @@ export function Switch({ checked, onChange, label, disabled }: {
         aria-hidden
         className={cn(
           'absolute top-half size-4 rounded-blob border-thin border-ink transition-transform',
-          checked ? 'translate-x-6 bg-ink' : 'translate-x-half bg-surface',
+          checked ? 'translate-x-6 bg-primary' : 'translate-x-half bg-surface',
         )}
       />
     </button>

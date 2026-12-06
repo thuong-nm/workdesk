@@ -27,7 +27,7 @@ export function AssigneesInput({ projectId, value, onChange }: { projectId: stri
   const remove = (id: string) => onChange(ids.filter((x) => x !== id));
 
   const chipList = chips.map((p) => (
-    <span key={p.id} className="wd-text-body inline-flex items-center gap-1 rounded-swash border-thin border-ink bg-surface py-half pl-half pr-half">
+    <span key={p.id} className="wd-text-body inline-flex items-center gap-1 rounded-swash border-thin border-line bg-surface py-half pl-half pr-half">
       <Avatar person={p} />
       <span className="pl-half">{p.name}</span>
       <button type="button" className="btn-quiet min-h-6 min-w-6 p-0" aria-label={S.task.removeAssignee(p.name)} onClick={() => remove(p.id)}>

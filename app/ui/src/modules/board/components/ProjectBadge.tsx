@@ -23,7 +23,7 @@ export function ProjectBadge({ project, size = 'sm', className }: { project: Pic
         alt=""
         title={title}
         draggable={false}
-        className={cn(BOX[size], 'shrink-0 rounded-sketch-1 border-thin border-ink bg-surface object-cover', className)}
+        className={cn(BOX[size], 'shrink-0 rounded-sketch-1 border-thin border-line bg-surface object-cover', className)}
       />
     );
   }
@@ -40,7 +40,7 @@ export function ProjectBadge({ project, size = 'sm', className }: { project: Pic
       title={title}
       className={cn(
         size === 'lg' ? 'wd-text-label h-10 px-2' : 'wd-text-initials h-5 px-1',
-        'inline-flex shrink-0 items-center justify-center rounded-sketch-1 border-thin border-ink bg-surface text-ink',
+        'inline-flex shrink-0 items-center justify-center rounded-sketch-1 border-thin border-line bg-surface text-ink',
         className,
       )}
     >

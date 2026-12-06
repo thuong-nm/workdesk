@@ -337,7 +337,7 @@ function TabButton({ tab, active, count, unread, panelId, onPick }: {
       onClick={onPick}
       className={cn('wd-text-label flex items-center gap-1 px-1 py-1', active ? 'text-ink' : 'text-ink-muted hover:text-ink')}
     >
-      <span className={cn('rounded-swash px-1', active && 'bg-highlight-yellow text-on-highlight')}>{TAB_LABEL[tab]()}</span>
+      <span className={cn('rounded-swash px-1', active && 'bg-accent text-on-highlight')}>{TAB_LABEL[tab]()}</span>
       <span className={cn('wd-text-pencil-note rounded-blob px-1', unread > 0 ? 'bg-highlight-red text-on-highlight' : 'text-ink-muted')}>{count}</span>
     </button>
   );

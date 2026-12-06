@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // WCAG contrast check for every text/background pair the UI uses (DESIGN.md → Colors → Contrast), in every theme:
 // paper from src/styles/tokens.generated.css, the others from their `[data-theme='…']` blocks in
-// src/styles/themes.css (on top of paper, so a theme that leaves a role alone inherits it). Fails below 4.5:1.
+// src/styles/themes.css (on top of paper, so a theme that leaves a role alone inherits it). Fails below 4.5:1 for
+// text, below 3:1 for the non-text pairs (the focus outline, WCAG 1.4.11).
 // Run: node scripts/check-contrast.mjs [--verbose]   (part of `pnpm lint`)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +29,9 @@ const PAIRS = [
   ['ink', 'canvas'], ['ink', 'surface'], ['ink', 'surface-sunken'],
   ['ink-muted', 'canvas'], ['ink-muted', 'surface'], ['ink-muted', 'surface-sunken'],
   ['on-ink', 'ink'],
+  ['on-primary', 'primary'],
+  // The accent swash ("this one") sits behind ink text: the selected nav item, tab or chip, a focused field.
+  ['on-highlight', 'accent'], ['ink', 'accent'],
   ...HIGHLIGHTS.map((r) => ['on-highlight', `highlight-${r}`]),
   // Swashes also sit behind plain ink text: `.mark-under`, a focused field, prose headings and links.
   ...HIGHLIGHTS.map((r) => ['ink', `highlight-${r}`]),
@@ -38,6 +42,9 @@ const PAIRS = [
   ...PENS.flatMap((r) => [[`pen-${r}`, 'canvas'], [`pen-${r}`, 'surface']]),
 ];
 const MIN = 4.5;
+/** Non-text pairs [foreground, background]: the focus outline is drawn in `primary` on the page and on panels. */
+const NON_TEXT = [['primary', 'canvas'], ['primary', 'surface'], ['primary', 'surface-sunken']];
+const MIN_NON_TEXT = 3;
 
 const lum = (hex) => {
   const [r, g, b] = hex.slice(1).match(/../g).map((h) => parseInt(h, 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -51,21 +58,25 @@ const ratio = (a, b) => {
 let failed = 0;
 const rows = [];
 for (const [name, colors] of Object.entries(themes)) {
-  for (const [fg, bg] of PAIRS) {
-    if (!colors[fg] || !colors[bg]) {
-      rows.push(`MISSING  ${name}: ${fg} on ${bg}`);
-      failed++;
-      continue;
+  for (const [pairs, min] of [[PAIRS, MIN], [NON_TEXT, MIN_NON_TEXT]]) {
+    for (const [fg, bg] of pairs) {
+      if (!colors[fg] || !colors[bg]) {
+        rows.push(`MISSING  ${name}: ${fg} on ${bg}`);
+        failed++;
+        continue;
+      }
+      const r = ratio(colors[fg], colors[bg]);
+      if (r < min) failed++;
+      rows.push(`${r < min ? 'FAIL' : 'ok  '}  ${r.toFixed(2).padStart(5)}  ${name}: ${fg} on ${bg}${min === MIN ? '' : ` (non-text, ≥ ${min})`}`);
     }
-    const r = ratio(colors[fg], colors[bg]);
-    if (r < MIN) failed++;
-    rows.push(`${r < MIN ? 'FAIL' : 'ok  '}  ${r.toFixed(2).padStart(5)}  ${name}: ${fg} on ${bg}`);
   }
 }
 if (process.argv.includes('--verbose') || failed) console.log(rows.join('\n'));
 if (failed) {
-  console.error(`check-contrast: ${failed} pair(s) below ${MIN}:1`);
+  console.error(`check-contrast: ${failed} pair(s) below their minimum (${MIN}:1 text, ${MIN_NON_TEXT}:1 non-text)`);
   process.exit(1);
 }
 const names = Object.keys(themes);
-console.log(`check-contrast: ok (${PAIRS.length} pairs × ${names.length} themes: ${names.join(', ')}; all ≥ ${MIN}:1)`);
+console.log(
+  `check-contrast: ok (${PAIRS.length + NON_TEXT.length} pairs × ${names.length} themes: ${names.join(', ')}; text ≥ ${MIN}:1, non-text ≥ ${MIN_NON_TEXT}:1)`,
+);

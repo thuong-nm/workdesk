@@ -1,17 +1,48 @@
 /*
- * Themes = sets of --wd-color-* values (DESIGN.md → Colors → Night theme, → Iteration Guide).
+ * Themes (DESIGN.md → Themes). A theme is a set of values for the role variables: colours (`--wd-color-*`), radii
+ * (`--wd-radius-*`), font families (`--wd-font-*`) and the style variables below. Components only use the roles, so
+ * a theme changes no component.
  *
- * paper — the default, generated from DESIGN.md into tokens.generated.css (`:root, [data-theme='paper']`).
+ * Every element that names a theme (`<html data-theme>`, or any element, e.g. the Settings → Appearance previews)
+ * first gets paper's values — tokens.generated.css and the block below both match `[data-theme]` — and then the
+ * values of its own block, which only lists what differs from paper. So a theme nested inside another one never
+ * inherits the outer theme's values.
+ *
+ * paper — the default, generated from DESIGN.md into tokens.generated.css.
  * night — dark mode: the same notebook on dark paper. Ink becomes chalk-cream; highlighters become deep tones that
  *         keep ink (light) text readable on top of them, because swashes sit behind ink text in several places
  *         (`.mark-under`, a focused field, prose headings), so `on-highlight` is ink here too.
  *
  * <html data-theme> is set before the first paint by public/theme-boot.js and kept up to date by src/stores/theme.ts.
- * Any element can carry data-theme to show the other theme inside it (Settings → Appearance previews).
- * Components never assume a light background; they only use role tokens. scripts/check-contrast.mjs checks both.
+ * scripts/check-contrast.mjs checks every theme here.
  */
+
+/* Paper's style: the hand-drawn notebook. */
 :root,
-[data-theme='paper'] {
+[data-theme] {
+  /* Type: the handwriting role's sizes are multiplied by the scale (a plain face there reads larger); titles weight. */
+  --wd-font-hand-scale: 1;
+  --wd-font-title-weight: 400;
+  --wd-tracking: normal;
+  /* Strokes: Tailwind `border` and `border-thin`. */
+  --wd-border: 2px;
+  --wd-border-thin: 1.5px;
+  /* Elevation (Tailwind shadow-sketch / -lift / -press) and how far a pressable item moves on hover and press. */
+  --wd-shadow: 3px 3px 0 0 var(--wd-color-shadow);
+  --wd-shadow-lift: 4px 4px 0 0 var(--wd-color-shadow);
+  --wd-shadow-press: 1px 1px 0 0 var(--wd-color-shadow);
+  --wd-lift: -1px;
+  --wd-press: 2px;
+  /* Highlighter swashes: how high they reach behind the text (`.mark-under`, prose headings, a focused field). */
+  --wd-mark: 0.5em;
+  --wd-heading-mark: 0.35em;
+  --wd-field-mark: 0.95em;
+  /* Buttons: `initial` keeps each button's own sketch shape; a theme may give all of them one radius. */
+  --wd-button-radius: initial;
+  --wd-focus-style: dashed;
+  /* The board's dot grid and the sidebar's spine holes (`transparent` hides them). */
+  --wd-grid-dot: var(--wd-color-ink-faint);
+  --wd-spine-hole: var(--wd-color-ink-faint);
   color-scheme: light;
 }
 
@@ -24,6 +55,10 @@
   --wd-color-ink-faint: #5c554c;
   --wd-color-on-ink: #23201c;
   --wd-color-on-highlight: #ece5d8;
+  --wd-color-line: #ece5d8;
+  --wd-color-primary: #ece5d8;
+  --wd-color-on-primary: #23201c;
+  --wd-color-accent: #7a5a0a;
   --wd-color-highlight-yellow: #7a5a0a;
   --wd-color-highlight-blue: #2d5079;
   --wd-color-highlight-green: #31603a;

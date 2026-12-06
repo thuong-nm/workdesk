@@ -142,7 +142,7 @@ export function IconPicker({
               onClick={() => pick(`emoji:${emoji}`)}
               className={cn(
                 'wd-text-label inline-flex size-8 items-center justify-center rounded-sketch-1 leading-none hover:bg-surface-sunken',
-                on && 'border-thin border-ink bg-highlight-yellow',
+                on && 'border-thin border-ink bg-accent',
               )}
             >
               {emoji}

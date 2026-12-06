@@ -3,7 +3,7 @@ import type { Config } from 'tailwindcss';
 
 // Design tokens come from /DESIGN.md (regenerate with `pnpm tokens`, see scripts/tokens.mjs).
 // The theme is REPLACED, not extended: only DESIGN.md tokens exist (no Tailwind default palette, radii or spacing).
-// Colours point at CSS variables (`--wd-color-*`), so a theme (e.g. "chalkboard") only swaps variable values.
+// Colours, radii, fonts, stroke widths and shadows point at CSS variables, so a theme only swaps variable values.
 const require = createRequire(import.meta.url);
 const tokens = require('./src/styles/tokens.generated.cjs').theme.extend as {
   colors: Record<string, string>;
@@ -22,22 +22,18 @@ export default {
     colors: { transparent: 'transparent', current: 'currentColor', inherit: 'inherit', ...colors },
     spacing,
     borderRadius,
-    borderWidth: { 0: '0px', DEFAULT: '2px', thin: '1.5px' },
-    // Hard, unblurred ink shadows only (DESIGN.md → Elevation).
+    // Stroke widths and the three elevation levels are theme values (src/styles/themes.css, DESIGN.md → Themes).
+    borderWidth: { 0: '0px', DEFAULT: 'var(--wd-border)', thin: 'var(--wd-border-thin)' },
     boxShadow: {
       none: 'none',
-      sketch: '3px 3px 0 0 var(--wd-color-shadow)',
-      'sketch-lift': '4px 4px 0 0 var(--wd-color-shadow)',
-      'sketch-press': '1px 1px 0 0 var(--wd-color-shadow)',
+      sketch: 'var(--wd-shadow)',
+      'sketch-lift': 'var(--wd-shadow-lift)',
+      'sketch-press': 'var(--wd-shadow-press)',
     },
     // Typography is the generated `.wd-text-*` classes; no Tailwind size scale.
     fontSize: {},
-    // Same stacks as DESIGN.md → typography (Chinese falls back to the system's Simplified Chinese font).
-    fontFamily: {
-      hand: ['Patrick Hand', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'cursive'],
-      body: ['Nunito', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'sans-serif'],
-      mono: ['JetBrains Mono', 'ui-monospace', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'monospace'],
-    },
+    // The font roles (DESIGN.md → typography; each theme names its own families).
+    fontFamily: { hand: 'var(--wd-font-hand)', body: 'var(--wd-font-body)', mono: 'var(--wd-font-mono)' },
     fontWeight: { normal: '400', semibold: '600' },
     maxWidth: ({ theme }) => ({ ...theme('spacing'), none: 'none', full: '100%' }),
     extend: {},

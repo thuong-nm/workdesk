@@ -14,19 +14,20 @@
     margin: 0;
     background-color: var(--wd-color-canvas);
     color: var(--wd-color-ink);
-    font-family: 'Nunito', 'Segoe UI', sans-serif;
+    font-family: var(--wd-font-body);
     font-size: 14px;
     line-height: 1.5;
+    letter-spacing: var(--wd-tracking);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
   ::selection {
-    background-color: var(--wd-color-highlight-yellow);
+    background-color: var(--wd-color-accent);
     color: var(--wd-color-on-highlight);
   }
-  /* Keyboard focus: 2px dashed ink, offset 2px. Always visible. */
+  /* Keyboard focus: 2px, offset 2px, always visible; dashed ink in paper (the theme's primary colour and line style). */
   :focus-visible {
-    outline: var(--wd-space-half) dashed var(--wd-color-ink);
+    outline: var(--wd-space-half) var(--wd-focus-style) var(--wd-color-primary);
     outline-offset: var(--wd-space-half);
   }
   :focus:not(:focus-visible) {
@@ -49,24 +50,24 @@
 }
 
 @layer components {
-  /* Bullet-journal dot grid (the one sanctioned gradient, DESIGN.md → Don'ts). */
+  /* Bullet-journal dot grid (the one sanctioned gradient, DESIGN.md → Don'ts); a theme may hide it (--wd-grid-dot). */
   .dot-grid {
     background-color: var(--wd-color-canvas);
-    background-image: radial-gradient(circle, var(--wd-color-ink-faint) 1px, transparent 1.5px); /* design-lint-allow: dot-grid */
+    background-image: radial-gradient(circle, var(--wd-grid-dot) 1px, transparent 1.5px); /* design-lint-allow: dot-grid */
     background-size: var(--wd-space-5) var(--wd-space-5);
   }
 
-  /* Highlighter swash behind inline text (lower ~half of the line). Set --mark to a highlight role. */
+  /* Highlighter swash behind inline text (lower ~half of the line in paper). Set --mark to a highlight role. */
   .mark-under {
-    box-shadow: inset 0 -0.5em 0 var(--mark, var(--wd-color-highlight-yellow));
+    box-shadow: inset 0 calc(-1 * var(--wd-mark)) 0 var(--mark, var(--wd-color-accent));
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
 
-  /* Hard ink shadow + lift / press (DESIGN.md → Elevation). */
+  /* Framed item + lift / press (DESIGN.md → Elevation): a hard ink shadow in paper, the theme's elevation elsewhere. */
   .sketchy {
-    border: 2px solid var(--wd-color-ink);
-    box-shadow: 3px 3px 0 0 var(--wd-color-shadow);
+    border: var(--wd-border) solid var(--wd-color-line);
+    box-shadow: var(--wd-shadow);
   }
   .pressable {
     transition:
@@ -75,17 +76,17 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .pressable:not(:disabled):hover {
-      transform: translate(-1px, -1px);
-      box-shadow: 4px 4px 0 0 var(--wd-color-shadow);
+      transform: translate(var(--wd-lift), var(--wd-lift));
+      box-shadow: var(--wd-shadow-lift);
     }
     .pressable:not(:disabled):active {
-      transform: translate(2px, 2px);
-      box-shadow: 1px 1px 0 0 var(--wd-color-shadow);
+      transform: translate(var(--wd-press), var(--wd-press));
+      box-shadow: var(--wd-shadow-press);
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .pressable:not(:disabled):hover {
-      box-shadow: 4px 4px 0 0 var(--wd-color-shadow);
+      box-shadow: var(--wd-shadow-lift);
     }
   }
 
@@ -97,12 +98,12 @@
     gap: var(--wd-space-1h);
     min-height: var(--wd-space-control);
     padding: var(--wd-space-1) var(--wd-space-4);
-    font-family: 'Patrick Hand', 'Comic Sans MS', cursive;
-    font-size: 17px;
+    font-family: var(--wd-font-hand);
+    font-size: calc(17px * var(--wd-font-hand-scale));
     line-height: 1.2;
     white-space: nowrap;
-    border: 2px solid var(--wd-color-ink);
-    box-shadow: 3px 3px 0 0 var(--wd-color-shadow);
+    border: var(--wd-border) solid var(--wd-color-line);
+    box-shadow: var(--wd-shadow);
   }
   .btn:disabled {
     color: var(--wd-color-ink-muted);
@@ -110,9 +111,10 @@
     box-shadow: none;
   }
   .btn-primary {
-    background-color: var(--wd-color-ink);
-    color: var(--wd-color-on-ink);
-    border-radius: var(--wd-radius-sketch-3);
+    background-color: var(--wd-color-primary);
+    color: var(--wd-color-on-primary);
+    border-color: var(--wd-color-primary);
+    border-radius: var(--wd-button-radius, var(--wd-radius-sketch-3));
   }
   .btn-primary:disabled {
     background-color: var(--wd-color-surface-sunken);
@@ -120,17 +122,17 @@
   .btn-secondary {
     background-color: var(--wd-color-surface);
     color: var(--wd-color-ink);
-    border-radius: var(--wd-radius-sketch-1);
+    border-radius: var(--wd-button-radius, var(--wd-radius-sketch-1));
   }
   .btn-danger {
     background-color: var(--wd-color-surface);
     color: var(--wd-color-danger);
-    border-radius: var(--wd-radius-sketch-2);
+    border-radius: var(--wd-button-radius, var(--wd-radius-sketch-2));
   }
   .btn-sm {
     min-height: var(--wd-space-control-sm);
     padding: var(--wd-space-half) var(--wd-space-3);
-    font-size: 16px;
+    font-size: calc(16px * var(--wd-font-hand-scale));
   }
   /* Icon / quiet button: no frame until hover. */
   .btn-quiet {
@@ -153,7 +155,7 @@
     color: var(--wd-color-ink-muted);
   }
 
-  /* Ruled-line input: only an underline; focus = thicker ink line + yellow highlighter. */
+  /* Ruled-line input: only an underline; focus = thicker line (ink in paper) + the accent swash (yellow in paper). */
   .field {
     width: 100%;
     min-height: var(--wd-space-control-sm);
@@ -161,16 +163,16 @@
     color: var(--wd-color-ink);
     background: transparent;
     border: 0;
-    border-bottom: 1.5px solid var(--wd-color-ink-muted);
+    border-bottom: var(--wd-border-thin) solid var(--wd-color-ink-muted);
     border-radius: var(--wd-radius-none);
-    font-family: 'Nunito', 'Segoe UI', sans-serif;
+    font-family: var(--wd-font-body);
     font-size: 14px;
     line-height: 1.5;
   }
   .field:focus {
-    border-bottom: 2px solid var(--wd-color-ink);
+    border-bottom: var(--wd-border) solid var(--wd-color-primary);
     /* --wd-field-mark: how high the swash reaches (themes.css; lower on night paper, where it is a dark tone). */
-    box-shadow: inset 0 calc(-1 * var(--wd-field-mark, 0.95em)) 0 var(--wd-color-highlight-yellow);
+    box-shadow: inset 0 calc(-1 * var(--wd-field-mark)) 0 var(--wd-color-accent);
   }
   .field-title {
     font-size: 15px;
@@ -190,7 +192,7 @@
     color: var(--wd-color-ink);
     background: transparent;
     border: 0;
-    border-bottom: 1.5px solid transparent;
+    border-bottom: var(--wd-border-thin) solid transparent;
     border-radius: var(--wd-radius-none);
     text-overflow: ellipsis;
   }
@@ -198,14 +200,14 @@
     border-bottom-color: var(--wd-color-ink-faint);
   }
   .title-field:focus {
-    border-bottom: 2px solid var(--wd-color-ink);
-    box-shadow: inset 0 -0.35em 0 var(--wd-color-highlight-yellow);
+    border-bottom: var(--wd-border) solid var(--wd-color-primary);
+    box-shadow: inset 0 calc(-1 * var(--wd-heading-mark)) 0 var(--wd-color-accent);
   }
   .field-label {
     display: block;
     margin-bottom: var(--wd-space-half);
-    font-family: 'Patrick Hand', 'Comic Sans MS', cursive;
-    font-size: 17px;
+    font-family: var(--wd-font-hand);
+    font-size: calc(17px * var(--wd-font-hand-scale));
     line-height: 1.2;
     color: var(--wd-color-ink);
   }
@@ -217,17 +219,17 @@
     }
   }
 
-  /* Notebook spine holes on the sidebar edge. */
+  /* Notebook spine holes on the sidebar edge (a theme may hide them: --wd-spine-hole). */
   .spine-holes {
-    background-image: radial-gradient(circle, transparent 3px, var(--wd-color-ink-faint) 3.5px, var(--wd-color-ink-faint) 4.5px, transparent 5px); /* design-lint-allow: dot-grid */
+    background-image: radial-gradient(circle, transparent 3px, var(--wd-spine-hole) 3.5px, var(--wd-spine-hole) 4.5px, transparent 5px); /* design-lint-allow: dot-grid */
     background-size: var(--wd-space-3) var(--wd-space-8);
     background-repeat: repeat-y;
   }
 
-  /* Rendered markdown ("prose"): 16px / 1.6, max 720px; headings handwritten with a yellow swash. */
+  /* Rendered markdown ("prose"): 16px / 1.6, max 720px; headings in the handwriting role with the accent swash. */
   .prose-sketch {
     max-width: var(--wd-space-prose);
-    font-family: 'Nunito', 'Segoe UI', sans-serif;
+    font-family: var(--wd-font-body);
     font-size: 16px;
     line-height: 1.6;
     color: var(--wd-color-ink);
@@ -252,27 +254,27 @@
   .prose-sketch h3,
   .prose-sketch h4 {
     margin: var(--wd-space-4) 0 var(--wd-space-2);
-    font-family: 'Patrick Hand', 'Comic Sans MS', cursive;
-    font-weight: 400;
+    font-family: var(--wd-font-hand);
+    font-weight: var(--wd-font-title-weight);
     line-height: 1.25;
   }
   .prose-sketch h1 > span,
   .prose-sketch h2 > span,
   .prose-sketch h3 > span,
   .prose-sketch h4 > span {
-    box-shadow: inset 0 -0.35em 0 var(--wd-color-highlight-yellow);
+    box-shadow: inset 0 calc(-1 * var(--wd-heading-mark)) 0 var(--wd-color-accent);
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
   .prose-sketch h1 {
-    font-size: 28px;
+    font-size: calc(28px * var(--wd-font-hand-scale));
   }
   .prose-sketch h2 {
-    font-size: 23px;
+    font-size: calc(23px * var(--wd-font-hand-scale));
   }
   .prose-sketch h3,
   .prose-sketch h4 {
-    font-size: 19px;
+    font-size: calc(19px * var(--wd-font-hand-scale));
   }
   .prose-sketch ul,
   .prose-sketch ol {
@@ -302,7 +304,7 @@
     box-shadow: inset 0 -0.5em 0 var(--wd-color-highlight-blue);
   }
   .prose-sketch code {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-family: var(--wd-font-mono);
     font-size: 13px;
     padding: 0 var(--wd-space-1);
     background-color: var(--wd-color-surface-sunken);
@@ -320,12 +322,12 @@
   }
   .prose-sketch blockquote {
     padding-left: var(--wd-space-3);
-    border-left: 2px solid var(--wd-color-ink-faint);
+    border-left: var(--wd-border) solid var(--wd-color-ink-faint);
     color: var(--wd-color-ink-muted);
   }
   .prose-sketch hr {
     border: 0;
-    border-top: 1.5px dashed var(--wd-color-ink-faint);
+    border-top: var(--wd-border-thin) dashed var(--wd-color-ink-faint);
     margin: var(--wd-space-4) 0;
   }
   .prose-sketch table {
@@ -334,7 +336,7 @@
   .prose-sketch th,
   .prose-sketch td {
     padding: var(--wd-space-1) var(--wd-space-2);
-    border-bottom: 1.5px solid var(--wd-color-ink-faint);
+    border-bottom: var(--wd-border-thin) solid var(--wd-color-ink-faint);
     text-align: left;
   }
   .prose-sketch th {

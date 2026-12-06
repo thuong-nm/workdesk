@@ -43,7 +43,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Choice({ on, label, onClick, children }: { on: boolean; label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} aria-label={label} title={label} onClick={onClick} className={cn('btn-quiet rounded-sketch-1', on && 'bg-highlight-yellow')}>
+    <button type="button" aria-pressed={on} aria-label={label} title={label} onClick={onClick} className={cn('btn-quiet rounded-sketch-1', on && 'bg-accent')}>
       {children}
     </button>
   );

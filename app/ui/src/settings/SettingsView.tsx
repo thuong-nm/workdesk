@@ -116,7 +116,7 @@ export function SettingsView() {
                   onClick={() => setTab(t.id)}
                   className={cn('wd-text-label px-2 py-1', selected ? 'text-ink' : 'text-ink-muted hover:text-ink')}
                 >
-                  <span className={cn('rounded-swash px-1', selected && 'bg-highlight-yellow text-on-highlight')}>{t.title}</span>
+                  <span className={cn('rounded-swash px-1', selected && 'bg-accent text-on-highlight')}>{t.title}</span>
                 </button>
               );
             })}

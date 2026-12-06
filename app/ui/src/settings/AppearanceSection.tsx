@@ -10,7 +10,7 @@ function MiniColumn({ cards, mark }: { cards: number; mark: string }) {
     <span className="flex flex-1 flex-col gap-1h rounded-sketch-2 bg-surface-sunken p-1h">
       <span className={cn('block h-1h w-8 rounded-swash', mark)} />
       {Array.from({ length: cards }, (_, i) => (
-        <span key={i} className="block h-4 rounded-sketch-1 border-thin border-ink bg-surface shadow-sketch-press" />
+        <span key={i} className="block h-4 rounded-sketch-1 border-thin border-line bg-surface shadow-sketch-press" />
       ))}
     </span>
   );
@@ -20,7 +20,7 @@ function MiniColumn({ cards, mark }: { cards: number; mark: string }) {
 function MiniBoard() {
   return (
     <span className="dot-grid flex h-24 w-40 shrink-0">
-      <span className="block w-5 shrink-0 border-r-thin border-ink bg-surface-sunken" />
+      <span className="block w-5 shrink-0 border-r-thin border-line bg-surface-sunken" />
       <span className="flex flex-1 gap-2 p-2">
         <MiniColumn cards={2} mark="bg-highlight-blue" />
         <MiniColumn cards={1} mark="bg-highlight-green" />
@@ -93,7 +93,7 @@ export function AppearanceSection() {
               >
                 <Preview pref={p} />
               </span>
-              <span className={cn('wd-text-label rounded-swash px-1', checked ? 'bg-highlight-yellow text-on-highlight' : 'text-ink-muted group-hover:text-ink')}>
+              <span className={cn('wd-text-label rounded-swash px-1', checked ? 'bg-accent text-on-highlight' : 'text-ink-muted group-hover:text-ink')}>
                 {S.settings.themes[p]}
               </span>
             </button>

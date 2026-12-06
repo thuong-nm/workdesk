@@ -22,7 +22,7 @@ function KindChip({ label, count, active, onClick }: { label: string; count: num
       onClick={onClick}
       className={cn('wd-text-label flex items-center gap-1 px-2 py-1', active ? 'text-ink' : 'text-ink-muted hover:text-ink')}
     >
-      <span className={cn('rounded-swash px-1', active && 'bg-highlight-yellow text-on-highlight')}>{label}</span>
+      <span className={cn('rounded-swash px-1', active && 'bg-accent text-on-highlight')}>{label}</span>
       <span className="wd-text-pencil-note text-ink-muted">{count}</span>
     </button>
   );

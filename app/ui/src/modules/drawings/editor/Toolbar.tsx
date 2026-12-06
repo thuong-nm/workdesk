@@ -96,7 +96,7 @@ export function Toolbar() {
     >
       <button
         type="button"
-        className={cn('btn-quiet', locked && 'bg-highlight-yellow')}
+        className={cn('btn-quiet', locked && 'bg-accent')}
         aria-pressed={locked}
         title={S.drawings.tools.withKey(S.drawings.tools.lock, 'Q')}
         aria-label={S.drawings.tools.lock}
@@ -109,7 +109,7 @@ export function Toolbar() {
         <button
           key={`${t.tool}:${t.shape ?? ''}`}
           type="button"
-          className={cn('btn-quiet', active(t) && 'bg-highlight-yellow')}
+          className={cn('btn-quiet', active(t) && 'bg-accent')}
           aria-pressed={active(t)}
           title={S.drawings.tools.withKey(t.label(), t.key)}
           aria-label={t.label()}
@@ -122,7 +122,7 @@ export function Toolbar() {
       <div className="relative">
         <button
           type="button"
-          className={cn('btn-quiet', (libraryActive || library) && 'bg-highlight-yellow')}
+          className={cn('btn-quiet', (libraryActive || library) && 'bg-accent')}
           aria-pressed={libraryActive}
           aria-expanded={library}
           title={S.drawings.tools.withKey(S.drawings.tools.library, 'Shift+S')}

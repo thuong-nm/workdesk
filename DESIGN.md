@@ -7,18 +7,22 @@ description: >-
   of a real tool. Signature moves: irregular "wobbly" CSS borders picked per item, hard offset ink shadows, a
   20px dot grid behind the board, small rough.js doodles (underlines, checkboxes, icons, empty-state drawings).
 
-# Paper theme ("paper"). Every value is a ROLE; the "night" theme (dark mode) redefines the same roles
-# (src/styles/themes.css, see Colors → Night theme), so no component may assume a light background.
+# Paper theme ("paper"). Every value is a ROLE; the other themes (night, indigo, blueprint, nocturne, whiteboard)
+# redefine the same roles (src/styles/themes.css, see Themes), so no component may assume a light background.
 colors:
   canvas: "#fbf7ee"            # page / board paper (cream)
   surface: "#fffdf8"           # cards, panels, dialogs, inputs' paper
   surface-sunken: "#f3eee2"    # column background, sidebar (notebook spine)
-  ink: "#26221f"               # all text and EVERY stroke (borders, icons, shadows) — never pure black
+  ink: "#26221f"               # all text and the small strokes (icons, dots, ticks) — never pure black
   ink-muted: "#6b635a"         # captions, counts, placeholders, input underline
   ink-faint: "#a59c8f"         # pencil: dot grid, secondary rules, Pending dot — never text
-  on-ink: "#fbf7ee"            # text on an ink fill (primary button)
+  on-ink: "#fbf7ee"            # text on an ink fill
   on-highlight: "#26221f"      # text on any highlighter swash (always ink in paper)
-  highlight-yellow: "#ffe27a"  # selected nav item, focused input, prose headings, Waiting confirm, "yellow"
+  line: "#26221f"              # frame strokes: cards, buttons, panels, dialogs, menus, the spine edge (= ink in paper)
+  primary: "#26221f"           # primary button fill, a switch that is on, the focus outline (= ink in paper)
+  on-primary: "#fbf7ee"        # text on a primary fill (= on-ink in paper)
+  accent: "#ffe27a"            # "this one": selected nav item / tab / chip, focused field, prose headings, selection
+  highlight-yellow: "#ffe27a"  # Waiting confirm, role "yellow" (paper's accent is the same yellow)
   highlight-blue: "#a9d4ff"    # Inprocess, "blue"
   highlight-green: "#b6e3b0"   # Done, "green"
   highlight-pink: "#ffb8c6"    # "pink"

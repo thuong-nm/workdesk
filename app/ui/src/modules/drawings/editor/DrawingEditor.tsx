@@ -186,7 +186,7 @@ export function DrawingEditor({ drawing }: { drawing: Drawing }) {
           title={drawing.pinned ? S.drawings.unpin : S.drawings.pin}
           onClick={() => void setPinned(drawing.id, !drawing.pinned)}
         >
-          <span className={cn('rounded-swash p-half', drawing.pinned && 'bg-highlight-yellow text-on-highlight')}>
+          <span className={cn('rounded-swash p-half', drawing.pinned && 'bg-accent text-on-highlight')}>
             <Icon name="pin" />
           </span>
         </Button>
