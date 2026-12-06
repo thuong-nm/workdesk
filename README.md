@@ -35,7 +35,10 @@ in the window, the AI app can do through MCP.
 - **Sync (optional):** sign in with Google in Settings → Account and your board, notes and drawings follow you to
   your other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark
-  page: it follows your computer, or pick one in Settings → Appearance.
+  page: it follows your computer, or pick one in Settings → Appearance. Four more themes restyle the whole app —
+  colours, type, corners and shadows: **Indigo** (clean and airy, after Stripe), **Blueprint** (square and precise,
+  after IBM Carbon), **Nocturne** (a dark editor palette, after Dracula) and **Whiteboard** (a dotted board with
+  sticky-note colours, after Miro).
 - **Updates:** installed copies update themselves. Updates are signed; see [`RELEASING.md`](RELEASING.md).
 
 ## Download

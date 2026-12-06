@@ -176,8 +176,9 @@ Key characteristics
   Nunito for everything people read at length; JetBrains Mono for code.
 - **Real pen strokes only where they are small.** rough.js (fixed seeds, memoised path data) draws column
   underlines, checkboxes, arrows, icons and empty-state illustrations — never card borders, never filters over text.
-- **Role tokens, themeable.** Components reference roles (`canvas`, `surface`, `ink`, `highlight-*`), wired through
-  CSS variables, so dark mode ("night") is just another set of variable values.
+- **Role tokens, themeable.** Components reference roles (`canvas`, `surface`, `ink`, `line`, `accent`,
+  `highlight-*`), fonts, strokes and shadows wired through CSS variables, so dark mode ("night") is just another set
+  of variable values, and so are whole other styles (Indigo, Blueprint, Nocturne, Whiteboard — see Themes).
 
 ## Colors
 
@@ -191,12 +192,15 @@ All values are paper-theme values. In code they exist only as CSS variables `--w
 | `canvas` | `#fbf7ee` | app paper, board background under the dot grid | — |
 | `surface` | `#fffdf8` | cards, detail panel, dialogs, toasts, secondary buttons | large tinted areas |
 | `surface-sunken` | `#f3eee2` | columns, sidebar (notebook spine), code blocks | cards |
-| `ink` | `#26221f` | all text, all strokes, primary-button fill, shadows, focus outline | — (no `#000`) |
+| `ink` | `#26221f` | all text, small strokes (icons, dots, ticks) | — (no `#000`) |
 | `ink-muted` | `#6b635a` | captions, counts, placeholders, timestamps, input underline | headings |
 | `ink-faint` | `#a59c8f` | dot grid, secondary rules, Pending ("pencil") dot | **any text** (2.5:1) |
 | `on-ink` | `#fbf7ee` | text/icons on an ink fill | — |
 | `on-highlight` | `#26221f` | text on a highlighter swash (always ink in paper) | — |
-| `highlight-yellow` | `#ffe27a` | selected nav, focused field, prose heading underline, Waiting confirm, role `yellow` | backgrounds of whole regions |
+| `line` | `#26221f` | frame strokes: cards, buttons, panels, dialogs, menus, chips, avatars, the spine edge (= ink in paper) | text |
+| `primary` / `on-primary` | `#26221f` / `#fbf7ee` | primary-button fill and its label, a switch that is on, the focus outline (= ink / on-ink in paper) | text on paper |
+| `accent` | `#ffe27a` | "this one": the selected nav item, tab, chip or tool, a focused field, prose headings, `.mark-under`, text selection (= highlight-yellow in paper) | a palette role (columns, types keep `highlight-yellow`) |
+| `highlight-yellow` | `#ffe27a` | Waiting confirm, role `yellow` | backgrounds of whole regions; "selected" (that is `accent`) |
 | `highlight-blue` | `#a9d4ff` | Inprocess, role `blue` | " |
 | `highlight-green` | `#b6e3b0` | Done, role `green` | " |
 | `highlight-pink` | `#ffb8c6` | role `pink` | " |
@@ -259,6 +263,8 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 | ink-muted | surface | 5.81 |
 | ink-muted | surface-sunken | 5.10 |
 | on-ink | ink | 14.76 |
+| on-primary | primary | 14.76 |
+| on-highlight, ink | accent | 12.33 |
 | on-highlight | highlight-yellow | 12.33 |
 | on-highlight | highlight-blue | 10.18 |
 | on-highlight | highlight-green | 10.97 |
@@ -273,7 +279,8 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 | pen-blue / green / red / orange | surface | 6.38 / 5.73 / 5.67 / 5.28 |
 
 Card washes (`tint-*`) carry the card's title in `ink` (≥ 12.6) and its source in `ink-muted` (≥ 4.72); the
-script checks both for every wash.
+script checks both for every wash. The focus outline (`primary`) is checked as a non-text pair (≥ 3:1) on `canvas`,
+`surface` and `surface-sunken`.
 
 Consequences: placeholders use `ink-muted` (not `ink-faint`, which the brief suggested but measures 2.53:1);
 `status-red` is a stroke/dot colour only and red text uses `danger`.
@@ -293,6 +300,7 @@ computer). Values live in `src/styles/themes.css` under `[data-theme='night']`; 
 | `ink-muted` | `#aaa194` | |
 | `ink-faint` | `#5c554c` | dot grid, spine holes, Pending dot |
 | `on-ink` | `#23201c` | the primary button is a cream fill with dark text |
+| `line` / `primary` / `on-primary` / `accent` | `#ece5d8` / `#ece5d8` / `#23201c` / `#7a5a0a` | = ink, ink, on-ink and the deep yellow |
 | `on-highlight` | `#ece5d8` | = ink: highlighters are deep tones, text on them stays light |
 | `highlight-yellow / blue / green / pink / orange / pencil / red` | `#7a5a0a` `#2d5079` `#31603a` `#763a50` `#76491b` `#4a443c` `#7a352c` | deep highlighter tones |
 | `tint-yellow / blue / green / pink / orange / red` | `#42361e` `#2e353e` `#303a2b` `#442f32` `#443322` `#462d27` | card washes: 30 % of the deep highlighter on night `surface` (26 % for yellow), the most that keeps `ink-muted` ≥ 4.5:1 |
@@ -347,8 +355,14 @@ keeps Han characters from taking Japanese glyph shapes when the surrounding text
 | `prose-h1..h3` | Patrick Hand | 28 / 23 / 19 | 400 | markdown headings, with a yellow swash under the text |
 | `code` | JetBrains Mono | 13 / 1.5 | 400 | code |
 
-Principles: handwriting never for paragraphs or anything longer than a line; only weights 400 and 600; no
-letter-spacing tricks; no rotated text.
+Principles: handwriting never for paragraphs or anything longer than a line; only weights 400 and 600 (a theme may
+set its titles' weight, `--wd-font-title-weight`); no letter-spacing tricks; no rotated text.
+
+The three families are roles (`--wd-font-hand`, `--wd-font-body`, `--wd-font-mono`): `scripts/tokens.mjs` emits paper's
+stacks above as their values and the `.wd-text-*` styles read them, multiply the `hand` role's sizes by
+`--wd-font-hand-scale` (1 in paper; a theme with a plain face in that role reads larger, so it sets ≈ 0.8) and take
+the titles' weight (module, section and column titles, prose headings) from `--wd-font-title-weight`. Themes →
+Type lists each theme's families.
 
 ## Layout
 
@@ -368,7 +382,8 @@ letter-spacing tricks; no rotated text.
 
 ## Elevation & Depth
 
-Paper has no blur. Three shadow levels, all `ink` (`shadow` token), offset down-right, no blur:
+Paper has no blur. Three shadow levels, all `ink` (`shadow` token), offset down-right, no blur (the values of
+`--wd-shadow`, `--wd-shadow-lift`, `--wd-shadow-press`; another theme gives its own, see Themes):
 
 | Tailwind | Value | Use |
 |---|---|---|
@@ -560,8 +575,9 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   list: name + kind + **Add field** (secondary); the core's refusal (50 fields at most, a name already used) shows
   under the name in `danger`. Delete asks first ("Its values are kept"); deleted fields sit in a collapsed
   "Deleted fields (n)" list with **Restore**, which brings the field and its values back.
-- **Theme picker** (Settings → Appearance) — a radio group of three small boards drawn with the real tokens of each
-  theme (System is split down the middle); the selected one gets an `ink` frame, the hard shadow and the label swash.
+- **Theme picker** (Settings → Appearance) — a radio group of seven small boards drawn with the real tokens of each
+  theme (System is split down the middle; then Light, Dark, Indigo, Blueprint, Nocturne, Whiteboard); the selected
+  one gets an `ink` frame, the theme's shadow and the label swash. Arrow keys move through all seven.
 - **Drawing canvas** (Drawings module) — an infinite sheet of `canvas` paper with the board's 20px dot grid (or
   blank), laid out like a whiteboard: the tool bar floats at the top centre (a `surface` island, 2px ink border,
   `sketch-2`, hard shadow; the active tool on a `highlight-yellow` swash), the properties of the selection or of the
@@ -585,6 +601,58 @@ To change it, edit `app-icon.svg`, then from `app/`: `pnpm tauri icon ../app-ico
 `ios/` folders the app doesn't use: delete them), and copy `src-tauri/icons/icon.ico` to `site/favicon.ico`,
 `32x32.png` to `site/assets/img/icon-32.png` and `128x128@2x.png` to `site/assets/img/icon-256.png`.
 
+## Themes
+
+A theme is a whole style, not only a palette (DECISIONS D126). It is a block of variable values under
+`[data-theme='<name>']` in `src/styles/themes.css`; no component knows which theme is on. Every element that names a
+theme first gets paper's values (`tokens.generated.css` and the style block at the top of `themes.css` both match
+`[data-theme]`), then its own block, which lists only what differs. So a preview of one theme inside another never
+inherits the outer theme.
+
+Variables a theme may set:
+
+| Variable | Paper | What it changes |
+|---|---|---|
+| `--wd-color-*` | the Colors table | every colour role |
+| `--wd-radius-sketch-1..4`, `-swash`, `-blob`, `-sheet` | the wobbly shapes | corners; a clean theme sets one radius for all four sketch shapes |
+| `--wd-button-radius` | `initial` (each button keeps its sketch shape) | one radius for every button (Indigo and Whiteboard: pills) |
+| `--wd-font-hand` / `-body` / `-mono` | Patrick Hand / Nunito / JetBrains Mono | the three font roles |
+| `--wd-font-hand-scale` | `1` | the `hand` role's sizes |
+| `--wd-font-title-weight` | `400` | titles and prose headings |
+| `--wd-tracking` | `normal` | letter-spacing of the page |
+| `--wd-border` / `--wd-border-thin` | `2px` / `1.5px` | Tailwind `border` / `border-thin`, `.sketchy`, buttons, field lines |
+| `--wd-shadow` / `-lift` / `-press` | `3px 3px 0` / `4px 4px 0` / `1px 1px 0` in `shadow` | `shadow-sketch*`, `.sketchy`, buttons |
+| `--wd-lift` / `--wd-press` | `-1px` / `2px` | how far a pressable item moves on hover / press |
+| `--wd-mark` / `--wd-heading-mark` / `--wd-field-mark` | `0.5em` / `0.35em` / `0.95em` | how high the accent swash reaches (`.mark-under`, prose headings and title fields, a focused field) |
+| `--wd-focus-style` | `dashed` | the focus outline's line (its colour is `primary`) |
+| `--wd-grid-dot` / `--wd-spine-hole` | `ink-faint` | the board's dot grid and the sidebar's spine holes (`transparent` hides them) |
+| `color-scheme` | `light` | the browser's own controls |
+
+The code knows two things per theme (`THEMES` in `src/stores/theme.ts`): whether it is dark (the native window
+follows) and whether it is a **sketch** theme. In a clean theme rough.js draws the same doodles as one exact stroke
+at ¾ of the width (`components/sketch/rough.tsx`). Drawings keep their own sloppiness: it belongs to the drawing,
+and exports always use paper.
+
+| Theme | After | Page | Type (hand / body / mono) | Shape | Depth |
+|---|---|---|---|---|---|
+| **Paper** (Light) | — | cream paper, one ink | Patrick Hand / Nunito / JetBrains Mono | wobbly sketch shapes | hard 3px ink shadows |
+| **Night** (Dark) | — | the notebook on dark paper | same | same | near-black hard shadows |
+| **Indigo** | Stripe (`stripe` in design-md-library) | white cards on `#f6f9fc`, navy ink, one indigo (`#4f46e5`) | Inter (titles 300) / Inter / JetBrains Mono, scale 0.82 | 8px cards, pill buttons, 4px swashes, round avatars | soft blue-grey blur, a lift on hover |
+| **Blueprint** | IBM Carbon (`ibm`) | white tiles on `#f4f4f4`, `#161616` ink, one blue (`#0f62fe`) | IBM Plex Sans / Plex Sans / Plex Mono, scale 0.82, tracking 0.16px | square everywhere (avatars and dots too) | none; hover draws a 1px darker rule |
+| **Nocturne** | the Dracula colour scheme (MIT; not in the library) | `#282a36` slate, `#f8f8f2` ink, purple actions | JetBrains Mono / Inter / JetBrains Mono, scale 0.75 | 6px corners | soft dark shadows |
+| **Whiteboard** | Miro (`miro`) | a light board with its dot grid, white cards, sticky-note pastels, near-black pill buttons, canary yellow for "this one" | Be Vietnam Pro (titles 500), scale 0.82 | 12px cards, pill buttons, round avatars | soft shadows |
+
+All clean themes use 1px strokes, a solid focus outline, no swash on focused fields or (Indigo, Blueprint) headings,
+and hide the spine holes; only Whiteboard keeps the dot grid. They are inspired by those systems, not copies: their
+own names, a generic indigo instead of Stripe's, no logos or brand gradients, free fonts in place of Sohne and
+Roobert. Every family is bundled through `@fontsource/*` with its Vietnamese subset (CSP `font-src 'self' data:`);
+Chinese falls back to the system's SC font as in paper. Light and Dark are still what System switches between.
+
+Each theme passes `check-contrast.mjs` (text ≥ 4.5:1, the focus outline ≥ 3:1). The Don'ts below are the sketch
+style's; a clean theme follows its source's instead — Indigo: one filled indigo button per screen, never indigo body
+text; Blueprint: no rounded corners, no shadows, one blue; Whiteboard: yellow only for "this one" and the app name,
+never on buttons.
+
 ## Do's and Don'ts
 
 Do
@@ -601,8 +669,10 @@ Do
 
 Don't
 
-- No gradients (the board's dot grid `radial-gradient` is the one sanctioned exception), no blurred shadows.
-- No uniform app-style rounded corners; no pill buttons.
+- No gradients (the board's dot grid `radial-gradient` is the one sanctioned exception), no blurred shadows (a clean
+  theme's soft shadows live only in its `themes.css` block, never in a component).
+- No uniform app-style rounded corners; no pill buttons (paper and night; a clean theme sets its radii in
+  `themes.css`).
 - No rotated text; the only rotation is the dragged card's 2° tilt.
 - No handwriting font for paragraphs or long text.
 - No emoji as icons; icons are rough.js strokes at the border's stroke width. (A project's icon is the user's own
@@ -631,9 +701,11 @@ Targets: interactive controls are at least 32×32px (icon buttons) / 36px tall (
    `scripts/tokens.py` (`--format css --prefix wd` and `--format tailwind`) and rewrites
    `app/ui/src/styles/tokens.generated.css` / `tokens.generated.cjs`. Both are checked in because the skill is not part
    of the repo. `pnpm --dir app/ui lint` re-checks contrast and the design rules.
-2. A theme is a block of `--wd-color-*` values under `[data-theme="<name>"]` in `src/styles/themes.css` (night is
-   the example); no component changes. `check-contrast.mjs` picks it up on its own. Offering it to users also needs
-   an entry in `src/stores/theme.ts` and `public/theme-boot.js`.
+2. A theme is a block of variable values under `[data-theme="<name>"]` in `src/styles/themes.css` (night changes
+   colours only; Indigo … Whiteboard show the style variables, see Themes); no component changes.
+   `check-contrast.mjs` picks it up on its own. Offering it to users also needs an entry in `THEMES` / `THEME_PREFS`
+   in `src/stores/theme.ts`, the same name in `public/theme-boot.js`, its name in the strings, and its fonts imported in
+   `src/main.tsx`.
 3. New component: compose existing tokens; if a new role is needed add it here first with its contrast pair.
 4. New module (Notes …): add an entry to `src/modules/index.ts`; reuse `components/editor`, the states, the
    panel and dialogs. Long text uses the `prose` style.

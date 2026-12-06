@@ -949,6 +949,35 @@ show only under Everyone, and the view says how many it hid. The author named in
 signed-in name (or empty on the local profile); someone else's name is written next to the event. **Copy report**
 writes Markdown for a daily or weekly report. Measured: 90 ms for 3000 active tasks (release build), so no index.
 
+## After 1.6.0: themes in other styles
+
+**D126 — A theme is a whole style, not only a palette.** Asked by the user: themes "that are the styles of the
+design-md-library", like Stripe, IBM Carbon, Dracula and a whiteboard, under other names. Recolouring the notebook
+would not have looked like any of them (Carbon is square and flat, Stripe soft and light), so the parts of the style
+that were fixed became theme variables: four new colour roles (`line` for frame strokes, `primary` / `on-primary`
+for the primary button, an "on" switch and the focus outline, `accent` for "this one" — the selected item and the
+focus swash — which `highlight-yellow` used to double as), the three font roles with a size scale for the handwriting
+role and a title weight, stroke widths, the three shadows, the hover / press offsets, the swash heights, the focus
+line style, the dot grid and the spine holes (DESIGN.md → Themes). Paper and night keep their values and render pixel
+for pixel as before. The generated paper block now matches every `[data-theme]` instead of `[data-theme='paper']`
+(D53), so a theme nested inside another starts from paper, not from the outer theme; theme blocks list only what
+differs. rough.js doodles follow too: a clean theme gets them as one exact stroke at ¾ width (same seeds, cached
+per style), because a wobbly icon in a square Carbon frame reads as a mistake. The four themes, one variant each
+(the user's choice; System still switches between paper and night): **Indigo** (Stripe), **Blueprint** (Carbon),
+**Nocturne** (Dracula, which the library doesn't have; the scheme is MIT) and **Whiteboard** (Miro, the user's pick
+for "Vertical Whiteboard Timeline", which the library doesn't have either). Names chosen by the user and not
+translated, like Paper's look itself. They are inspired by, not copies of, the brands: their own names, no logos or
+brand gradients, a generic indigo `#4f46e5` instead of Stripe's, free fonts for the proprietary ones (Inter for
+Sohne, Be Vietnam Pro for Roobert; IBM Plex is open), all bundled with their Vietnamese subsets. Where a source's rule
+and the app's differed, the app's needs won: Indigo's titles are light (300) but labels stay 400 for legibility at
+14px; Whiteboard's tags are 8px rounded, not pills, because the same `swash` shape frames code blocks.
+
+**D127 — What a theme does not change.** The stored choice keeps its key and its old values (`workdesk.theme`:
+`light` / `dark` / absent, D54) and adds the theme names, so nobody's choice changes on update; `theme-boot.js` maps
+the same names (a test runs it against the store for every choice). A drawing's sloppiness, fonts and exports stay
+the drawing's (exports always use paper, D108). Layout, spacing and behaviour are the same in every theme: a
+theme is variables only, so a component can't be "fixed for one theme" and a new component works in all six.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
