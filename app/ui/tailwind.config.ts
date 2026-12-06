@@ -29,6 +29,8 @@ export default {
       sketch: 'var(--wd-shadow)',
       'sketch-lift': 'var(--wd-shadow-lift)',
       'sketch-press': 'var(--wd-shadow-press)',
+      // What floats over the page: menus, popovers, panels, dialogs, toasts (DESIGN.md → Elevation).
+      float: 'var(--wd-shadow-float)',
     },
     // Typography is the generated `.wd-text-*` classes; no Tailwind size scale.
     fontSize: {},

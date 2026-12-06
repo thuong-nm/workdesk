@@ -71,7 +71,7 @@ export function Dialog({ title, onClose, children, footer, className, wide }: {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={cn('sketchy w-full rounded-sketch-2 bg-surface p-5 text-ink', wide ? 'max-w-prose' : 'max-w-dialog', className)}
+        className={cn('sketchy shadow-float w-full rounded-sketch-2 bg-surface p-5 text-ink', wide ? 'max-w-prose' : 'max-w-dialog', className)}
       >
         <div className="mb-3 flex items-start justify-between gap-3">
           <h2 id={titleId} className="wd-text-section-title">

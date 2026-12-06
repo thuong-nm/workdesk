@@ -92,7 +92,7 @@ export function Toolbar() {
     <div
       role="toolbar"
       aria-label={S.drawings.tools.toolbar}
-      className="sketchy absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-half rounded-sketch-2 bg-surface p-1"
+      className="sketchy shadow-float absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-half rounded-sketch-2 bg-surface p-1"
     >
       <button
         type="button"

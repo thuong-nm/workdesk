@@ -17,6 +17,28 @@ Entry format:
 
 ---
 
+## 2026-12-06 — Indigo's selected tool looked like a hovered one; Blueprint's menus had no depth (feat/style-themes)
+
+- **Symptom:** found by a review before 1.7.0. In Indigo the selected drawing tool, the current module in the
+  sidebar and the selected zoom / style buttons were a pale lavender (`accent` `#e6e4fd`) barely different from the
+  `surface-sunken` that hover paints (ΔE 11; Blueprint 16, Nocturne 22, paper 48). In Blueprint a context menu over a
+  white card was told apart only by a 1px grey line. The textareas' frame (`line`) was 1.3–1.7:1 on white in the
+  clean themes.
+- **Root cause:** `check-contrast.mjs` only checked *text* on `accent`, never `accent` against the backgrounds it
+  marks; `.sketchy` frames both what lies on the page and what floats over it, so a flat theme (`--wd-shadow: none`)
+  flattened menus and panels too; a textarea's only edge used the decorative `line` role.
+- **Fix:** stronger accents (Indigo `#c2bcf8`, Blueprint `#a6c8ff`, Nocturne `#5e4d8f`); a new colour role
+  `field-line` for textarea frames (= ink in paper); `shadow-float` / `--wd-shadow-float` on menus, popovers, the task
+  panel, dialogs, toasts and the drawing toolbars (= `--wd-shadow` except in Blueprint). `check-contrast.mjs` now
+  wants `accent` ΔE ≥ 30 from `canvas`, `surface`, `surface-sunken` and `field-line` ≥ 3:1. Blueprint's turned-off
+  shadows are `0 0 #0000` instead of `none`, because Tailwind writes `ring, ring, var(--tw-shadow)` and `…, none` is
+  an invalid value that would also drop a ring.
+- **Verified by:** `pnpm lint` (the old Indigo accent fails the new rule), 331 UI tests, headless screenshots of the
+  four themes (menu, panel, Updates composer, open drawing); paper and night are pixel-identical to main. Not checked
+  in the real Tauri webviews.
+- **Lesson:** when a colour is the *only* sign of a state, check it against its background, not just the text on it;
+  and keep "on the page" and "over the page" depth apart, so a flat theme can stay flat without flattening overlays.
+
 ## 2026-12-06 — Switches, the editor's textarea and the drawing swatches had no border (feat/style-themes)
 
 - **Symptom:** found while making themes. Settings → Board → Fields: a switch that is off showed only its round

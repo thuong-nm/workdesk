@@ -477,7 +477,7 @@ export function NotificationPanel({ feed, now, anchor }: { feed: Feed; now: numb
       ref={ref}
       role="dialog"
       aria-label={S.notifications.title}
-      className="notification-panel sketchy absolute left-0 top-full z-40 mt-2 flex flex-col rounded-sketch-3 bg-surface text-ink"
+      className="notification-panel sketchy shadow-float absolute left-0 top-full z-40 mt-2 flex flex-col rounded-sketch-3 bg-surface text-ink"
     >
       <div className="flex items-center justify-between gap-3 px-3 pt-3">
         <h2 className="wd-text-section-title">{S.notifications.title}</h2>

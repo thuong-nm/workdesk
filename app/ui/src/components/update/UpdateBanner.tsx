@@ -14,7 +14,7 @@ export function UpdateBanner() {
     <div
       role="dialog"
       aria-label={S.update.ready(info.version)}
-      className="sketchy slide-in-right fixed bottom-4 right-4 z-40 flex w-dialog max-w-full flex-col gap-2 rounded-sketch-4 bg-surface p-4 text-ink"
+      className="sketchy shadow-float slide-in-right fixed bottom-4 right-4 z-40 flex w-dialog max-w-full flex-col gap-2 rounded-sketch-4 bg-surface p-4 text-ink"
     >
       <div className="flex items-center gap-2">
         <Icon name="update" />

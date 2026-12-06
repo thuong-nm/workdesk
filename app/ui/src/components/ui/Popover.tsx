@@ -14,7 +14,7 @@ export function Popover({ onClose, children, className, label }: { onClose: () =
     return () => document.removeEventListener('mousedown', onDown);
   }, [onClose]);
   return (
-    <div ref={ref} role="dialog" aria-label={label} className={cn('sketchy absolute z-40 rounded-sketch-3 bg-surface p-3 text-ink', className)}>
+    <div ref={ref} role="dialog" aria-label={label} className={cn('sketchy shadow-float absolute z-40 rounded-sketch-3 bg-surface p-3 text-ink', className)}>
       {children}
     </div>
   );

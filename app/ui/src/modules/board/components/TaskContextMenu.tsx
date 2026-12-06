@@ -10,8 +10,8 @@ import { Icon, type IconName } from '@/components/sketch/Icon';
 import { columnsOf, homeColumnId, useBoard, type TaskMenu } from '../store';
 import { ProjectBadge } from './ProjectBadge';
 
-const MENU = 'sketchy fixed z-50 flex w-64 flex-col rounded-sketch-3 bg-surface p-1 text-ink';
-const SUBMENU = 'sketchy absolute top-0 z-50 flex max-h-72 w-64 flex-col overflow-y-auto rounded-sketch-3 bg-surface p-1 text-ink';
+const MENU = 'sketchy shadow-float fixed z-50 flex w-64 flex-col rounded-sketch-3 bg-surface p-1 text-ink';
+const SUBMENU = 'sketchy shadow-float absolute top-0 z-50 flex max-h-72 w-64 flex-col overflow-y-auto rounded-sketch-3 bg-surface p-1 text-ink';
 const ITEM =
   'wd-text-body flex w-full items-center gap-2 rounded-sketch-1 px-2 py-1h text-left text-ink hover:bg-surface-sunken focus:bg-surface-sunken disabled:text-ink-muted';
 /** Keeps the menu this far from the window's edges (px). */

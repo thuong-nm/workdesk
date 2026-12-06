@@ -32,6 +32,8 @@
   --wd-shadow: 3px 3px 0 0 var(--wd-color-shadow);
   --wd-shadow-lift: 4px 4px 0 0 var(--wd-color-shadow);
   --wd-shadow-press: 1px 1px 0 0 var(--wd-color-shadow);
+  /* What floats over the page (menus, popovers, panels, dialogs, toasts): the same depth, unless the theme is flat. */
+  --wd-shadow-float: var(--wd-shadow);
   --wd-lift: -1px;
   --wd-press: 2px;
   /* Highlighter swashes: how high they reach behind the text (`.mark-under`, prose headings, a focused field). */
@@ -57,6 +59,7 @@
   --wd-color-on-ink: #23201c;
   --wd-color-on-highlight: #ece5d8;
   --wd-color-line: #ece5d8;
+  --wd-color-field-line: #ece5d8;
   --wd-color-primary: #ece5d8;
   --wd-color-on-primary: #23201c;
   --wd-color-accent: #7a5a0a;
@@ -107,9 +110,10 @@
   --wd-color-on-ink: #ffffff;
   --wd-color-on-highlight: #10243e;
   --wd-color-line: #d8dfe9;
+  --wd-color-field-line: #7d8ba1;
   --wd-color-primary: #4f46e5;
   --wd-color-on-primary: #ffffff;
-  --wd-color-accent: #e6e4fd;
+  --wd-color-accent: #c2bcf8;
   --wd-color-highlight-yellow: #fbe5a0;
   --wd-color-highlight-blue: #cfe2ff;
   --wd-color-highlight-green: #c6eed6;
@@ -169,9 +173,10 @@
   --wd-color-on-ink: #ffffff;
   --wd-color-on-highlight: #161616;
   --wd-color-line: #c6c6c6;
+  --wd-color-field-line: #8a8a8a;
   --wd-color-primary: #0f62fe;
   --wd-color-on-primary: #ffffff;
-  --wd-color-accent: #d0e2ff;
+  --wd-color-accent: #a6c8ff;
   --wd-color-highlight-yellow: #fddc69;
   --wd-color-highlight-blue: #d0e2ff;
   --wd-color-highlight-green: #a7f0ba;
@@ -207,9 +212,12 @@
   --wd-radius-sheet: 0px;
   --wd-border: 1px;
   --wd-border-thin: 1px;
-  --wd-shadow: none;
+  /* Flat tiles: "no shadow" is a transparent one, not `none`, because Tailwind joins it with its ring shadows. */
+  --wd-shadow: 0 0 #0000;
   --wd-shadow-lift: 0 0 0 1px #8d8d8d;
-  --wd-shadow-press: none;
+  --wd-shadow-press: 0 0 #0000;
+  /* Only what floats over the page has depth. */
+  --wd-shadow-float: 0 2px 6px #0000004d;
   --wd-lift: 0px;
   --wd-press: 0px;
   --wd-mark: 0em;
@@ -233,9 +241,10 @@
   --wd-color-on-ink: #21222c;
   --wd-color-on-highlight: #f8f8f2;
   --wd-color-line: #4d5066;
+  --wd-color-field-line: #7b88b3;
   --wd-color-primary: #bd93f9;
   --wd-color-on-primary: #21222c;
-  --wd-color-accent: #4b3f6e;
+  --wd-color-accent: #5e4d8f;
   --wd-color-highlight-yellow: #66642a;
   --wd-color-highlight-blue: #1f5a6b;
   --wd-color-highlight-green: #22613a;
@@ -296,6 +305,7 @@
   --wd-color-on-ink: #ffffff;
   --wd-color-on-highlight: #1c1c1e;
   --wd-color-line: #d9dce3;
+  --wd-color-field-line: #878b99;
   --wd-color-primary: #1c1c1e;
   --wd-color-on-primary: #ffffff;
   --wd-color-accent: #ffe680;

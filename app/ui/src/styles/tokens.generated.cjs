@@ -11,6 +11,7 @@ module.exports = { theme: { extend: {
     "on-ink": "#fbf7ee",
     "on-highlight": "#26221f",
     "line": "#26221f",
+    "field-line": "#26221f",
     "primary": "#26221f",
     "on-primary": "#fbf7ee",
     "accent": "#ffe27a",

@@ -120,7 +120,7 @@ export function PropertiesPanel() {
   return (
     <aside
       aria-label={P.panel}
-      className="sketchy absolute left-3 top-16 z-10 flex w-48 flex-col gap-3 overflow-y-auto rounded-sketch-2 bg-surface p-3 text-ink"
+      className="sketchy shadow-float absolute left-3 top-16 z-10 flex w-48 flex-col gap-3 overflow-y-auto rounded-sketch-2 bg-surface p-3 text-ink"
       // Clear of the tool bar above and the zoom bar below.
       style={{ maxHeight: 'calc(100% - 9rem)' }}
     >

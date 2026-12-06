@@ -43,7 +43,7 @@ function UpdateText({ value, onChange, focusOnMount, ...rest }: UpdateTextProps)
       rows={2}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="wd-text-body block min-h-16 w-full resize-none rounded-sketch-2 border border-line bg-surface px-3 py-2 text-ink focus:shadow-sketch"
+      className="wd-text-body block min-h-16 w-full resize-none rounded-sketch-2 border border-field-line bg-surface px-3 py-2 text-ink focus:shadow-sketch"
       spellCheck
       {...rest}
     />

@@ -34,7 +34,7 @@ const header = (c) => `${c} GENERATED from DESIGN.md by scripts/tokens.mjs (desi
 
 /** The first family of a stack names its role variable. */
 const FAMILY_ROLES = { 'Patrick Hand': 'hand', Nunito: 'body', 'JetBrains Mono': 'mono' };
-/** Styles whose weight a theme may lighten (Indigo and Blueprint set their titles in a light weight). */
+/** Styles whose weight a theme may change (Indigo sets its titles in a light weight, Whiteboard in a medium one). */
 const TITLES = new Set(['module-title', 'section-title', 'column-title', 'prose-h1', 'prose-h2', 'prose-h3']);
 
 const css = run('--format', 'css', '--prefix', 'wd');

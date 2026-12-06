@@ -152,7 +152,7 @@ export function TaskDetailPanel() {
       aria-label={S.task.details}
       data-leaving={isLeaving || undefined}
       className={cn(
-        'sketchy absolute bottom-0 right-0 top-0 z-30 flex w-panel max-w-full flex-col rounded-sheet bg-surface text-ink',
+        'sketchy shadow-float absolute bottom-0 right-0 top-0 z-30 flex w-panel max-w-full flex-col rounded-sheet bg-surface text-ink',
         isLeaving ? 'slide-out-right pointer-events-none' : 'slide-in-right',
       )}
     >

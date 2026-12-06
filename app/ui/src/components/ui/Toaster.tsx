@@ -17,7 +17,7 @@ export function Toaster() {
         <div
           key={t.id}
           role={t.variant === 'error' ? 'alert' : 'status'}
-          className={cn('sketchy slide-in-right pointer-events-auto flex items-start gap-3 bg-surface p-3', i % 2 ? 'rounded-sketch-2' : 'rounded-sketch-1')}
+          className={cn('sketchy shadow-float slide-in-right pointer-events-auto flex items-start gap-3 bg-surface p-3', i % 2 ? 'rounded-sketch-2' : 'rounded-sketch-1')}
         >
           {t.variant === 'error' && <StatusDot color="red" className="mt-1h" />}
           <div className="min-w-0 flex-1">

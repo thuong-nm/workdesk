@@ -19,6 +19,7 @@ colors:
   on-ink: "#fbf7ee"            # text on an ink fill
   on-highlight: "#26221f"      # text on any highlighter swash (always ink in paper)
   line: "#26221f"              # frame strokes: cards, buttons, panels, dialogs, menus, the spine edge (= ink in paper)
+  field-line: "#26221f"        # the frame of a box you type in (textareas): >= 3:1 on canvas and surface (= ink in paper)
   primary: "#26221f"           # primary button fill, a switch that is on, the focus outline (= ink in paper)
   on-primary: "#fbf7ee"        # text on a primary fill (= on-ink in paper)
   accent: "#ffe27a"            # "this one": selected nav item / tab / chip, focused field, prose headings, selection
@@ -198,6 +199,7 @@ All values are paper-theme values. In code they exist only as CSS variables `--w
 | `on-ink` | `#fbf7ee` | text/icons on an ink fill | — |
 | `on-highlight` | `#26221f` | text on a highlighter swash (always ink in paper) | — |
 | `line` | `#26221f` | frame strokes: cards, buttons, panels, dialogs, menus, chips, avatars, the spine edge (= ink in paper) | text |
+| `field-line` | `#26221f` | the frame of a box you type in (the editor's and the Updates composer's textareas); ≥ 3:1 on `canvas` and `surface`, because it is the box's only edge (= ink in paper) | decoration |
 | `primary` / `on-primary` | `#26221f` / `#fbf7ee` | primary-button fill and its label, a switch that is on, the focus outline (= ink / on-ink in paper) | text on paper |
 | `accent` | `#ffe27a` | "this one": the selected nav item, tab, chip or tool, a focused field, prose headings, `.mark-under`, text selection (= highlight-yellow in paper) | a palette role (columns, types keep `highlight-yellow`) |
 | `highlight-yellow` | `#ffe27a` | Waiting confirm, role `yellow` | backgrounds of whole regions; "selected" (that is `accent`) |
@@ -280,7 +282,9 @@ Minimum for every text/background pair is 4.5:1. Values from the generated token
 
 Card washes (`tint-*`) carry the card's title in `ink` (≥ 12.6) and its source in `ink-muted` (≥ 4.72); the
 script checks both for every wash. The focus outline (`primary`) is checked as a non-text pair (≥ 3:1) on `canvas`,
-`surface` and `surface-sunken`.
+`surface` and `surface-sunken`, and a textarea's frame (`field-line`) on `canvas` and `surface`. `accent` is often the
+only sign of the selected item (a nav item, a drawing tool), and hover paints `surface-sunken`; so the script also
+wants `accent` to differ from `canvas`, `surface` and `surface-sunken` by ΔE (CIE76) ≥ 30 (paper: 48–52).
 
 Consequences: placeholders use `ink-muted` (not `ink-faint`, which the brief suggested but measures 2.53:1);
 `status-red` is a stroke/dot colour only and red text uses `danger`.
@@ -300,7 +304,7 @@ computer). Values live in `src/styles/themes.css` under `[data-theme='night']`; 
 | `ink-muted` | `#aaa194` | |
 | `ink-faint` | `#5c554c` | dot grid, spine holes, Pending dot |
 | `on-ink` | `#23201c` | the primary button is a cream fill with dark text |
-| `line` / `primary` / `on-primary` / `accent` | `#ece5d8` / `#ece5d8` / `#23201c` / `#7a5a0a` | = ink, ink, on-ink and the deep yellow |
+| `line` / `field-line` / `primary` / `on-primary` / `accent` | `#ece5d8` / `#ece5d8` / `#ece5d8` / `#23201c` / `#7a5a0a` | = ink, ink, ink, on-ink and the deep yellow |
 | `on-highlight` | `#ece5d8` | = ink: highlighters are deep tones, text on them stays light |
 | `highlight-yellow / blue / green / pink / orange / pencil / red` | `#7a5a0a` `#2d5079` `#31603a` `#763a50` `#76491b` `#4a443c` `#7a352c` | deep highlighter tones |
 | `tint-yellow / blue / green / pink / orange / red` | `#42361e` `#2e353e` `#303a2b` `#442f32` `#443322` `#462d27` | card washes: 30 % of the deep highlighter on night `surface` (26 % for yellow), the most that keeps `ink-muted` ≥ 4.5:1 |
@@ -390,6 +394,7 @@ Paper has no blur. Three shadow levels, all `ink` (`shadow` token), offset down-
 | `shadow-sketch` | `3px 3px 0 shadow` | cards, buttons, panel, dialogs, toasts at rest |
 | `shadow-sketch-lift` | `4px 4px 0 shadow` | hover (with `translate(-1px,-1px)` … card lifts 1px) |
 | `shadow-sketch-press` | `1px 1px 0 shadow` | active/pressed (element moves 2px down-right) |
+| `shadow-float` | = `shadow-sketch` | what floats over the page: menus, popovers, the task panel, dialogs, toasts, the drawing toolbars (a flat theme still gives these depth) |
 | `shadow-none` | — | flat items (sidebar, columns, inputs) |
 
 Surface ladder: `canvas` (board) → `surface-sunken` (column, spine) → `surface` (cards, panel, dialogs).
@@ -445,7 +450,8 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   Disabled: `ink-muted` label, no shadow, `cursor-not-allowed`.
 - **Inputs** — no box: a 1.5px `ink-muted` underline like a ruled line. Focus: underline becomes 2px `ink` and a
   `highlight-yellow` swash appears behind the lower half of the text. Placeholder `ink-muted`. Selects share the
-  look with a hand-drawn chevron. Textareas (editor) get a full sketch border because they are multi-line.
+  look with a hand-drawn chevron. Textareas (editor) get a full sketch border in `field-line` because they are
+  multi-line.
 - **Type badge** — `badge` text on a `highlight-<role>` swash.
 - **Avatar** — `blob` circle, 1.5px ink outline, `surface` fill, initials (`initials`). Initials use the first
   letter of the first and last word ("Đặng Thuỳ Trâm" → "ĐT").
@@ -622,6 +628,7 @@ Variables a theme may set:
 | `--wd-tracking` | `normal` | letter-spacing of the page |
 | `--wd-border` / `--wd-border-thin` | `2px` / `1.5px` | Tailwind `border` / `border-thin`, `.sketchy`, buttons, field lines |
 | `--wd-shadow` / `-lift` / `-press` | `3px 3px 0` / `4px 4px 0` / `1px 1px 0` in `shadow` | `shadow-sketch*`, `.sketchy`, buttons |
+| `--wd-shadow-float` | `= --wd-shadow` | `shadow-float`: menus, popovers, panels, dialogs, toasts (Blueprint: a soft shadow, its tiles stay flat) |
 | `--wd-lift` / `--wd-press` | `-1px` / `2px` | how far a pressable item moves on hover / press |
 | `--wd-mark` / `--wd-heading-mark` / `--wd-field-mark` | `0.5em` / `0.35em` / `0.95em` | how high the accent swash reaches (`.mark-under`, prose headings and title fields, a focused field) |
 | `--wd-focus-style` | `dashed` | the focus outline's line (its colour is `primary`) |
@@ -638,7 +645,7 @@ and exports always use paper.
 | **Paper** (Light) | — | cream paper, one ink | Patrick Hand / Nunito / JetBrains Mono | wobbly sketch shapes | hard 3px ink shadows |
 | **Night** (Dark) | — | the notebook on dark paper | same | same | near-black hard shadows |
 | **Indigo** | Stripe (`stripe` in design-md-library) | white cards on `#f6f9fc`, navy ink, one indigo (`#4f46e5`) | Inter (titles 300) / Inter / JetBrains Mono, scale 0.82 | 8px cards, pill buttons, 4px swashes, round avatars | soft blue-grey blur, a lift on hover |
-| **Blueprint** | IBM Carbon (`ibm`) | white tiles on `#f4f4f4`, `#161616` ink, one blue (`#0f62fe`) | IBM Plex Sans / Plex Sans / Plex Mono, scale 0.82, tracking 0.16px | square everywhere (avatars and dots too) | none; hover draws a 1px darker rule |
+| **Blueprint** | IBM Carbon (`ibm`) | white tiles on `#f4f4f4`, `#161616` ink, one blue (`#0f62fe`) | IBM Plex Sans / Plex Sans / Plex Mono, scale 0.82, tracking 0.16px | square everywhere (avatars and dots too) | flat tiles (hover draws a 1px darker rule); only what floats has a soft shadow |
 | **Nocturne** | the Dracula colour scheme (MIT; not in the library) | `#282a36` slate, `#f8f8f2` ink, purple actions | JetBrains Mono / Inter / JetBrains Mono, scale 0.75 | 6px corners | soft dark shadows |
 | **Whiteboard** | Miro (`miro`) | a light board with its dot grid, white cards, sticky-note pastels, near-black pill buttons, canary yellow for "this one" | Be Vietnam Pro (titles 500), scale 0.82 | 12px cards, pill buttons, round avatars | soft shadows |
 
@@ -648,9 +655,11 @@ own names, a generic indigo instead of Stripe's, no logos or brand gradients, fr
 Roobert. Every family is bundled through `@fontsource/*` with its Vietnamese subset (CSP `font-src 'self' data:`);
 Chinese falls back to the system's SC font as in paper. Light and Dark are still what System switches between.
 
-Each theme passes `check-contrast.mjs` (text ≥ 4.5:1, the focus outline ≥ 3:1). The Don'ts below are the sketch
+Each theme passes `check-contrast.mjs` (text ≥ 4.5:1, the focus outline and textarea frames ≥ 3:1, `accent` ΔE ≥ 30
+from the backgrounds). A shadow a theme turns off is `0 0 #0000`, never `none`: Tailwind joins the value with its
+ring shadows, and `…, none` is invalid, which would drop a ring too. The Don'ts below are the sketch
 style's; a clean theme follows its source's instead — Indigo: one filled indigo button per screen, never indigo body
-text; Blueprint: no rounded corners, no shadows, one blue; Whiteboard: yellow only for "this one" and the app name,
+text; Blueprint: no rounded corners, no shadows on what lies on the page, one blue; Whiteboard: yellow only for "this one" and the app name,
 never on buttons.
 
 ## Do's and Don'ts

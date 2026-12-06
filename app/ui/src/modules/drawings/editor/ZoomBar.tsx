@@ -16,7 +16,7 @@ export function ZoomBar() {
   const pct = Math.round(zoom * 100);
   return (
     <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
-      <div className="sketchy flex items-center gap-half rounded-sketch-1 bg-surface p-1">
+      <div className="sketchy shadow-float flex items-center gap-half rounded-sketch-1 bg-surface p-1">
         <button type="button" className="btn-quiet" aria-label={S.drawings.zoomOut} title={`${S.drawings.zoomOut} — Ctrl -`} onClick={() => zoomBy(0.8)}>
           <Icon name="minus" className="size-4" />
         </button>
@@ -42,7 +42,7 @@ export function ZoomBar() {
           <Icon name="fit" className="size-4" />
         </button>
       </div>
-      <div className="sketchy flex items-center gap-half rounded-sketch-3 bg-surface p-1">
+      <div className="sketchy shadow-float flex items-center gap-half rounded-sketch-3 bg-surface p-1">
         <button type="button" className="btn-quiet" disabled={!canUndo} aria-label={S.drawings.undo} title={`${S.drawings.undo} — Ctrl Z`} onClick={() => st().undo()}>
           <Icon name="undo" className="size-4" />
         </button>
