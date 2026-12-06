@@ -17,6 +17,22 @@ Entry format:
 
 ---
 
+## 2026-12-06 — Switches, the editor's textarea and the drawing swatches had no border (feat/style-themes)
+
+- **Symptom:** found while making themes. Settings → Board → Fields: a switch that is off showed only its round
+  knob, no track; the description / note textarea had no sketch frame (only the dashed focus outline); the
+  Drawings colour swatches had none either (a pale swatch vanished on the panel).
+- **Root cause:** they used `border-2`. `tailwind.config.ts` replaces `borderWidth` with `0`, `DEFAULT` (2px) and
+  `thin`, so Tailwind generated no `.border-2` class and dropped it without a warning; preflight's `border-width: 0`
+  won. The code read right, so nobody noticed since the first UI commit.
+- **Fix:** `border-2` → `border` in `MarkdownEditor.tsx` (both variants, so the page textarea still lines up with the
+  rendered text), `Switch.tsx` and `PropertiesPanel.tsx`; `check-design.mjs` now rejects `border-<n>` /
+  `border-x-<n>` … (`border-width` rule).
+- **Verified by:** headless screenshots of Settings → Board and an open description editor in paper and night (the
+  track and the frame are back); the new lint rule flags all five old uses and passes after the fix.
+- **Lesson:** with a replaced Tailwind theme, a utility outside the theme is silently dropped — keep the design lint's
+  list of allowed sizes in step with every replaced key.
+
 ## 2026-12-04 — What an AI app did through MCP was signed "Claude" again (merge of main into feat/task-details)
 
 - **Symptom:** found while merging. `feat/task-details` credits MCP writes through the store's author, set to

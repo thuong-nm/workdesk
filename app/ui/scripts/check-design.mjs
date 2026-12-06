@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Design-system lint (DESIGN.md → Do's and Don'ts). Fails on, in src/ (tests excluded):
 //  - raw colours (hex / rgb() / hsl() literals) outside the token/theme files
+//  - Tailwind border widths the theme doesn't have (`border-2` …), which Tailwind drops without a word
 //  - Tailwind arbitrary values (`bg-[#…]`, `p-[13px]`, `rounded-[…]` …) — use tokens or a CSS class
 //  - Tailwind default palette / radius / size / weight names (the theme only contains DESIGN.md tokens)
 //  - gradients (except the board's dot grid, marked `design-lint-allow: dot-grid`), blur, blurred shadows
@@ -37,6 +38,8 @@ const RULES = [
   },
   { id: 'radius', re: new RegExp(`${B}rounded(?:-[trblse]{1,2})?(?:-(?:xs|sm|md|lg|xl|2xl|3xl|full))?${E}(?!-)`, 'g'), msg: 'radius — use rounded-sketch-1..4 | swash | blob | none' },
   { id: 'radius-css', re: /border-radius:\s*\d/g, msg: 'px border-radius in CSS — use var(--wd-radius-*)' },
+  // The theme has only `border` (2px), `border-thin` (1.5px) and `border-0`; Tailwind silently drops `border-2` etc.
+  { id: 'border-width', re: new RegExp(`${B}border(?:-[trblxyse])?-(?:[1-9]\\d*|px)${E}`, 'g'), msg: 'border width — use border | border-thin | border-0' },
   { id: 'text-size', re: new RegExp(`${B}text-(?:xs|sm|base|lg|xl|[2-9]xl)${E}`, 'g'), msg: 'Tailwind text size — use a wd-text-* style' },
   { id: 'weight', re: new RegExp(`${B}font-(?:thin|extralight|light|medium|bold|extrabold|black)${E}`, 'g'), msg: 'font weight — only 400 / 600' },
   { id: 'weight-css', re: /font-weight:\s*(?:[1-357-9]00|bold|bolder|lighter)\b/g, msg: 'font weight — only 400 / 600' },

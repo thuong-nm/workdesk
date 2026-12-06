@@ -181,7 +181,7 @@ export function MarkdownEditor({ value, onSave, onChange, onBlur, label, placeho
           }}
           onKeyDown={onAreaKey}
           className={cn(
-            'block w-full resize-none border-2 border-line bg-surface text-ink focus:shadow-sketch',
+            'block w-full resize-none border border-line bg-surface text-ink focus:shadow-sketch',
             page ? 'wd-text-prose min-h-48 rounded-swash px-4 py-3' : 'wd-text-body min-h-24 rounded-sketch-2 p-3',
           )}
           spellCheck
@@ -214,7 +214,7 @@ export function MarkdownEditor({ value, onSave, onChange, onBlur, label, placeho
       }}
       className={cn(
         'cursor-text hover:bg-surface-sunken',
-        page ? 'min-h-48 rounded-swash border-2 border-transparent px-4 py-3' : 'min-h-12 rounded-sketch-1 px-2 py-1h',
+        page ? 'min-h-48 rounded-swash border border-transparent px-4 py-3' : 'min-h-12 rounded-sketch-1 px-2 py-1h',
         className,
       )}
     >

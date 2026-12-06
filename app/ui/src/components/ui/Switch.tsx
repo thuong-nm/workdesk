@@ -16,7 +16,7 @@ export function Switch({ checked, onChange, label, disabled }: {
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative inline-flex h-6 w-12 shrink-0 items-center rounded-sketch-2 border-2 border-ink transition-colors',
+        'relative inline-flex h-6 w-12 shrink-0 items-center rounded-sketch-2 border border-ink transition-colors',
         checked ? 'bg-highlight-green' : 'bg-surface',
       )}
     >

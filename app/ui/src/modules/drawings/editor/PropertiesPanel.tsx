@@ -57,7 +57,7 @@ function Swatch({ on, label, className, onClick }: { on: boolean; label: string;
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={cn('size-6 rounded-blob border-2 border-ink', className, on && 'ring-2 ring-ink ring-offset-2 ring-offset-surface')}
+      className={cn('size-6 rounded-blob border border-ink', className, on && 'ring-2 ring-ink ring-offset-2 ring-offset-surface')}
     />
   );
 }
@@ -139,7 +139,7 @@ export function PropertiesPanel() {
             aria-label={P.none}
             title={P.none}
             onClick={() => set({ fill: 'none' })}
-            className={cn('flex size-6 items-center justify-center rounded-blob border-2 border-ink bg-surface', s.fill === 'none' && 'ring-2 ring-ink ring-offset-2 ring-offset-surface')}
+            className={cn('flex size-6 items-center justify-center rounded-blob border border-ink bg-surface', s.fill === 'none' && 'ring-2 ring-ink ring-offset-2 ring-offset-surface')}
           >
             <Icon name="close" className="size-4 text-ink-muted" />
           </button>
