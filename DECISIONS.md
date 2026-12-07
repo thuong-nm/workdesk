@@ -978,6 +978,17 @@ the same names (a test runs it against the store for every choice). A drawing's 
 the drawing's (exports always use paper, D108). Layout, spacing and behaviour are the same in every theme: a
 theme is variables only, so a component can't be "fixed for one theme" and a new component works in all six.
 
+## After 1.7.0: the drawing sheet
+
+**D128 — Strokes keep their points; typing and dragging inside a shape work as in Excalidraw.** Asked by the user
+("the drawing isn't accurate"). A freehand stroke stores the points it was drawn with (one decimal, at least a screen
+pixel apart), because perfect-freehand draws a thinned-out stroke differently; a stroke is a few KB instead of a few
+hundred bytes, and only one over 5 000 points or 100 KiB is simplified to fit D107's limits. A double-click, or the
+Text tool, inside a shape types that shape's label even when it is unfilled (Excalidraw's text container), and on an
+existing text edits it; elsewhere it starts a free text. A press inside the selection's frame drags the selection
+(Excalidraw's common bounding box); a click there clears it. An unfilled shape is still picked by its outline when it
+is not selected (D103).
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
