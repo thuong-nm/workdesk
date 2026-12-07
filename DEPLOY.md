@@ -514,3 +514,15 @@ built from `3ba9d8c`), the oldest kept release `20261203-092110` removed. Only `
 profile picture and an uploaded picture, task numbers, a task's source detail and who created or moved a task. The
 script's checks passed (`/`, `/privacy`, `/invite`, `/admin`, an asset and `/healthz` → `200`, a missing page →
 `404`), and `/privacy` serves the new text with `?v=7f5619a`. nginx was not touched.
+
+## Website update: the Microsoft Store link (2026-12-07, 10:15 UTC)
+
+`scripts/deploy-site.sh` from `~/projects/workdesk` on `main`: release `20261207-101543` (website `715f29d`; the
+previous one, `20261204-081012`, was built from `7f5619a`), the oldest kept release `20261204-021654` removed. Before
+it, read-only: the domain's DNS answer is the host the `thuongnm` alias reaches. Only `site/index.html` changed: the
+Windows download card has a "Get it from Microsoft Store" button
+(`https://apps.microsoft.com/detail/9NSDCH7394V6`, which answers `200` with the Work Desk page), and the fine print
+says the Store copy installs without the SmartScreen question, is updated by the Store and keeps its own data. The
+script's checks passed (`/`, `/privacy`, `/invite`, `/admin`, an asset and `/healthz` → `200`, a missing page →
+`404`), and `/` serves the button with `?v=715f29d`. nginx was not touched. Rollback: point `current` back at
+`releases/20261204-081012`.
