@@ -101,6 +101,24 @@ export function simplify<T extends readonly number[]>(pts: readonly T[], epsilon
 /** Rounds to one decimal (what is stored: D104 keeps records small). */
 export const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** The most a freehand stroke stores, well inside core's limits (20 000 points, 128 KiB of geometry: D107). */
+export const STROKE_MAX_POINTS = 5000;
+export const STROKE_MAX_BYTES = 100 * 1024;
+
+/**
+ * The points a freehand stroke stores: the ones it was drawn with. perfect-freehand's streamline and simulated
+ * pressure depend on how close together the points are, so a thinned-out stroke would be drawn differently from the
+ * one seen while drawing (its corners cut, its line thinner). Only a stroke too big to store is simplified, just
+ * enough to fit.
+ */
+export function strokeToStore(points: readonly (readonly number[])[]): number[][] {
+  let out = points.map((p) => [...p]);
+  for (let eps = 0.25; out.length > STROKE_MAX_POINTS || JSON.stringify(out).length > STROKE_MAX_BYTES; eps *= 2) {
+    out = simplify(points, eps).map((p) => [...p]);
+  }
+  return out;
+}
+
 export const snap = (n: number, grid: number) => Math.round(n / grid) * grid;
 
 /** The half-thickness of a stroke, for hit tests and bounds. */

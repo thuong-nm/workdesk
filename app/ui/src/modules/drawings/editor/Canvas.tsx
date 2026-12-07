@@ -6,8 +6,8 @@ import { cn } from '@/lib/cn';
 import { GRID, MAX_ZOOM, MIN_ZOOM, stacked, topKey, useEditor, type View } from '../editorStore';
 import { ElementView } from '../render';
 import { connectorPath } from '../routing';
-import { bindTarget, topHit } from '../hit';
-import { center, contains, elementBox, inflate, inside, pointsBox, rectUnion, round1, simplify, snap, spanRect } from '../geometry';
+import { bindTarget, textTarget, topHit } from '../hit';
+import { center, contains, elementBox, inflate, inside, pointsBox, rectUnion, round1, snap, spanRect, strokeToStore } from '../geometry';
 import { boxOf, bindingOf, newId, newSeed, pointsOf, type DrawingElement, type End, type Point, type Rect, type Side } from '../model';
 import { sidePoint } from '../shapes';
 import { copySelection, duplicateSelection, eraseSelection, nudge, paste, restack, selectAll, translated, withInnerConnectors } from '../actions';
@@ -21,7 +21,17 @@ const SIDES: Exclude<Side, 'auto'>[] = ['n', 'e', 's', 'w'];
 type Gesture =
   | { kind: 'pan'; sx: number; sy: number; view: View }
   | { kind: 'marquee'; start: Point; base: string[] }
-  | { kind: 'move'; start: Point; originals: DrawingElement[]; before: Map<string, DrawingElement | null>; moved: boolean; clickedId: string | null }
+  | {
+      kind: 'move';
+      start: Point;
+      originals: DrawingElement[];
+      before: Map<string, DrawingElement | null>;
+      moved: boolean;
+      /** A click (no drag) on one of several selected elements selects just it. */
+      clickedId: string | null;
+      /** Pressed inside the selection's frame but on none of its elements: a click clears the selection. */
+      clearOnClick?: boolean;
+    }
   | { kind: 'resize'; handle: Handle; original: DrawingElement; before: Map<string, DrawingElement | null> }
   | { kind: 'create'; start: Point; el: DrawingElement }
   | { kind: 'connector'; start: Point; el: DrawingElement }
@@ -29,6 +39,9 @@ type Gesture =
   | { kind: 'stroke'; el: DrawingElement; points: number[][] }
   | { kind: 'erase'; hits: Set<string>; last: Point }
   | { kind: 'text'; at: Point };
+
+/** A freehand point as it is stored: one decimal, the pressure in hundredths (0.5 when the device gives none). */
+const strokePoint = (p: Point, pressure: number): number[] => [round1(p.x), round1(p.y), Math.round((pressure || 0.5) * 100) / 100];
 
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
@@ -408,6 +421,14 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
         };
         return;
       }
+      // Inside the selection's frame, on none of its elements (an unfilled shape's inside), a drag moves the
+      // selection and a click clears it, as in Excalidraw.
+      if (!e.shiftKey && selectionBox && contains(inflate(selectionBox, 4 / st.view.zoom), p)) {
+        const chosen = st.selection.map((id) => st.elements[id]).filter((x): x is DrawingElement => !!x);
+        const originals = withInnerConnectors(chosen, st.elements);
+        gesture.current = { kind: 'move', start: p, originals, before: new Map(originals.map((o) => [o.id, o])), moved: false, clickedId: null, clearOnClick: true };
+        return;
+      }
       gesture.current = { kind: 'marquee', start: p, base: e.shiftKey ? st.selection : [] };
       if (!e.shiftKey) st.select([]);
       return;
@@ -431,9 +452,9 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
     }
     if (st.tool === 'pen' || st.tool === 'highlighter') {
       const simulated = e.pointerType !== 'pen';
-      const pressure = simulated ? 0.5 : e.pressure || 0.5;
-      const el = fresh('stroke', st.tool, { points: [[p.x, p.y, pressure]], simulated }, st.tool === 'highlighter' && st.current.fill === 'none' ? { style: { ...st.current, fill: 'yellow', seed: newSeed() } } : {});
-      gesture.current = { kind: 'stroke', el, points: [[p.x, p.y, pressure]] };
+      const first = strokePoint(p, simulated ? 0.5 : e.pressure);
+      const el = fresh('stroke', st.tool, { points: [first], simulated }, st.tool === 'highlighter' && st.current.fill === 'none' ? { style: { ...st.current, fill: 'yellow', seed: newSeed() } } : {});
+      gesture.current = { kind: 'stroke', el, points: [first] };
       setDraft(el);
       return;
     }
@@ -543,14 +564,21 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
         return;
       }
       case 'stroke': {
+        // Points are kept as they will be stored (rounded, at least a screen pixel apart), so the stroke seen while
+        // drawing is the one saved.
         const native = e.nativeEvent as PointerEvent;
         const events = native.getCoalescedEvents?.() ?? [native];
+        const gap = 1 / st.view.zoom;
+        let added = false;
         for (const ev of events.length ? events : [native]) {
-          const q = toWorld(ev.clientX, ev.clientY);
-          const pressure = g.el.geometry.simulated ? 0.5 : ev.pressure || 0.5;
-          g.points.push([q.x, q.y, pressure]);
+          const q = strokePoint(toWorld(ev.clientX, ev.clientY), g.el.geometry.simulated ? 0.5 : ev.pressure);
+          const last = g.points[g.points.length - 1];
+          if (Math.hypot(q[0] - last[0], q[1] - last[1]) < gap) continue;
+          g.points.push(q);
+          added = true;
         }
-        const el = { ...g.el, geometry: { ...g.el.geometry, points: g.points } };
+        if (!added) return;
+        const el = { ...g.el, geometry: { ...g.el.geometry, points: [...g.points] } };
         g.el = el;
         setDraft(el);
         return;
@@ -589,8 +617,8 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
         return;
       case 'move': {
         if (!g.moved) {
-          // A click on one of several selected elements selects just it.
-          if (g.clickedId && st.selection.length > 1) st.select([g.clickedId]);
+          if (g.clearOnClick) st.select([]);
+          else if (g.clickedId && st.selection.length > 1) st.select([g.clickedId]);
           st.cancelLive(g.before);
           return;
         }
@@ -633,9 +661,8 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
       }
       case 'stroke': {
         setDraft(null);
-        const eps = 0.6 / st.view.zoom;
-        const pts = simplify(g.points, eps).map(([x, y, pr]) => [round1(x), round1(y), Math.round(pr * 100) / 100]);
-        if (pts.length === 1) pts.push([pts[0][0] + 0.1, pts[0][1] + 0.1, pts[0][2]]);
+        const pts = strokeToStore(g.points);
+        if (pts.length === 1) pts.push([round1(pts[0][0] + 0.1), round1(pts[0][1] + 0.1), pts[0][2]]);
         st.commit([{ ...g.el, geometry: { ...g.el.geometry, points: pts } }]);
         return;
       }
@@ -644,9 +671,18 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
         if (g.hits.size) st.commit([], [...g.hits]);
         return;
       }
-      case 'text':
-        startText(g.at);
+      case 'text': {
+        // Inside a shape (or on a text) the Text tool types its label; elsewhere a new free text.
+        const target = textTarget(ordered, g.at, 6 / st.view.zoom, paths, false);
+        if (!target) {
+          startText(g.at);
+          return;
+        }
+        afterDrawing(); // changing the tool ends any text being typed: first
+        st.select([target.id]);
+        st.startEditing(target.id);
         return;
+      }
     }
   };
 
@@ -654,10 +690,10 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
     const st = useEditor.getState();
     if (st.tool !== 'select' || st.editingId) return;
     const p = toWorld(e.clientX, e.clientY);
-    const hit = topHit(ordered, p, 6 / st.view.zoom, paths);
-    if (hit && hit.kind !== 'stroke') {
-      st.select([hit.id]);
-      st.startEditing(hit.id);
+    const target = textTarget(ordered, p, 6 / st.view.zoom, paths, true);
+    if (target) {
+      st.select([target.id]);
+      st.startEditing(target.id);
       return;
     }
     startText(p);

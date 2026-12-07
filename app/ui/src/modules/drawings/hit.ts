@@ -64,6 +64,27 @@ export function topHit(
   return null;
 }
 
+/**
+ * What typing at `p` edits, a double-click or the Text tool: the text or shape under the pointer (and the connector,
+ * with `connectors`), else the topmost shape whose outline encloses `p`, filled or not, as Excalidraw does, so a label
+ * goes in the middle of an empty frame instead of a loose text on top of it. Null: a new free text.
+ */
+export function textTarget(
+  stacked: DrawingElement[],
+  p: Point,
+  tol: number,
+  paths: Map<string, Point[] | null>,
+  connectors: boolean,
+): DrawingElement | null {
+  const hit = topHit(stacked, p, tol, paths, (el) => el.kind === 'text' || el.kind === 'shape' || (connectors && el.kind === 'connector'));
+  if (hit) return hit;
+  for (let i = stacked.length - 1; i >= 0; i--) {
+    const el = stacked[i];
+    if (el.kind === 'shape' && insideOutline(shapeDef(el.shape).outline, boxOf(el), p)) return el;
+  }
+  return null;
+}
+
 /** The shape or text under `p` that a connector end could be bound to (its inside counts, filled or not). */
 export function bindTarget(stacked: DrawingElement[], p: Point, exclude: string | null): DrawingElement | null {
   for (let i = stacked.length - 1; i >= 0; i--) {

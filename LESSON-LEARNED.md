@@ -17,6 +17,40 @@ Entry format:
 
 ---
 
+## 2026-12-07 — A freehand stroke changed shape when the button was released (fix/drawings)
+
+- **Symptom:** reported by the user as "the drawing isn't accurate". A W drawn with the pen looked right while drawing,
+  then on release lost both bottoms of its V's and got thinner (headless Chrome, the input path overlaid in red):
+  165 drawn points were stored as 5.
+- **Root cause:** `Canvas.tsx` simplified the points on release (Ramer–Douglas–Peucker, 0.6 px), which keeps only the
+  corners of straight runs. perfect-freehand's streamline and simulated pressure depend on how close together the
+  points are: with a few far-apart points it cuts the corners and thins the line, so the saved stroke was not the one
+  drawn.
+- **Fix:** the points are kept as they will be stored while drawing (one decimal, at least a screen pixel apart) and
+  stored as they are (`geometry.ts` `strokeToStore`); only a stroke over 5 000 points or 100 KiB is simplified.
+  Strokes saved before keep their few points and still look as they did.
+- **Verified by:** the same run: 165 points stored, the saved W on the red path at 100 % and 150 % scaling; UI
+  typecheck and lint. New unit tests in `logic.test.ts`, not run (rule 3). Not tried with a real stylus or in the
+  desktop app's webview.
+- **Lesson:** a stroke renderer that smooths over its input (streamline, simulated pressure) must be given the same
+  points when it redraws a saved stroke as it had while drawing; thin the points before drawing, never after.
+
+## 2026-12-07 — Typing in an empty shape made a loose text; a selected empty shape couldn't be dragged by its inside (fix/drawings)
+
+- **Symptom:** a double-click inside an unfilled rectangle or diamond (or a click there with the Text tool) started a
+  free text at the pointer, left-aligned and not attached to the shape, instead of its label; pressing inside a
+  selected unfilled shape to drag it cleared the selection and drew a selection box.
+- **Root cause:** both went through `topHit`, which picks an unfilled shape by its outline only (right for a first
+  click, D103's Excalidraw behaviour), with nothing after it for "inside a shape" or "inside the selection".
+- **Fix:** `hit.ts` `textTarget`: the text or shape under the pointer, else the topmost shape whose outline encloses
+  it; the double-click and the Text tool use it. `Canvas.tsx`: a press inside the selection's frame on none of its
+  elements starts a move; a click there without a drag clears the selection, as before.
+- **Verified by:** headless Chrome runs: the label is the shape's text, centred; a free text still appears on empty
+  sheet; the rectangle moves by the drag; arrows, resize, undo/redo, eraser and highlighter unchanged. UI typecheck
+  and lint. Unit tests added for `textTarget`, not run (rule 3).
+- **Lesson:** when a hit test is made strict for one gesture (selecting by the outline), check every other gesture
+  that reuses it (typing, dragging) against the editor it copies.
+
 ## 2026-12-06 — Indigo's selected tool looked like a hovered one; Blueprint's menus had no depth (feat/style-themes)
 
 - **Symptom:** found by a review before 1.7.0. In Indigo the selected drawing tool, the current module in the

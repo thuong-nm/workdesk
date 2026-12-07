@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawingElement } from '@/lib/api';
 import { between, isValidKey, keysAfter, keysBefore } from './sortkey';
-import { distToSegment, simplify, spanRect, rectUnion } from './geometry';
+import { distToSegment, simplify, spanRect, rectUnion, strokeToStore, STROKE_MAX_POINTS, STROKE_MAX_BYTES } from './geometry';
 import { connectorPath, elbow, facingSide, midpoint, tidy } from './routing';
-import { bindTarget, hits, topHit } from './hit';
+import { bindTarget, hits, textTarget, topHit } from './hit';
 import { bindingOf, styleOf, DEFAULT_STYLE } from './model';
 import { layoutText } from './textLayout';
 import { resizeBox } from './editor/Canvas';
@@ -57,6 +57,18 @@ describe('geometry', () => {
     const kept = simplify(line, 0.5);
     expect(kept.length).toBe(3);
     expect(kept[1][0]).toBe(25);
+  });
+
+  it('stores a freehand stroke with the points it was drawn with, unless it is too big', () => {
+    // Straight runs: simplifying would leave the corners only, which perfect-freehand then draws with cut corners.
+    const w = Array.from({ length: 200 }, (_, i) => [i, i % 100 < 50 ? i % 50 : 50 - (i % 50), 0.5]);
+    expect(strokeToStore(w)).toEqual(w);
+    const long = Array.from({ length: STROKE_MAX_POINTS * 3 }, (_, i) => [1000000 + i / 3, 1000000 + Math.sin(i / 40) * 30, 0.5]);
+    const stored = strokeToStore(long);
+    expect(stored.length).toBeLessThanOrEqual(STROKE_MAX_POINTS);
+    expect(JSON.stringify(stored).length).toBeLessThanOrEqual(STROKE_MAX_BYTES);
+    expect(stored[0]).toEqual(long[0]);
+    expect(stored[stored.length - 1]).toEqual(long[long.length - 1]);
   });
 
   it('measures and boxes', () => {
@@ -136,6 +148,23 @@ describe('hit tests', () => {
     const stroke = el({ id: 's', kind: 'stroke', shape: 'pen', geometry: { points: [[0, 100, 0.5], [100, 100, 0.5]] } });
     expect(hits(stroke, { x: 50, y: 102 }, 2)).toBe(true);
     expect(hits(stroke, { x: 50, y: 120 }, 2)).toBe(false);
+  });
+
+  it('types in the shape around the pointer, filled or not, else on what is under it', () => {
+    const frame = el({ id: 'frame', geometry: { x: 0, y: 0, w: 200, h: 100 } });
+    const diamond = el({ id: 'diamond', shape: 'diamond', sortKey: 'W', geometry: { x: 300, y: 0, w: 200, h: 100 } });
+    const note = el({ id: 'note', kind: 'text', shape: '', sortKey: 'X', geometry: { x: 20, y: 20, w: 40, h: 20 }, text: 'hi' });
+    const stroke = el({ id: 's', kind: 'stroke', shape: 'pen', sortKey: 'Y', geometry: { points: [[100, 0, 0.5], [100, 100, 0.5]] } });
+    const arrow = el({ id: 'a', kind: 'connector', shape: '', sortKey: 'Z', geometry: { points: [[0, 150], [200, 150]] } });
+    const all = [frame, diamond, note, stroke, arrow];
+    const paths = new Map([['a', [{ x: 0, y: 150 }, { x: 200, y: 150 }]]]);
+    expect(textTarget(all, { x: 150, y: 50 }, 4, paths, true)?.id).toBe('frame');
+    expect(textTarget(all, { x: 100, y: 50 }, 4, paths, true)?.id).toBe('frame'); // under a stroke
+    expect(textTarget(all, { x: 30, y: 30 }, 4, paths, true)?.id).toBe('note');
+    expect(textTarget(all, { x: 400, y: 50 }, 4, paths, true)?.id).toBe('diamond');
+    expect(textTarget(all, { x: 310, y: 10 }, 4, paths, true)).toBeNull(); // the diamond's corner box
+    expect(textTarget(all, { x: 100, y: 150 }, 4, paths, true)?.id).toBe('a');
+    expect(textTarget(all, { x: 100, y: 150 }, 4, paths, false)).toBeNull();
   });
 });
 
