@@ -288,6 +288,8 @@
           <span class="file">Workdesk-windows-x64-setup.exe</span>
           <a class="btn" data-asset="Workdesk-windows-x64-setup.exe" href="https://github.com/thuong-nm/workdesk/releases/latest">
             <svg class="ico" aria-hidden="true"><use href="/assets/doodles.svg#download"/></svg><span>Download</span></a>
+          <a class="btn btn-sm" href="https://apps.microsoft.com/detail/9NSDCH7394V6">
+            <svg class="ico" aria-hidden="true"><use href="/assets/doodles.svg#windows"/></svg><span>Get it from Microsoft Store</span></a>
         </article>
         <article class="card dl" data-os="macos">
           <div class="dl-head"><svg class="ico ico-lg" aria-hidden="true"><use href="/assets/doodles.svg#laptop"/></svg>
@@ -322,7 +324,8 @@ pnpm tauri build --debug</pre>
       </div>
 
       <p class="fineprint">The installers are not code-signed yet. On Windows, SmartScreen asks you to confirm the first
-        install. On macOS, right-click the app and choose <em>Open</em> the first time. On Linux, make the AppImage
+        install. The Microsoft Store version, listed as "Work Desk", installs without that question and the Store keeps it
+        up to date; it keeps its own data, apart from the installer's, so sign in to sync between them. On macOS, right-click the app and choose <em>Open</em> the first time. On Linux, make the AppImage
         executable (<code>chmod +x</code>) and keep it in a fixed place such as <code>~/Applications</code>, because
         AI apps are configured with its path.</p>
     </div>

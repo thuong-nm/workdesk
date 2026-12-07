@@ -46,6 +46,7 @@ in the window, the AI app can do through MCP.
 | Platform | Installer |
 |---|---|
 | Windows 10/11 (64-bit) | [Workdesk-windows-x64-setup.exe](https://github.com/thuong-nm/workdesk/releases/latest/download/Workdesk-windows-x64-setup.exe) |
+| Windows 10/11 (Microsoft Store) | [Work Desk on the Microsoft Store](https://apps.microsoft.com/detail/9NSDCH7394V6): signed and kept up to date by the Store, with its own data apart from the installer's |
 | macOS (Apple Silicon + Intel) | [Workdesk-macos-universal.dmg](https://github.com/thuong-nm/workdesk/releases/latest/download/Workdesk-macos-universal.dmg) |
 | Linux x86_64 | [Workdesk-linux-x86_64.AppImage](https://github.com/thuong-nm/workdesk/releases/latest/download/Workdesk-linux-x86_64.AppImage) |
 
