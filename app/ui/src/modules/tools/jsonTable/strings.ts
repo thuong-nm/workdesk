@@ -1,0 +1,70 @@
+// The JSON Array to Table, CSV tool's text. `vi` and `zh` have the shape of `en`; ../strings.ts gathers them into `S.tool`.
+
+export const en = {
+  name: 'JSON Array to Table, CSV',
+  description: 'Turns an array of JSON objects into a table to read, paste into a spreadsheet or save as CSV.',
+  placeholder: 'Paste a JSON array, like [{"name": "An"}, {"name": "Bình"}]…',
+  flatten: 'Flatten nested objects',
+  delimiter: 'Delimiter',
+  comma: 'Comma',
+  semicolon: 'Semicolon',
+  tab: 'Tab',
+  header: 'Header row',
+  bom: 'UTF-8 BOM for Excel',
+  bomOn: 'The saved file starts with a UTF-8 BOM, so Excel shows letters like ă, ơ or 中 correctly. Copying never adds it.',
+  bomOff: 'The saved file has no BOM: Excel may garble letters like ă, ơ or 中. If it does, turn on “UTF-8 BOM for Excel”.',
+  table: 'Table',
+  size: (rows: number, columns: number) => `${rows === 1 ? '1 row' : `${rows} rows`} · ${columns === 1 ? '1 column' : `${columns} columns`}`,
+  showing: (shown: number, total: number) => `Showing the first ${shown} of ${total} rows. The CSV has them all.`,
+  emptyArray: 'The array is empty: there are no rows to show.',
+  noColumns: 'The rows hold no values: there are no columns to show.',
+  errors: {
+    notTable: 'This JSON is a single value, not rows. Give an array of objects, like [{"name": "An"}, {"name": "Bình"}], or one object.',
+  },
+};
+
+export const vi: typeof en = {
+  name: 'Mảng JSON sang bảng, CSV',
+  description: 'Biến một mảng object JSON thành bảng để đọc, dán vào bảng tính hoặc lưu thành CSV.',
+  placeholder: 'Dán một mảng JSON, ví dụ [{"name": "An"}, {"name": "Bình"}]…',
+  flatten: 'Trải phẳng object lồng nhau',
+  delimiter: 'Dấu phân cách',
+  comma: 'Dấu phẩy',
+  semicolon: 'Dấu chấm phẩy',
+  tab: 'Tab',
+  header: 'Dòng tiêu đề',
+  bom: 'UTF-8 BOM cho Excel',
+  bomOn: 'File lưu ra bắt đầu bằng UTF-8 BOM để Excel hiện đúng các chữ như ă, ơ hay 中. Sao chép thì không kèm BOM.',
+  bomOff: 'File lưu ra không có BOM: Excel có thể hiện sai các chữ như ă, ơ hay 中. Nếu bị vậy, hãy bật “UTF-8 BOM cho Excel”.',
+  table: 'Bảng',
+  size: (rows: number, columns: number) => `${rows} dòng · ${columns} cột`,
+  showing: (shown: number, total: number) => `Đang hiện ${shown} dòng đầu trong ${total} dòng. CSV có đủ tất cả.`,
+  emptyArray: 'Mảng trống: không có dòng nào để hiện.',
+  noColumns: 'Các dòng không chứa giá trị nào: không có cột nào để hiện.',
+  errors: {
+    notTable: 'JSON này chỉ là một giá trị, không phải các dòng. Hãy đưa vào một mảng object, ví dụ [{"name": "An"}, {"name": "Bình"}], hoặc một object.',
+  },
+};
+
+export const zh: typeof en = {
+  name: 'JSON 数组转表格、CSV',
+  description: '把 JSON 对象数组变成表格，可阅读、粘贴到电子表格或保存为 CSV。',
+  placeholder: '粘贴一个 JSON 数组，例如 [{"name": "An"}, {"name": "Bình"}]…',
+  flatten: '展开嵌套对象',
+  delimiter: '分隔符',
+  comma: '逗号',
+  semicolon: '分号',
+  tab: 'Tab',
+  header: '标题行',
+  bom: 'UTF-8 BOM（用于 Excel）',
+  bomOn: '保存的文件以 UTF-8 BOM 开头，Excel 才能正确显示 ă、ơ、中 这样的字符。复制时不会带 BOM。',
+  bomOff: '保存的文件不带 BOM：Excel 可能把 ă、ơ、中 这样的字符显示成乱码。如果出现乱码，请打开“UTF-8 BOM（用于 Excel）”。',
+  table: '表格',
+  size: (rows: number, columns: number) => `${rows} 行 · ${columns} 列`,
+  showing: (shown: number, total: number) => `只显示前 ${shown} 行，共 ${total} 行。CSV 包含全部行。`,
+  emptyArray: '数组是空的：没有可显示的行。',
+  noColumns: '这些行里没有任何值：没有可显示的列。',
+  errors: {
+    notTable: '这段 JSON 只是一个值，不是若干行。请提供一个对象数组，例如 [{"name": "An"}, {"name": "Bình"}]，或一个对象。',
+  },
+};

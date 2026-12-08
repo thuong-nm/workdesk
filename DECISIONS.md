@@ -1002,6 +1002,22 @@ their picture. Nothing new is stored or synced, so older entries get the mark to
 as "Claude" and shows Claude's. Other apps (Cursor, VS Code…) keep their name alone, and an account itself named
 "Claude" on the personal board, where nobody has a person, would show the mark: accepted.
 
+## After 1.8.0: Tools
+
+**D130 — The tools run in the UI and keep nothing.** Asked by the user: a **Tools** module of developer utilities
+(converters, text, encoders / decoders, formatters, generators, graphic, testers; 31 tools, grouped and ordered as the
+user listed them). They hold no data, and Claude can do all of them itself, so D1 (core owns the rules, one code path
+for the UI and Claude) has nothing to share: each tool is TypeScript in `app/ui/src/modules/tools/<id>/` (a pure
+`logic.ts`, tested with vitest, and a view) and runs offline, in the app and in the browser preview alike. No core
+code, table, sync, protocol change or MCP tool. What is typed into a tool stays in memory while the app runs (leaving a
+tool or the module and coming back finds it) and is never written to disk, because it may be a token, a password or a
+key; only the open tool and a tool's options are remembered, on this computer (localStorage, like the board's sort,
+D76). A tool's view and its libraries load the first time it is opened, so the app starts no slower; a library must
+run under the app's CSP (`script-src 'self'`, so no `eval`), which `vite dev` does not enforce. A tool's text lives
+beside it (`<id>/strings.ts`, en / vi / zh) and is gathered into `S.tool`, so a missing translation still fails the
+typecheck. The one command the tools need is `files_save`: the bytes, in base64, to the path the save dialog returned
+(D61); text is sent as base64 too, so it is written exactly instead of NFC-normalised like every IPC string.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

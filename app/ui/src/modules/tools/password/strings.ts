@@ -1,0 +1,55 @@
+// The Password tool's text. `vi` and `zh` have the shape of `en`; ../strings.ts gathers them into `S.tool`.
+
+export const en = {
+  name: 'Password',
+  description: 'Makes strong random passwords, on this computer.',
+  length: 'Length',
+  count: 'How many',
+  lower: 'a–z',
+  upper: 'A–Z',
+  digits: '0–9',
+  symbols: 'Symbols (!#$%…)',
+  noLookAlikes: 'Leave out look-alikes (I l 1 O 0 o)',
+  generate: 'Generate',
+  output: (count: number): string => (count === 1 ? 'Password' : 'Passwords'),
+  entropy: (bits: number) => `About ${bits} bits of entropy`,
+  strengths: { weak: 'Weak', fair: 'Fair', strong: 'Strong', veryStrong: 'Very strong' },
+  hint: 'Made on this computer by its cryptographic random generator, and never saved.',
+  noSets: 'Choose at least one kind of character: a–z, A–Z, 0–9 or symbols.',
+};
+
+export const vi: typeof en = {
+  name: 'Mật khẩu',
+  description: 'Tạo mật khẩu ngẫu nhiên và mạnh, ngay trên máy này.',
+  length: 'Độ dài',
+  count: 'Số lượng',
+  lower: 'a–z',
+  upper: 'A–Z',
+  digits: '0–9',
+  symbols: 'Ký hiệu (!#$%…)',
+  noLookAlikes: 'Bỏ các ký tự dễ nhầm (I l 1 O 0 o)',
+  generate: 'Tạo',
+  output: () => 'Mật khẩu',
+  entropy: (bits: number) => `Khoảng ${bits} bit entropy`,
+  strengths: { weak: 'Yếu', fair: 'Tạm được', strong: 'Mạnh', veryStrong: 'Rất mạnh' },
+  hint: 'Tạo ngay trên máy này bằng bộ sinh số ngẫu nhiên mật mã, và không bao giờ được lưu.',
+  noSets: 'Hãy chọn ít nhất một loại ký tự: a–z, A–Z, 0–9 hoặc ký hiệu.',
+};
+
+export const zh: typeof en = {
+  name: '密码',
+  description: '在本机生成高强度的随机密码。',
+  length: '长度',
+  count: '数量',
+  lower: 'a–z',
+  upper: 'A–Z',
+  digits: '0–9',
+  symbols: '符号（!#$%…）',
+  noLookAlikes: '排除易混淆的字符（I l 1 O 0 o）',
+  generate: '生成',
+  output: () => '密码',
+  entropy: (bits: number) => `约 ${bits} 位熵`,
+  strengths: { weak: '弱', fair: '一般', strong: '强', veryStrong: '非常强' },
+  hint: '在本机用密码学安全的随机数生成器生成，不会被保存。',
+  noSets: '请至少选择一类字符：a–z、A–Z、0–9 或符号。',
+};

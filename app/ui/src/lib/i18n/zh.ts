@@ -1,6 +1,7 @@
 // Simplified Chinese UI text: the shape of `en` in lib/strings.ts, which the typecheck enforces. A first
 // translation, not yet reviewed by a native speaker.
 import type { Strings } from '@/lib/strings';
+import { toolZh } from '@/modules/tools/strings';
 
 /** "2 个任务、1 条笔记和 3 位人员": the items start with a number, spaced from the Chinese before it like everywhere. */
 const listing = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join('、')}和 ${items[items.length - 1]}`);
@@ -685,6 +686,47 @@ export const zh: Strings = {
     markdownTitle: (period) => `报告：${period}`,
     markdownUpdate: (text) => `更新：${text}`,
   },
+  tools: {
+    title: '工具',
+    search: '搜索工具',
+    searchPlaceholder: '查找工具…',
+    list: '工具',
+    groups: {
+      converters: '转换',
+      text: '文本',
+      encoders: '编码 / 解码',
+      formatters: '格式化',
+      generators: '生成器',
+      graphic: '图形',
+      testers: '测试',
+    },
+    noMatchesTitle: '没有叫这个名字的工具。',
+    noMatchesDetail: (q: string) => `没有与“${q}”匹配的工具。试试格式（json、base64）或用途（hash、比较）。`,
+    clearSearch: '清除搜索',
+    loadingTool: '正在取出工具…',
+    toolFailedTitle: '这个工具打不开。',
+    privacy: '一切都留在这台电脑上：在这里输入的内容不会被保存，也不会被发送。',
+    input: '输入',
+    output: '输出',
+    paste: '粘贴',
+    clear: '清空',
+    sample: '示例',
+    copy: '复制',
+    copied: '已复制',
+    save: '保存…',
+    swap: '把输出用作输入',
+    counts: (chars: number, lines: number) => `${chars} 个字符 · ${lines} 行`,
+    pasteFailed: '无法读取剪贴板',
+    pasteFailedDetail: '请改用 Ctrl+V（Mac 上为 Cmd+V）粘贴。',
+    saved: (name: string) => `已保存 ${name}`,
+    saveFailed: '无法保存文件',
+    desktopOnly: '保存文件需要桌面版应用。',
+    encode: '编码',
+    decode: '解码',
+    mode: '模式',
+    errorAt: (line: number, column: number, message: string) => `第 ${line} 行第 ${column} 列：${message}`,
+  },
+  tool: toolZh,
   update: {
     title: '软件更新',
     check: '检查更新',

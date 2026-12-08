@@ -2,6 +2,7 @@
 // typecheck says what a new string is missing). Components read `S`, the text in the language in use.
 import type { Color, FieldKind, LocalSummary, MemberRole, Priority, Role } from './api';
 import type { BoardSort } from '@/modules/board/sort';
+import { toolEn } from '@/modules/tools/strings';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** "a, b and c" */
@@ -714,6 +715,47 @@ export const en = {
     markdownTitle: (period: string) => `Report: ${period}`,
     markdownUpdate: (text: string) => `Update: ${text}`,
   },
+  tools: {
+    title: 'Tools',
+    search: 'Search the tools',
+    searchPlaceholder: 'Find a tool…',
+    list: 'Tools',
+    groups: {
+      converters: 'Converters',
+      text: 'Text',
+      encoders: 'Encoders / Decoders',
+      formatters: 'Formatters',
+      generators: 'Generators',
+      graphic: 'Graphic',
+      testers: 'Testers',
+    },
+    noMatchesTitle: 'No tool goes by that name.',
+    noMatchesDetail: (q: string) => `Nothing matches “${q}”. Try a format (json, base64) or what it does (hash, compare).`,
+    clearSearch: 'Clear search',
+    loadingTool: 'Getting the tool out…',
+    toolFailedTitle: 'This tool would not open.',
+    privacy: 'Everything stays on this computer: what you type here is never saved or sent.',
+    input: 'Input',
+    output: 'Output',
+    paste: 'Paste',
+    clear: 'Clear',
+    sample: 'Example',
+    copy: 'Copy',
+    copied: 'Copied',
+    save: 'Save…',
+    swap: 'Use the output as input',
+    counts: (chars: number, lines: number) => `${plural(chars, 'character', 'characters')} · ${plural(lines, 'line', 'lines')}`,
+    pasteFailed: 'Could not read the clipboard',
+    pasteFailedDetail: 'Paste with Ctrl+V (Cmd+V on a Mac) instead.',
+    saved: (name: string) => `Saved ${name}`,
+    saveFailed: 'Could not save the file',
+    desktopOnly: 'Saving files needs the desktop app.',
+    encode: 'Encode',
+    decode: 'Decode',
+    mode: 'Mode',
+    errorAt: (line: number, column: number, message: string) => `Line ${line}, column ${column}: ${message}`,
+  },
+  tool: toolEn,
   update: {
     title: 'Software update',
     check: 'Check for updates',

@@ -570,6 +570,23 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   Trash switch (the board's), search, **Import .md** (secondary) and **New note** (the screen's primary; `N`).
   The trash shows the same two panes, read-only, with Restore and Delete forever on the page and Empty trash on
   the list.
+- **Tools** — two panes, like Notes. Left, the tool list: the same `surface-sunken` column (`sketch-2`, 256px, 288px
+  from `xl`) with the tools under their group's name (`pencil-note`, `ink-muted`; groups in the order Converters,
+  Text, Encoders / Decoders, Formatters, Generators, Graphic, Testers, an empty group left out); a row is the tool's
+  name in `body` (its description in the tooltip), the open one a `surface` card with a sketch border; Up / Down / Home
+  / End move and open. At its foot, behind a dashed `ink-faint` rule, a `caption` saying nothing typed here is saved
+  or sent. Header: module title and the search (name, description and keywords, accents ignored). Right, the open tool
+  scrolls on its own: its name in `section-title`, a one-line description in `body` / `ink-muted`, a wrapping row of
+  options (each named by a `pencil-note`: few choices as the Board / Trash switch's tabs, many in a ruled-line select,
+  on / off as a switch with its name beside it), then the panes. A text pane: the `label` caption, its size as a
+  `pencil-note` ("136 characters · 1 line"), quiet text buttons on the right (Paste, Example, Clear on an input; Copy
+  on an output; a tool may add its own, an icon with a tooltip when the row is short of room), then a textarea in
+  `code` (spell check off) with the editor's full border in `field-line` and `swash` corners: `surface` for an input,
+  `surface-sunken` for a read-only output; long lines wrap, except for code, which scrolls. An error shows under the
+  input in `danger` ("Line 1, column 8: …", saying how to fix it) and the input's border turns `danger`; a hint shows
+  there in `ink-muted` otherwise. Input and output sit side by side from `xl`, one above the other below it. The one
+  primary button of a tool is its main action when it has one ("Generate"); most tools update as you type and have
+  none.
 - **Toasts** — bottom-right, `surface`, sketch border, hard shadow; errors start with a `status-red` dot and use
   `danger` for the title.
 - **Update banner** — a toast-like card: "Workdesk x.y.z is ready" with "Restart now" (secondary with a yellow

@@ -4,9 +4,9 @@
 
 An offline-first personal workspace for your desktop. Everything lives in a local SQLite file and works without an
 account or a network connection. If you sign in with Google, your board also syncs between your computers through
-a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has four modules in one
+a Workdesk sync server (the public one, or [your own](#self-hosting-the-sync-server)). It has five modules in one
 window: a **kanban board** for todos, **notes** written in Markdown, **drawings**: sketches and diagrams on an
-infinite sheet, and a **report** of what you did on your tasks.
+infinite sheet, a **report** of what you did on your tasks, and **tools** for everyday development work.
 
 Claude and other AI apps can work on your board, notes and drawings too. Workdesk ships an **MCP server**, so Claude
 Code, Claude Desktop, Grok Build (Cursor), VS Code, Gemini CLI or any other app that supports MCP can read, create,
@@ -32,6 +32,11 @@ in the window, the AI app can do through MCP.
   pick, on every board: each task you created, moved, edited or wrote an update on, with what happened and when.
   Group a longer period by task or by day, show only what you (or Claude) did, open a task from it, and **Copy
   report** puts it on the clipboard as Markdown for a daily or weekly report.
+- **Tools:** small utilities for development work, all offline: format and check JSON (big numbers stay exact), turn
+  a JSON array into a table or CSV, encode and decode Base64, URLs and HTML entities, escape strings for JSON, code,
+  CSV, SQL or XML, decode a JWT and check its signature, convert dates and time zones or number bases, compare two
+  lists, count and transform text, test a regular expression, and generate UUIDs, passwords and Lorem Ipsum. Nothing
+  typed into a tool is saved or sent anywhere.
 - **Sync (optional):** sign in with Google in Settings → Account and your board, notes and drawings follow you to
   your other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark

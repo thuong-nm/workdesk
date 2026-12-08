@@ -222,6 +222,11 @@ const ICONS = {
     g.line(12, 16.5, 12, 8.5, o(147)),
     g.line(15.5, 16.5, 15.5, 10.5, o(148)),
   ],
+  /** A wrench: the Tools module. Its jaw opens up and to the right, the handle runs down to the left. */
+  tools: (g) => [
+    g.arc(15.5, 8.5, 10, 10, 0, Math.PI * 1.5, false, o(149)),
+    g.line(11.9, 12.1, 4.5, 19.5, o(150, { strokeWidth: 3 })),
+  ],
 } satisfies Record<string, (g: RoughGenerator) => Drawable[]>;
 
 export type IconName = keyof typeof ICONS;

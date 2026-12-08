@@ -1,6 +1,7 @@
 // Vietnamese UI text: the shape of `en` in lib/strings.ts, which the typecheck enforces. A first translation, not yet
 // reviewed.
 import type { Strings } from '@/lib/strings';
+import { toolVi } from '@/modules/tools/strings';
 
 /** "a, b và c" */
 const listing = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} và ${items[items.length - 1]}`);
@@ -696,6 +697,47 @@ export const vi: Strings = {
     markdownTitle: (period) => `Báo cáo: ${period}`,
     markdownUpdate: (text) => `Cập nhật: ${text}`,
   },
+  tools: {
+    title: 'Công cụ',
+    search: 'Tìm công cụ',
+    searchPlaceholder: 'Tìm công cụ…',
+    list: 'Công cụ',
+    groups: {
+      converters: 'Chuyển đổi',
+      text: 'Văn bản',
+      encoders: 'Mã hóa / Giải mã',
+      formatters: 'Định dạng',
+      generators: 'Tạo dữ liệu',
+      graphic: 'Hình ảnh',
+      testers: 'Kiểm thử',
+    },
+    noMatchesTitle: 'Không có công cụ nào tên như vậy.',
+    noMatchesDetail: (q: string) => `Không có gì khớp với “${q}”. Thử gõ một định dạng (json, base64) hoặc việc cần làm (hash, so sánh).`,
+    clearSearch: 'Xóa tìm kiếm',
+    loadingTool: 'Đang lấy công cụ ra…',
+    toolFailedTitle: 'Không mở được công cụ này.',
+    privacy: 'Mọi thứ ở lại trên máy này: những gì bạn gõ ở đây không bao giờ được lưu hay gửi đi.',
+    input: 'Đầu vào',
+    output: 'Kết quả',
+    paste: 'Dán',
+    clear: 'Xóa',
+    sample: 'Ví dụ',
+    copy: 'Sao chép',
+    copied: 'Đã sao chép',
+    save: 'Lưu…',
+    swap: 'Dùng kết quả làm đầu vào',
+    counts: (chars: number, lines: number) => `${chars} ký tự · ${lines} dòng`,
+    pasteFailed: 'Không đọc được clipboard',
+    pasteFailedDetail: 'Hãy dán bằng Ctrl+V (Cmd+V trên Mac).',
+    saved: (name: string) => `Đã lưu ${name}`,
+    saveFailed: 'Không lưu được file',
+    desktopOnly: 'Cần ứng dụng desktop để lưu file.',
+    encode: 'Mã hóa',
+    decode: 'Giải mã',
+    mode: 'Chế độ',
+    errorAt: (line: number, column: number, message: string) => `Dòng ${line}, cột ${column}: ${message}`,
+  },
+  tool: toolVi,
   update: {
     title: 'Cập nhật phần mềm',
     check: 'Kiểm tra cập nhật',
