@@ -692,6 +692,11 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 /** What the open / save dialogs offer for notes. */
+/** A kind of file a save dialog offers: its name and extensions without the dot. */
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
 /** What the save dialog offers for an exported drawing: the one format being exported. */
 const DRAWING_FILTERS = {
@@ -892,6 +897,10 @@ export const api = {
   /** The tasks something happened to between `query.from` and `query.to`, board by board. */
   reportActivity: (query: ActivityQuery) => call<Activity>('report_activity', { query }),
 
+  // Tools (docs/ipc.md → files_save; the tools themselves run in the UI, DECISIONS D130)
+  /** Writes `base64` (the file's bytes) to `path`, picked with `pickToolSavePath`, replacing the file. */
+  filesSave: (path: string, base64: string) => call<null>('files_save', { path, data: base64 }),
+
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */
   canPickFiles: () => isTauri(),
@@ -900,6 +909,9 @@ export const api = {
     dialog(async () => (await dialogOpen({ multiple: true, directory: false, filters: MARKDOWN_FILTERS })) ?? []),
   /** Asks where to save a Markdown file; `null` when cancelled. */
   pickSavePath: (defaultName: string) => dialog(() => dialogSave({ defaultPath: defaultName, filters: MARKDOWN_FILTERS })),
+  /** Asks where to save what a tool made; `filters` are the kinds of file offered. `null` when cancelled. */
+  pickToolSavePath: (defaultName: string, filters: FileFilter[]) =>
+    dialog(() => dialogSave({ defaultPath: defaultName, filters })),
   /** Asks where to save an exported drawing in `format`; `null` when cancelled. */
   pickDrawingSavePath: (defaultName: string, format: 'svg' | 'png') =>
     dialog(() => dialogSave({ defaultPath: defaultName, filters: DRAWING_FILTERS[format] })),

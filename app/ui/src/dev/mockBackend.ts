@@ -746,6 +746,7 @@ function handleDrawings(cmd: string, a: Args): unknown {
     case 'drawings_apply':
       return applyElements(a.drawing, (a.changes ?? {}) as ElementChanges);
     case 'drawings_export':
+    case 'files_save':
       throw err('invalid', 'Files need the desktop app.');
     default:
       throw err('invalid', `Mock backend: unknown command ${cmd}`);

@@ -253,6 +253,7 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `drawings_empty_trash` | — | `number` of drawings removed |
 | `drawings_apply` | `{ drawing, changes: ElementChanges }` | `AppliedChanges`: one change to the drawing's elements (one undo step), all or nothing; see Semantics |
 | `drawings_export` | `{ path, data, encoding: 'utf8' \| 'base64' }` | `null`; writes `data` to `path`, replacing the file: a `.svg` path takes SVG text (`utf8`), a `.png` path a PNG in base64 (`base64`; the `data:image/png;base64,` prefix of `canvas.toDataURL()` may stay). `invalid` for another extension, the other encoding, or data that is not base64 or not a PNG, and then nothing is written |
+| `files_save` | `{ path, data }` | `null`; writes `data`, the file's bytes in standard base64, to `path` (from the save dialog), replacing the file: what a tool of the Tools module made. Text goes as base64 of its UTF-8 bytes, so it is written exactly (strings are normalised to NFC). `invalid` when `path` is a folder or `data` is not base64, and then nothing is written. The tools themselves run in the UI (DECISIONS D130) |
 | `notifications_due` | `{ today: string, until: string }` (`"YYYY-MM-DD"`) | `DueTask[]`: due on or before `until`, on **every** board of the open database (not only the current project) |
 | `notifications_general` | — | `GeneralNotification[]`, newest first, at most 200 (`[]` on the local profile) |
 | `notifications_mark_read` | `{ ids: string[] \| null }` | `null`; `null` marks every one read. Unknown ids are ignored |

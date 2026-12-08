@@ -94,7 +94,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        // Open / save dialogs: importing and exporting notes as .md files, exporting drawings as .svg / .png.
+        // Open / save dialogs: importing and exporting notes as .md files, exporting drawings as .svg / .png, saving
+        // what a tool made (Tools).
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // System notifications and starting with the computer, hidden in the tray (DECISIONS D116).
@@ -201,6 +202,7 @@ pub fn run() {
             commands::drawings::drawings_empty_trash,
             commands::drawings::drawings_apply,
             commands::drawings::drawings_export,
+            commands::files::files_save,
             commands::notifications::notifications_due,
             commands::notifications::notifications_general,
             commands::notifications::notifications_mark_read,
