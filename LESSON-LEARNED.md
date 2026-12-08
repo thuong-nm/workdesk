@@ -17,6 +17,25 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Icons and pictures given a smaller or larger size kept their default one (fix: cn)
+
+- **Symptom:** found while adding the AI app marks: an `<Icon className="size-4">` was 20 px, not 16 (measured in
+  headless Chrome). The same held for every icon given `size-3`/`size-4` (cards, task panel, Report, notifications,
+  …), for the 16 px author pictures in the task panel (24 px) and for the 48 px picture in Settings → Account (24 px).
+- **Root cause:** `Icon`, `Avatar` and the other marks put their default size first and the caller's after it
+  (`cn('size-5', className)`), expecting the later class to win. `cn` only joined the classes, and with two `size-*`
+  classes CSS applies the one Tailwind writes last, which it orders by name (`size-12`, `size-3`, `size-4`, `size-5`,
+  `size-6`, `size-8`, `size-avatar`): only a caller's `size-6`/`size-8` ever won over `size-5`.
+- **Fix:** `lib/cn.ts` keeps only the last `size-*` class of each variant prefix (`wide:size-6` is its own), so a
+  caller's size always replaces the component's default.
+- **Verified by:** a script that visits Board, the task panel, notifications, Report, Notes, Drawings, Trash and
+  Settings → Account (mock backend, paper and night) and compares every element's width with its last `size-*` class:
+  0 mismatches with the fix, 19–43 per screen with the old `cn`; screenshots looked at. UI typecheck and lint. New
+  unit tests in `cn.test.ts`, not run (rule 3).
+- **Lesson:** two Tailwind classes for the same property don't resolve by their order in `class`; a component that
+  lets callers override a default must drop its own class (here `cn` does it for sizes) — and check an override by
+  measuring the rendered element, not by reading the class list.
+
 ## 2026-12-07 — A freehand stroke changed shape when the button was released (fix/drawings)
 
 - **Symptom:** reported by the user as "the drawing isn't accurate". A W drawn with the pen looked right while drawing,
