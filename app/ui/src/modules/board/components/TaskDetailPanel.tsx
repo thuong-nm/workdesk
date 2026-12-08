@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { Select, TextInput } from '@/components/ui/Field';
 import { Icon } from '@/components/sketch/Icon';
 import { Avatar } from '@/components/ui/Marks';
+import { AiMark } from '@/components/ui/AiMark';
 import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
 import { sourcesOf, typesOf, useBoard } from '../store';
@@ -388,13 +389,14 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   );
 }
 
-/** "by Ada" with Ada's picture, when the task's creator is known (D122). */
+/** "by Ada" with Ada's picture, when the task's creator is known (D122), or with the AI app's mark (D129). */
 function CreatedBy({ task }: { task: Task }) {
   const avatar = useAvatar(task.projectId, task.createdByPerson);
   return (
     <span className="inline-flex items-center gap-1">
       {S.task.createdBy(task.createdBy)}
       {avatar && <Avatar person={{ name: task.createdBy, avatar }} className="size-4" />}
+      <AiMark name={task.createdBy} person={task.createdByPerson} />
     </span>
   );
 }

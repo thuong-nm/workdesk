@@ -8,10 +8,11 @@ import { useNotifications } from '@/notifications/store';
 import { Button } from '@/components/ui/Button';
 import { TextInput } from '@/components/ui/Field';
 import { StatusDot, TypeBadge } from '@/components/ui/Marks';
+import { AiMark } from '@/components/ui/AiMark';
 import { ViewTab } from '@/components/ui/ViewTab';
 import { Icon, type IconName } from '@/components/sketch/Icon';
 import { ErrorState, LoadingState, StateMessage } from '@/components/states/States';
-import { authorLabel, boardHeading, eventBy, eventText, groupByDay, summaryText, toMarkdown } from './model';
+import { authorLabel, boardHeading, eventBy, eventText, groupByDay, nameKey, summaryText, toMarkdown } from './model';
 import {
   dayOfMoment,
   formatDays,
@@ -54,7 +55,7 @@ function periodLabel(period: Period, anchor: string, days: DayRange): string {
   }
 }
 
-/** One thing that happened to a task: when, what, and who when it was someone else. */
+/** One thing that happened to a task: when, what, and who when it was someone else (with an AI app's mark, D129). */
 function EventLine({ event, me, withDay }: { event: ActivityEvent; me: string; withDay: boolean }) {
   const by = eventBy(event, me);
   return (
@@ -71,7 +72,12 @@ function EventLine({ event, me, withDay }: { event: ActivityEvent; me: string; w
             {S.report.finished}
           </span>
         )}
-        {by && <span className="wd-text-caption ml-2 text-ink-muted">{S.report.by(by)}</span>}
+        {by && (
+          <span className="wd-text-caption ml-2 text-ink-muted">
+            {S.report.by(by)}
+            <AiMark name={by} className="ml-1 inline align-middle" />
+          </span>
+        )}
       </span>
     </li>
   );
@@ -286,6 +292,7 @@ export function ReportModule() {
                     </ViewTab>
                     {authors.map((a) => (
                       <ViewTab key={a} active={author === a} onClick={() => setAuthor(a)}>
+                        {nameKey(a) !== nameKey(data.me) && <AiMark name={a} plain={author === a} className="mr-1 inline align-middle" />}
                         {authorLabel(a, data.me)}
                       </ViewTab>
                     ))}

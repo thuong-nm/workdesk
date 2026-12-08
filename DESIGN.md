@@ -455,6 +455,11 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Type badge** — `badge` text on a `highlight-<role>` swash.
 - **Avatar** — `blob` circle, 1.5px ink outline, `surface` fill, initials (`initials`). Initials use the first
   letter of the first and last word ("Đặng Thuỳ Trâm" → "ĐT").
+- **AI app mark** — where the task panel and the Report name an AI app that created a task, wrote an update or moved a
+  task: a 16px mark, before the name (after a "by …" phrase, where a picture goes), decorative since the name is
+  always written. Claude's and Gemini's own logos are the only marks not drawn by hand, each in one pen colour
+  (`pen-orange`, `pen-blue`) so it reads on every theme, and in the text's colour on a swash (the Report's selected
+  author); Codex and ChatGPT get a hand-drawn sparkle in ink. A board member is never marked (D129).
 - **Chips (assignees input)** — `surface`, 1.5px ink outline, `swash` radius, × to remove; typing a new name and
   pressing Enter creates the person.
 - **Detail panel** — right sheet, `surface`, `sheet` radius (wobbly left edge), `shadow-sketch`; fields stacked with `label`

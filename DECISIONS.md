@@ -989,6 +989,19 @@ existing text edits it; elsewhere it starts a free text. A press inside the sele
 (Excalidraw's common bounding box); a click there clears it. An unfilled shape is still picked by its outline when it
 is not selected (D103).
 
+## After 1.7.1: AI app marks
+
+**D129 — An AI app's work carries its mark.** Asked by the user ("when Claude updates, add the Claude logo; it could
+also be ChatGPT or Gemini"). Where the task panel (updates, status history, "Created … by") and the Report (its lines
+and author tabs) name who did something, an AI app's name gets its mark: Claude's and Gemini's own logos (Simple
+Icons' paths, in `pen-orange` and `pen-blue`, the text's colour on a swash), and for Codex and ChatGPT a hand-drawn
+sparkle, because OpenAI's logo is not offered for this kind of use (Simple Icons removed it at OpenAI's request) and
+the repo is public. The UI recognises the names the MCP server signs with (D111): "Claude", "Gemini …", "Codex",
+"ChatGPT" or "OpenAI…", and only without a person, which an AI app never has (D122), so a member called Claude keeps
+their picture. Nothing new is stored or synced, so older entries get the mark too; before 1.3.0 every MCP app signed
+as "Claude" and shows Claude's. Other apps (Cursor, VS Code…) keep their name alone, and an account itself named
+"Claude" on the personal board, where nobody has a person, would show the mark: accepted.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

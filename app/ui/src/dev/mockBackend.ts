@@ -311,6 +311,11 @@ addUpdate(rows[0].id, 'Đã gửi bản sửa thử cho An kiểm tra.\nCòn thi
 addUpdate(rows[0].id, 'Called the customer: the bug only shows in the search box, not in titles.', now() - 2 * DAY);
 recordMove(rows[0].id, 'Inprocess', 'Waiting confirm', now() - 3 * DAY, ['Đặng Thuỳ Trâm', '']);
 recordMove(rows[0].id, 'Waiting confirm', 'Pending', now() - 30 * 60 * MIN, ['Claude', '']);
+// Entries written by AI apps through MCP (signed with the app's name, no person; D111, D129).
+addUpdate(rows[0].id, 'Found the cause: the search box compares NFD input with NFC titles. Normalising both to NFC fixes it.', now() - 25 * MIN, 'Claude');
+addUpdate(rows[0].id, 'Checked the Windows build: Unikey and Telex both work after the fix.', now() - 20 * MIN, 'Gemini CLI');
+addUpdate(rows[0].id, 'Added a test for titles with stacked diacritics.', now() - 15 * MIN, 'Codex');
+Object.assign(rows[1], { createdBy: 'Claude', createdByPerson: '' });
 
 const settings = new Map<string, string>();
 /** When each trashed task went to the trash (`TrashedTask.trashedAt`), by task id, on every board. */
