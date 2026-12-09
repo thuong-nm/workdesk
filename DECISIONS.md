@@ -1015,8 +1015,9 @@ key; only the open tool and a tool's options are remembered, on this computer (l
 D76). A tool's view and its libraries load the first time it is opened, so the app starts no slower; a library must
 run under the app's CSP (`script-src 'self'`, so no `eval`), which `vite dev` does not enforce. A tool's text lives
 beside it (`<id>/strings.ts`, en / vi / zh) and is gathered into `S.tool`, so a missing translation still fails the
-typecheck. The one command the tools need is `files_save`: the bytes, in base64, to the path the save dialog returned
-(D61); text is sent as base64 too, so it is written exactly instead of NFC-normalised like every IPC string.
+typecheck. The one command the tools need is `files_save`: the bytes, sent raw as the request's body (not JSON, so a
+file of hundreds of megabytes costs no base64), to the path the save dialog returned (D61), which travels in a header;
+text goes as its UTF-8 bytes too, so it is written exactly instead of NFC-normalised like every IPC string.
 
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 

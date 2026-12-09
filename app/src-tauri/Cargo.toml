@@ -37,6 +37,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri-plugin-dialog = "~2.9"
 # Drawings export: the UI sends a PNG as base64 text (same version as workdesk-core's).
 base64 = "0.23"
+# `files_save` takes the file's path in a header, percent-encoded (already in the tree through tauri and url).
+percent-encoding = "2"
 tauri-plugin-updater = "2"
 # `workdesk://project/<id>` links (DECISIONS D101): registered by the installers (and at start on Linux, for the
 # AppImage); on Windows and Linux a link starts a second process, which single-instance hands to the running one.

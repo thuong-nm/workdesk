@@ -3,7 +3,7 @@
 import { api, errorMessage, type FileFilter } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { toast } from '@/stores/toasts';
-import { bytesToBase64, utf8Encode } from './bytes';
+import { utf8Encode } from './bytes';
 
 /** Copies `text`; says so in a toast when the system refuses. Resolves with whether it worked. */
 export async function copyText(text: string): Promise<boolean> {
@@ -38,8 +38,7 @@ export async function saveFile(defaultName: string, content: string | Uint8Array
   try {
     const path = await api.pickToolSavePath(defaultName, filters);
     if (!path) return false;
-    const bytes = typeof content === 'string' ? utf8Encode(content) : content;
-    await api.filesSave(path, bytesToBase64(bytes));
+    await api.filesSave(path, typeof content === 'string' ? utf8Encode(content) : content);
     toast({ title: S.tools.saved(path.split(/[\\/]/).pop() ?? path) });
     return true;
   } catch (e) {

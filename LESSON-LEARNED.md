@@ -17,6 +17,23 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Saving a big result from a tool ran out of memory (fix: tools base64 and files_save)
+
+- **Symptom:** found reviewing the GZIP tool: in Node, `bytesToBase64` took 4.3 s and about 3.2 GB for 64 MB, and
+  threw "Invalid array length" from about 100 MB, so saving a large `.gz` would fail. Every tool's Save went through
+  it.
+- **Root cause:** `bytesToBase64` pushed one string per character into an array before joining it (four strings per
+  three bytes), and `files_save` took the file as base64 text inside the JSON arguments, so the bytes were copied as a
+  string at least twice more on the way.
+- **Fix:** `tools/lib/bytes.ts` encodes with `btoa` 24 KB at a time (JavaScriptCore refuses more than 65 536
+  arguments to `String.fromCharCode`) and decodes into a typed array. `files_save` now takes the bytes raw as the
+  request's body (`InvokeBody::Raw`) and the path in an `x-workdesk-path` header, so no base64 is made at all.
+- **Verified by:** `bytes.test.ts` (chunk edges, URL-safe, round trip of 100 000 bytes) and the Rust unit tests of
+  `files_save` (bytes, empty file, folder, percent-encoded path). Not verified: a real save dialog and a save of
+  hundreds of MB in the Tauri webviews.
+- **Lesson:** byte paths must scale to the size the tool accepts; test them at that size, not with "abc". Over Tauri
+  IPC, send bytes as a raw body, not inside JSON.
+
 ## 2026-12-08 — Icons and pictures given a smaller or larger size kept their default one (fix: cn)
 
 - **Symptom:** found while adding the AI app marks: an `<Icon className="size-4">` was 20 px, not 16 (measured in

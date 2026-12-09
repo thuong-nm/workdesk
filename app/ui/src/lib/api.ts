@@ -691,12 +691,21 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** What the open / save dialogs offer for notes. */
+/** `call` for a command that takes raw bytes (the request's body, not JSON); what else it needs goes in `headers`. */
+async function callWithBytes<T>(cmd: string, bytes: Uint8Array, headers: Record<string, string>): Promise<T> {
+  try {
+    return nfc(await invoke<T>(cmd, bytes, { headers }));
+  } catch (e) {
+    throw toApiError(e);
+  }
+}
+
 /** A kind of file a save dialog offers: its name and extensions without the dot. */
 export interface FileFilter {
   name: string;
   extensions: string[];
 }
+/** What the open / save dialogs offer for notes. */
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }];
 /** What the save dialog offers for an exported drawing: the one format being exported. */
 const DRAWING_FILTERS = {
@@ -898,8 +907,9 @@ export const api = {
   reportActivity: (query: ActivityQuery) => call<Activity>('report_activity', { query }),
 
   // Tools (docs/ipc.md → files_save; the tools themselves run in the UI, DECISIONS D130)
-  /** Writes `base64` (the file's bytes) to `path`, picked with `pickToolSavePath`, replacing the file. */
-  filesSave: (path: string, base64: string) => call<null>('files_save', { path, data: base64 }),
+  /** Writes `bytes` to `path`, picked with `pickToolSavePath`, replacing the file. The bytes go raw, not as JSON. */
+  filesSave: (path: string, bytes: Uint8Array) =>
+    callWithBytes<null>('files_save', bytes, { 'x-workdesk-path': encodeURIComponent(path) }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */

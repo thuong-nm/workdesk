@@ -14,28 +14,24 @@ export function utf8Decode(bytes: Uint8Array): string | null {
 }
 
 const STANDARD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const URL_SAFE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * Bytes per `btoa` call: a multiple of 3, so only the last piece is padded, and few enough to pass as arguments to
+ * `String.fromCharCode` (JavaScriptCore refuses more than 65 536).
+ */
+const CHUNK = 3 * 8192;
 
 /** Base64 of `bytes`: the standard alphabet with `=` padding, or URL-safe (`-_`) with or without padding. */
 export function bytesToBase64(bytes: Uint8Array, { urlSafe = false, pad = !urlSafe }: { urlSafe?: boolean; pad?: boolean } = {}): string {
-  const abc = urlSafe ? URL_SAFE : STANDARD;
-  const out: string[] = [];
-  let i = 0;
-  for (; i + 2 < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out.push(abc[n >> 18], abc[(n >> 12) & 63], abc[(n >> 6) & 63], abc[n & 63]);
+  // The engine's btoa, a piece at a time: hundreds of megabytes stay fast and need no array of characters.
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(btoa(String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[])));
   }
-  const rest = bytes.length - i;
-  if (rest === 1) {
-    const n = bytes[i] << 16;
-    out.push(abc[n >> 18], abc[(n >> 12) & 63]);
-    if (pad) out.push('==');
-  } else if (rest === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    out.push(abc[n >> 18], abc[(n >> 12) & 63], abc[(n >> 6) & 63]);
-    if (pad) out.push('=');
-  }
-  return out.join('');
+  let text = parts.join('');
+  if (urlSafe) text = text.replace(/\+/g, '-').replace(/\//g, '_');
+  if (!pad) text = text.replace(/=+$/, '');
+  return text;
 }
 
 const VALUES = (() => {
@@ -61,7 +57,9 @@ export function base64ToBytes(text: string): Base64Result {
   let start = 0;
   const comma = text.indexOf(',');
   if (/^\s*data:[^,]*;base64,/i.test(text.slice(0, comma + 1))) start = comma + 1;
-  const values: number[] = [];
+  // One value (0–63) per base64 character, in a typed array: a long text needs no array of numbers.
+  const values = new Uint8Array(text.length - start);
+  let count = 0;
   let padding = 0;
   for (let i = start; i < text.length; i++) {
     const c = text[i];
@@ -73,16 +71,16 @@ export function base64ToBytes(text: string): Base64Result {
     const code = c.charCodeAt(0);
     const v = code < 128 ? VALUES[code] : -1;
     if (v < 0 || padding > 0) return { ok: false, error: 'badChar', index: i, char: c };
-    values.push(v);
+    values[count++] = v;
   }
-  if (values.length % 4 === 1 || padding > 2) return { ok: false, error: 'badLength' };
-  const bytes = new Uint8Array(Math.floor((values.length * 3) / 4));
+  if (count % 4 === 1 || padding > 2) return { ok: false, error: 'badLength' };
+  const bytes = new Uint8Array(Math.floor((count * 3) / 4));
   let o = 0;
-  for (let i = 0; i < values.length; i += 4) {
-    const n = (values[i] << 18) | (values[i + 1] << 12) | ((values[i + 2] ?? 0) << 6) | (values[i + 3] ?? 0);
+  for (let i = 0; i < count; i += 4) {
+    const n = (values[i] << 18) | (values[i + 1] << 12) | ((i + 2 < count ? values[i + 2] : 0) << 6) | (i + 3 < count ? values[i + 3] : 0);
     bytes[o++] = n >> 16;
-    if (i + 2 < values.length) bytes[o++] = (n >> 8) & 255;
-    if (i + 3 < values.length) bytes[o++] = n & 255;
+    if (i + 2 < count) bytes[o++] = (n >> 8) & 255;
+    if (i + 3 < count) bytes[o++] = n & 255;
   }
   return { ok: true, bytes };
 }
