@@ -4,7 +4,7 @@ import { S } from '@/lib/strings';
 import { Choice, OptionBar, Panes, Toggle } from '../components/Options';
 import { PaneButton, TextPane } from '../components/TextPane';
 import { parseJson } from '../jsonFormat/logic';
-import { jsonErrorText } from '../jsonFormat/View';
+import { jsonErrorText } from '../jsonFormat/errors';
 import { utf8Encode } from '../lib/bytes';
 import { saveFile } from '../lib/files';
 import { useToolState, type ToolChoices } from '../store';

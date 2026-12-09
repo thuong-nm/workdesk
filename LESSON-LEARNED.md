@@ -17,6 +17,18 @@ Entry format:
 
 ---
 
+## 2026-12-09 — A test's string broke the production build's CSS (Tools phase 2, before its commit)
+
+- **Symptom:** `vite build` (minified) failed in lightningcss with "Unexpected token Semicolon"; `vite dev` and the
+  typecheck were fine.
+- **Root cause:** Tailwind's `content` globs took every `src/**/*.{ts,tsx}`, tests included. A JSONPath test has the
+  query `'$[-100:100]'`, which Tailwind read as an arbitrary-property class and turned into the invalid rule
+  `.\[-100\:100\]{-100:100}`; the minifier refuses it.
+- **Fix:** `tailwind.config.ts` leaves out `!./src/**/*.test.{ts,tsx}`: tests are not the UI.
+- **Verified by:** the production build into a scratch folder succeeds, and its CSS has no such rule.
+- **Lesson:** anything in a scanned file that looks like `[a:b]` becomes CSS. Keep the globs to what ships, and run a
+  real `vite build` before committing UI work, since dev mode doesn't minify.
+
 ## 2026-12-09 — Saving a big result from a tool ran out of memory (fix: tools base64 and files_save)
 
 - **Symptom:** found reviewing the GZIP tool: in Node, `bytesToBase64` took 4.3 s and about 3.2 GB for 64 MB, and

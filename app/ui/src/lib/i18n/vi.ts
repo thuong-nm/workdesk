@@ -732,6 +732,8 @@ export const vi: Strings = {
     saved: (name: string) => `Đã lưu ${name}`,
     saveFailed: 'Không lưu được file',
     desktopOnly: 'Cần ứng dụng desktop để lưu file.',
+    openFile: 'Mở file…',
+    fileInfo: (name: string, size: string) => `${name} · ${size}`,
     encode: 'Mã hóa',
     decode: 'Giải mã',
     mode: 'Chế độ',

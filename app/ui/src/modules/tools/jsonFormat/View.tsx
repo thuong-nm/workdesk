@@ -3,7 +3,8 @@ import { S } from '@/lib/strings';
 import { Choice, OptionBar, Panes, Toggle } from '../components/Options';
 import { TextPane } from '../components/TextPane';
 import { useToolState, type ToolChoices } from '../store';
-import { formatJson, MAX_DEPTH, type Indent, type JsonError } from './logic';
+import { jsonErrorText } from './errors';
+import { formatJson, type Indent } from './logic';
 
 type Mode = 'format' | 'minify';
 
@@ -13,30 +14,6 @@ const CHOICES: ToolChoices<typeof DEFAULTS> = { mode: ['format', 'minify'], inde
 
 const SAMPLE =
   '{"id":12345678901234567890,"name":"Workdesk","price":1.50,"tags":["board","notes"],"owner":null,"active":true,"size":{"w":1280,"h":820}}';
-
-/** The error in words, where it is. */
-export function jsonErrorText(e: JsonError): string {
-  const t = S.tool.jsonFormat.errors;
-  const found = e.found ?? '';
-  const message = {
-    empty: t.empty,
-    unexpectedEnd: t.unexpectedEnd,
-    unexpectedChar: t.unexpectedChar(found),
-    expectedValue: t.expectedValue(found),
-    expectedKey: t.expectedKey(found),
-    singleQuotes: t.singleQuotes,
-    expectedColon: t.expectedColon(found),
-    expectedCommaOrEnd: t.expectedCommaOrEnd(found, e.closer ?? '}'),
-    trailingComma: t.trailingComma,
-    comment: t.comment,
-    badString: t.badString,
-    badEscape: t.badEscape,
-    badNumber: t.badNumber,
-    trailingText: t.trailingText(found),
-    tooDeep: t.tooDeep(MAX_DEPTH),
-  }[e.code];
-  return S.tools.errorAt(e.line, e.column, message);
-}
 
 /** JSON: format (2 / 4 spaces or a tab) or minify, keys sorted or as written; the error says where and how to fix it. */
 export default function JsonFormatTool() {

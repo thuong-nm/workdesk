@@ -582,9 +582,10 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   `pencil-note` ("136 characters · 1 line"), quiet text buttons on the right (Paste, Example, Clear on an input; Copy
   on an output; a tool may add its own, an icon with a tooltip when the row is short of room), then a textarea in
   `code` (spell check off) with the editor's full border in `field-line` and `swash` corners: `surface` for an input,
-  `surface-sunken` for a read-only output; long lines wrap, except for code, which scrolls. An error shows under the
-  input in `danger` ("Line 1, column 8: …", saying how to fix it) and the input's border turns `danger`; a hint shows
-  there in `ink-muted` otherwise. Input and output sit side by side from `xl`, one above the other below it. The one
+  `surface-sunken` for a read-only output; long lines wrap, except for code, which scrolls. Code in a tool is drawn
+  without the code font's ligatures (`>=` stays two characters), since what is shown is what gets copied. An error
+  shows under the input in `danger` ("Line 1, column 8: …", saying how to fix it) and the input's border turns
+  `danger`; a hint shows there in `ink-muted` otherwise. Input and output sit side by side from `xl`, one above the other below it. The one
   primary button of a tool is its main action when it has one ("Generate"); most tools update as you type and have
   none.
 - **Toasts** — bottom-right, `surface`, sketch border, hard shadow; errors start with a `status-red` dot and use

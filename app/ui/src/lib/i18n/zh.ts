@@ -721,6 +721,8 @@ export const zh: Strings = {
     saved: (name: string) => `已保存 ${name}`,
     saveFailed: '无法保存文件',
     desktopOnly: '保存文件需要桌面版应用。',
+    openFile: '打开文件…',
+    fileInfo: (name: string, size: string) => `${name} · ${size}`,
     encode: '编码',
     decode: '解码',
     mode: '模式',

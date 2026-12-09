@@ -19,25 +19,34 @@ export interface ToolDef {
 
 export const TOOLS: readonly ToolDef[] = [
   // Converters
+  { id: 'cron', group: 'converters', keywords: 'cron crontab schedule job quartz next run', load: () => import('./cron/View') },
   { id: 'date', group: 'converters', keywords: 'timestamp unix epoch iso 8601 time zone utc', load: () => import('./date/View') },
-  { id: 'numberBase', group: 'converters', keywords: 'binary octal decimal hex hexadecimal radix', load: () => import('./numberBase/View') },
   { id: 'jsonTable', group: 'converters', keywords: 'json array table csv tsv excel sheets spreadsheet', load: () => import('./jsonTable/View') },
+  { id: 'jsonYaml', group: 'converters', keywords: 'json yaml yml convert', load: () => import('./jsonYaml/View') },
+  { id: 'numberBase', group: 'converters', keywords: 'binary octal decimal hex hexadecimal radix', load: () => import('./numberBase/View') },
   // Text
   { id: 'escape', group: 'text', keywords: 'escape unescape string quote backslash json javascript csv sql xml regex unicode', load: () => import('./escape/View') },
   { id: 'listCompare', group: 'text', keywords: 'list compare diff intersection union difference lines', load: () => import('./listCompare/View') },
+  { id: 'markdown', group: 'text', keywords: 'markdown md preview render html gfm', load: () => import('./markdown/View') },
   { id: 'textAnalyzer', group: 'text', keywords: 'count words characters lines case camel snake kebab sort dedupe slug accents', load: () => import('./textAnalyzer/View') },
+  { id: 'textDiff', group: 'text', keywords: 'diff compare text difference changes', load: () => import('./textDiff/View') },
   // Encoders / decoders
   { id: 'base64Text', group: 'encoders', keywords: 'base64 encode decode atob btoa', load: () => import('./base64Text/View') },
+  { id: 'gzip', group: 'encoders', keywords: 'gzip gz compress decompress deflate zip', load: () => import('./gzip/View') },
   { id: 'html', group: 'encoders', keywords: 'html entities entity encode decode escape', load: () => import('./html/View') },
   { id: 'jwt', group: 'encoders', keywords: 'jwt json web token decode verify signature bearer', load: () => import('./jwt/View') },
   { id: 'url', group: 'encoders', keywords: 'url uri percent encode decode query string parse', load: () => import('./url/View') },
   // Formatters
   { id: 'jsonFormat', group: 'formatters', keywords: 'json format pretty print beautify minify validate', load: () => import('./jsonFormat/View') },
+  { id: 'sqlFormat', group: 'formatters', keywords: 'sql format pretty print beautify query postgres mysql', load: () => import('./sqlFormat/View') },
+  { id: 'xmlFormat', group: 'formatters', keywords: 'xml format pretty print beautify minify', load: () => import('./xmlFormat/View') },
   // Generators
+  { id: 'hash', group: 'generators', keywords: 'hash checksum md5 sha1 sha256 sha512 sha3 crc32 hmac digest', load: () => import('./hash/View') },
   { id: 'lorem', group: 'generators', keywords: 'lorem ipsum placeholder dummy text', load: () => import('./lorem/View') },
   { id: 'password', group: 'generators', keywords: 'password random secret generator strong', load: () => import('./password/View') },
   { id: 'uuid', group: 'generators', keywords: 'uuid guid v4 v7 random id', load: () => import('./uuid/View') },
   // Testers
+  { id: 'jsonPath', group: 'testers', keywords: 'jsonpath json path query filter', load: () => import('./jsonPath/View') },
   { id: 'regex', group: 'testers', keywords: 'regex regexp regular expression match replace test', load: () => import('./regex/View') },
 ];
 

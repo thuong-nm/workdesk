@@ -85,16 +85,6 @@ export type RegexResult =
   /** `syntax`: the expression is not valid (the engine's message); `failed`: it could not run (out of memory…). */
   | { ok: false; error: 'syntax' | 'failed'; message: string };
 
-/** What the main thread sends the worker, and what comes back; `id` tells a stale answer from the current one. */
-export interface RegexRequest {
-  id: number;
-  input: RegexInput;
-}
-export interface RegexResponse {
-  id: number;
-  result: RegexResult;
-}
-
 /**
  * The names of a valid `pattern`'s capturing groups, by number (`[0]` is group 1; `undefined`: unnamed). It counts
  * the `(` that open a group: not an escaped one, not one in a character class (`v` mode nests classes), not

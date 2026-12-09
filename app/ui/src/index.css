@@ -226,6 +226,12 @@
     background-repeat: repeat-y;
   }
 
+  /* A tool shows code exactly as it will be copied: no programming ligatures (">=" stays two characters, "<!--" is
+     no arrow), which the code font of some themes draws by default. */
+  .tool-literal :is(textarea, input, code, pre, .wd-text-code) {
+    font-variant-ligatures: none;
+  }
+
   /* Rendered markdown ("prose"): 16px / 1.6, max 720px; headings in the handwriting role with the accent swash. */
   .prose-sketch {
     max-width: var(--wd-space-prose);

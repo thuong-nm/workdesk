@@ -750,6 +750,9 @@ export const en = {
     saved: (name: string) => `Saved ${name}`,
     saveFailed: 'Could not save the file',
     desktopOnly: 'Saving files needs the desktop app.',
+    openFile: 'Open a file…',
+    /** "photo.png · 1.4 MB" */
+    fileInfo: (name: string, size: string) => `${name} · ${size}`,
     encode: 'Encode',
     decode: 'Decode',
     mode: 'Mode',

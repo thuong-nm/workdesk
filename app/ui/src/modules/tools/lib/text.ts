@@ -21,3 +21,16 @@ export function lineCount(text: string): number {
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) n++;
   return n;
 }
+
+const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;
+
+/** A size in bytes as people read it ("812 bytes", "1.4 MB"; powers of 1000, as the units say), in `locale`. */
+export function formatBytes(bytes: number, locale?: string): string {
+  let n = bytes;
+  let unit = 0;
+  while (n >= 1000 && unit < BYTE_UNITS.length - 1) {
+    n /= 1000;
+    unit++;
+  }
+  return new Intl.NumberFormat(locale, { style: 'unit', unit: BYTE_UNITS[unit], unitDisplay: unit === 0 ? 'long' : 'short', maximumFractionDigits: unit === 0 ? 0 : 1 }).format(n);
+}

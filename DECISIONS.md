@@ -1019,6 +1019,31 @@ typecheck. The one command the tools need is `files_save`: the bytes, sent raw a
 file of hundreds of megabytes costs no base64), to the path the save dialog returned (D61), which travels in a header;
 text goes as its UTF-8 bytes too, so it is written exactly instead of NFC-normalised like every IPC string.
 
+**D131 — JSONPath is our own RFC 9535 evaluator; libraries are checked for what the webviews can run.** Left open by
+the plan (it named jsonpath-plus). jsonpath-plus evaluates filters either with `new Function` (blocked by the CSP) or
+with its own safe evaluator, but its build is full of regular expressions with the `v` flag, which Safari only reads
+from 17 on, so the JSONPath tool would fail to load in an older macOS webview. RFC 9535 is small and exact (filters,
+comparisons without coercion, `length` / `count` / `match` / `search` / `value`, Normalized Paths), so the tool carries
+its own evaluator, tested against the RFC's examples, over the JSON tool's parse tree (big numbers keep their digits).
+A user's regular expression in `match()` / `search()` can backtrack for ever, so a query runs in a worker that is
+stopped after a moment, as the Regular Expression tool does. The same check applies to every library a tool adds: no
+`eval` or `new Function` on the path the tool uses, no syntax newer than the webviews (`v`-flag regexes, …), and no
+workers built from `blob:` URLs (fflate's async API makes them; the tools use its synchronous API, in their own
+worker when the input is big).
+
+**D132 — Where two formats disagree, a converter keeps the data and says what it changed.** Left open by the plan.
+Work that can take long (a regular expression, a JSONPath query, a comparison, formatting SQL, hashing or gzipping a
+file) runs in the tool's own worker through one runner (`tools/lib/workerRunner.ts`): a new input or Cancel stops the
+run in progress, a time limit stops one that may never end, and where workers don't start the same work runs on the UI
+thread. YAML → JSON resolves anchors, aliases and `<<` merge keys; several documents become an array; `.inf` and
+`.nan`, which JSON can't hold, become `null`; a key that isn't a string becomes its JSON text (`~` → `"null"`, a list
+or map → compact JSON); each of these says so in a note. JSON → YAML quotes the strings a YAML 1.1 reader would take
+for something else (`yes`, `on`, `0755`). Numbers keep the digits they were written with both ways. The SQL keyword
+case also applies to data types and the dialect's own functions (`VARCHAR`, `COUNT`), not to names. The cron reader
+takes what cron-parser runs (five fields, or six with seconds first, and the `@` macros) and refuses `W`, `H` and
+`L-n` with a message, rather than accepting what would never run. The XML formatter leaves mixed content, an element
+holding only whitespace and `xml:space="preserve"` exactly as written, so formatting never changes the data.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

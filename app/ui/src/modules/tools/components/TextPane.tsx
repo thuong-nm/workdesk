@@ -6,21 +6,39 @@ import { Icon, type IconName } from '@/components/sketch/Icon';
 import { copyText, pasteText } from '../lib/files';
 import { lineCount } from '../lib/text';
 
-/** The quiet "Copy" button: copies `text` and says "Copied" for a moment. */
-export function CopyButton({ text, label = S.tools.copy, disabled }: { text: string; label?: string; disabled?: boolean }) {
+/** Copies a text and says so for a moment: `[copied, copy]`. */
+function useCopy(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
+  const copy = (text: string) =>
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  return [copied, copy];
+}
+
+/**
+ * The quiet "Copy" button: copies `text` and says "Copied" for a moment. `text` may be made on the click instead (a
+ * function: HTML, a patch); it returns `null` when there is nothing to copy, having said why.
+ */
+export function CopyButton({ text, label = S.tools.copy, disabled, title }: {
+  text: string | (() => string | null);
+  label?: string;
+  disabled?: boolean;
+  title?: string;
+}) {
+  const [copied, copy] = useCopy();
   return (
     <Button
       variant="quiet"
       className="wd-text-label px-2"
-      disabled={disabled ?? !text}
-      onClick={() =>
-        void copyText(text).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        })
-      }
+      disabled={disabled ?? (typeof text === 'string' && !text)}
+      title={title}
+      onClick={() => {
+        const value = typeof text === 'string' ? text : text();
+        if (value !== null) copy(value);
+      }}
     >
       <Icon name={copied ? 'check' : 'copy'} className="size-4" />
       {copied ? S.tools.copied : label}
@@ -39,20 +57,8 @@ export function IconPaneButton({ icon, label, ...rest }: { icon: IconName; label
 
 /** A copy button as an icon (a tick for a moment once copied): for a value in a table row. */
 export function CopyIconButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <IconPaneButton
-      icon={copied ? 'check' : 'copy'}
-      label={copied ? S.tools.copied : label}
-      onClick={() =>
-        void copyText(text).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        })
-      }
-    />
-  );
+  const [copied, copy] = useCopy();
+  return <IconPaneButton icon={copied ? 'check' : 'copy'} label={copied ? S.tools.copied : label} onClick={() => copy(text)} />;
 }
 
 /** A quiet text button for a pane's label row. */

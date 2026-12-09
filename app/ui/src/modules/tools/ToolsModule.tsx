@@ -57,7 +57,7 @@ function OpenTool({ id }: { id: ToolId }) {
   const text = S.tool[id];
   const View = VIEWS[id];
   return (
-    <section aria-labelledby="tool-title" className="min-w-0 flex-1 overflow-y-auto pr-1">
+    <section aria-labelledby="tool-title" className="tool-literal min-w-0 flex-1 overflow-y-auto pr-1">
       <div className="flex flex-col gap-4 pb-6">
         <div>
           <h2 id="tool-title" className="wd-text-section-title text-ink">

@@ -32,11 +32,13 @@ in the window, the AI app can do through MCP.
   pick, on every board: each task you created, moved, edited or wrote an update on, with what happened and when.
   Group a longer period by task or by day, show only what you (or Claude) did, open a task from it, and **Copy
   report** puts it on the clipboard as Markdown for a daily or weekly report.
-- **Tools:** small utilities for development work, all offline: format and check JSON (big numbers stay exact), turn
-  a JSON array into a table or CSV, encode and decode Base64, URLs and HTML entities, escape strings for JSON, code,
-  CSV, SQL or XML, decode a JWT and check its signature, convert dates and time zones or number bases, compare two
-  lists, count and transform text, test a regular expression, and generate UUIDs, passwords and Lorem Ipsum. Nothing
-  typed into a tool is saved or sent anywhere.
+- **Tools:** small utilities for development work, all offline: format and check JSON, SQL and XML (big numbers stay
+  exact), convert JSON to YAML and back or a JSON array into a table or CSV, read a cron expression and its next runs,
+  encode and decode Base64, URLs and HTML entities, gzip text or files, escape strings for JSON, code, CSV, SQL or XML,
+  decode a JWT and check its signature, convert dates and time zones or number bases, compare two texts or two lists,
+  preview Markdown, count and transform text, test a regular expression or a JSONPath query, compute MD5 / SHA / CRC32
+  checksums and HMACs of text or files, and generate UUIDs, passwords and Lorem Ipsum. Nothing typed into a tool is
+  saved or sent anywhere.
 - **Sync (optional):** sign in with Google in Settings → Account and your board, notes and drawings follow you to
   your other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark

@@ -16,7 +16,8 @@ const borderRadius = Object.fromEntries(Object.keys(tokens.borderRadius).map((k)
 const spacing = { ...tokens.spacing };
 
 export default {
-  content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // Tests are not the UI: a selector-looking string in one ('$[-100:100]') must not become a CSS rule.
+  content: ['./index.html', './src/**/*.{ts,tsx}', '!./src/**/*.test.{ts,tsx}'],
   theme: {
     screens: { wide: '900px', xl: '1200px' },
     colors: { transparent: 'transparent', current: 'currentColor', inherit: 'inherit', ...colors },
