@@ -147,4 +147,27 @@ describe('the Image Converter tool', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     expect(screen.getByText('Add images to convert them. They are read on this computer; nothing is uploaded.')).toBeInTheDocument();
   });
+
+  it('holds at most 1 GiB of converted images, and converts the rest once some are removed', async () => {
+    // Each converted image (drawn at 400 px; a thumbnail is smaller) says it is 400 MiB.
+    const MIB = 1024 * 1024;
+    toBlob.mockImplementation(async (canvas, kind) => {
+      const blob = new Blob([new Uint8Array(ENCODED_SIZE[kind])], { type: image.IMAGE_KINDS[kind].mime });
+      if (canvas.width === 400) Object.defineProperty(blob, 'size', { value: 400 * MIB });
+      return blob;
+    });
+    const { container } = render(<ImageConvertTool />);
+    addFiles(container, ['a', 'b', 'c', 'd'].map((n) => imageFile(`${n}.jpg`, 'jpeg')));
+    expect(await screen.findByText(/^2 images converted: .* 2 could not be converted\.$/, {}, { timeout: 2000 })).toBeInTheDocument();
+    const full = 'Not converted yet: the converted images above already take 1.1 GB of memory. Save them, then remove some, and this one is converted.';
+    expect(row('c.jpg').getByText(full)).toBeInTheDocument();
+    expect(row('d.jpg').getByText(full)).toBeInTheDocument();
+    // c was converted and its result dropped; d, after it, was not even decoded.
+    expect(decode).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove b.jpg' }));
+    await vi.waitFor(() => expect(row('c.jpg').getByText(/^→ PNG · 400 × 200 px/)).toBeInTheDocument(), { timeout: 2000 });
+    await vi.waitFor(() => expect(row('d.jpg').getByText(full)).toBeInTheDocument(), { timeout: 2000 });
+    expect(decode).toHaveBeenCalledTimes(5);
+  });
 });

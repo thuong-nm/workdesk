@@ -44,6 +44,8 @@ export const en = {
     tooBig: (width: number, height: number) =>
       `${width} × ${height} px is more than a canvas holds (16,384 px a side, 100 million pixels in all). Pick a smaller size under Resize.`,
     unsupported: (kind: string) => `This system can't write ${kind} images. Choose PNG or JPEG.`,
+    full: (limit: string) =>
+      `Not converted yet: the converted images above already take ${limit} of memory. Save them, then remove some, and this one is converted.`,
   },
 };
 
@@ -88,6 +90,8 @@ export const vi: typeof en = {
     tooBig: (width: number, height: number) =>
       `${width} × ${height} px vượt quá sức chứa của canvas (16.384 px mỗi cạnh, tổng cộng 100 triệu điểm ảnh). Hãy chọn kích thước nhỏ hơn ở mục Kích thước.`,
     unsupported: (kind: string) => `Hệ thống này không ghi được ảnh ${kind}. Hãy chọn PNG hoặc JPEG.`,
+    full: (limit: string) =>
+      `Chưa chuyển: các ảnh đã chuyển ở trên đang chiếm ${limit} bộ nhớ. Hãy lưu chúng rồi bỏ bớt, ảnh này sẽ được chuyển.`,
   },
 };
 
@@ -131,5 +135,6 @@ export const zh: typeof en = {
     noSize: '这个 SVG 没有 width 和 height，因此没有可绘制的尺寸。请给它的 <svg> 元素加上 width 和 height，然后重新添加。',
     tooBig: (width: number, height: number) => `${width} × ${height} px 超出了画布的上限（每边 16384 px，总共 1 亿像素）。请在“尺寸”中选择更小的尺寸。`,
     unsupported: (kind: string) => `本系统无法写入 ${kind} 图片。请选择 PNG 或 JPEG。`,
+    full: (limit: string) => `尚未转换：上面已转换的图片已占用 ${limit} 内存。请先保存它们，再移除一些，这张图片就会被转换。`,
   },
 };

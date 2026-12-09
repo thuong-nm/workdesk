@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canHold,
   DEFAULT_QUALITY,
+  MAX_HELD_BYTES,
   MAX_IMAGES,
   optionsKey,
   outputFile,
@@ -71,6 +73,13 @@ describe('names and totals', () => {
     expect(outputFile('photo.HEIC', 'jpeg')).toEqual({ name: 'photo.jpg', filter: { name: 'JPEG', extensions: ['jpg', 'jpeg'] } });
     expect(outputFile('logo.svg', 'png')).toEqual({ name: 'logo.png', filter: { name: 'PNG', extensions: ['png'] } });
     expect(outputFile('', 'webp').name).toBe('image.webp');
+  });
+
+  it('keeps converted images up to the memory limit', () => {
+    expect(canHold(0, MAX_HELD_BYTES)).toBe(true);
+    expect(canHold(MAX_HELD_BYTES - 10, 10)).toBe(true);
+    expect(canHold(MAX_HELD_BYTES - 10, 11)).toBe(false);
+    expect(canHold(MAX_HELD_BYTES, 0)).toBe(true);
   });
 
   it('takes images up to the limit', () => {

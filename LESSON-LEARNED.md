@@ -17,6 +17,21 @@ Entry format:
 
 ---
 
+## 2026-12-09 — The Image Converter could fill the webview's memory
+
+- **Symptom:** none seen yet; found in review of phase 3. The list took 200 images, and each converted one stays in
+  memory as a Blob until it is saved, with no limit on their total: 200 large PNGs (a 100-megapixel one can be
+  hundreds of MB) could take the webview down. New options also kept the old results until each was redone.
+- **Root cause:** the only limits were per image (canvas size) and on the count, not on the bytes held.
+- **Fix:** `imageConvert/logic.ts`: `MAX_HELD_BYTES` (1 GiB) and `canHold`. `imageConvert/View.tsx`: a run lets the
+  results of earlier options go when it starts; an image whose result wouldn't fit beside the others is marked `full`
+  (its result dropped), and the ones after it wait without being decoded; removing an image clears the `full` marks
+  so they are tried again. The row says why, in en / vi / zh. D133 says so.
+- **Verified by:** vitest (`canHold`; a View test where 400 MiB results stop at the third image, the fourth isn't
+  decoded, and removing one converts the third); a real conversion in headless Chrome over the built UI (3 PNGs, then
+  JPEG, then a removal) still works. Not run with a real gigabyte of images.
+- **Lesson:** a tool that keeps what it makes in memory needs a limit on the total, not only on the count.
+
 ## 2026-12-09 — A quiet button showed no hover on a sunken panel
 
 - **Symptom:** pointing at a quiet (icon or text) button on a `surface-sunken` panel changed nothing: the copy

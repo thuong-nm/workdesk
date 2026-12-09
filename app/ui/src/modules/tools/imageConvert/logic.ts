@@ -17,6 +17,8 @@ export const MAX_SCALE = 400;
 export const DEFAULT_SCALE = 50;
 /** The most images in the list at once: each converted one is held in memory until it is saved or cleared. */
 export const MAX_IMAGES = 200;
+/** The most bytes of converted images held at once; past it the next ones are not converted (D133). */
+export const MAX_HELD_BYTES = 1024 * 1024 * 1024;
 
 /** How every image is converted. */
 export interface ConvertOptions {
@@ -79,6 +81,12 @@ export function outputFile(name: string, kind: OutputKind): { name: string; filt
 
 /** How many of `adding` images fit in a list that has `count`. */
 export const roomFor = (count: number, adding: number): number => Math.max(0, Math.min(adding, MAX_IMAGES - count));
+
+/**
+ * Whether a converted image of `adding` bytes may be kept beside `held` bytes of others. Its own earlier result is
+ * not in `held`, since this one replaces it.
+ */
+export const canHold = (held: number, adding: number): boolean => held + adding <= MAX_HELD_BYTES;
 
 /** The change from `before` to `after` bytes, as a fraction (−0.42: 42 % smaller); 0 when there was nothing. */
 export const sizeChange = (before: number, after: number): number => (before > 0 ? (after - before) / before : 0);

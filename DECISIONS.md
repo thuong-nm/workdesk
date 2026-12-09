@@ -1049,9 +1049,11 @@ holding only whitespace and `xml:space="preserve"` exactly as written, so format
 folder.** Left open by the plan. An image is decoded by the webview (an `<img>`, so a tool opens what the system shows,
 and a photo comes upright from its EXIF orientation) and written through a canvas: PNG and JPEG everywhere, WebP only
 where `toBlob` really writes it, which WebKitGTK 2.52 does not, so Linux isn't offered it. A JPEG gets white under
-transparency, no output keeps metadata, a HEIC photo is named from its first bytes as one this system can't open, and
-a canvas over 100 megapixels or 16,384 px a side is refused with a message. Several results are saved into one folder
-picked once: `files_save_to_folder` creates each as a new file and never replaces one (a taken name becomes
+transparency, no output keeps metadata, a HEIC photo is named from its first bytes as one this system can't open, and a
+canvas over 100 megapixels or 16,384 px a side is refused with a message. The Image Converter takes 200 images at a
+time and holds what it made until saved, at most 1 GiB together: past that the rest wait, unconverted, with a message,
+and removing an image lets them through; new options let the old results go first. Several results are saved into one
+folder picked once: `files_save_to_folder` creates each as a new file and never replaces one (a taken name becomes
 `name (2).ext`), and it refuses a name holding a folder, so nothing lands outside the folder that was chosen. The
 window's native file drop is off (`dragDropEnabled: false`), so the page receives dropped files as a browser does: a
 tool's drop zone takes them, and anywhere else a drop does nothing (a guard stops the webview from opening the file).
@@ -1059,12 +1061,12 @@ The webview only ever holds files the user dropped, pasted or chose, and no comm
 by our own strict DER reader, not `@peculiar/x509` (it patches the global `Reflect` through `reflect-metadata` and
 brings about ten packages) or `pkijs` (large), since the tool only reads: names and serials are shown as OpenSSL shows
 them, and the reader agrees with `openssl x509` on the 112 system CA certificates and on live server chains. It says
-plainly that signatures are not verified (no trust store, no revocation check); private keys, requests, PKCS#7 and
-PFX are named and refused, PFX with the `openssl` command that extracts the certificate. QR codes are made with
-`qrcode` and drawn by the tool (one SVG path; a PNG exactly the size asked for), and read with `jsqr` in a worker, at up
-to 1,600 px and once more at up to 3,200 px; a code in another encoding is decoded by its ECI (Latin-1 by default),
-and a link opens only when clicked, and only over http(s). The colour blindness simulation is Machado, Oliveira and
-Fernandes (2009) in linear RGB, in 10 % steps of severity, with achromatopsia blending towards luminance.
+plainly that signatures are not verified (no trust store, no revocation check); private keys, requests, PKCS#7 and PFX
+are named and refused, PFX with the `openssl` command that extracts the certificate. QR codes are made with `qrcode`
+and drawn by the tool (one SVG path; a PNG exactly the size asked for), and read with `jsqr` in a worker, at up to
+1,600 px and once more at up to 3,200 px; a code in another encoding is decoded by its ECI (Latin-1 by default), and a
+link opens only when clicked, and only over http(s). The colour blindness simulation is Machado, Oliveira and Fernandes
+(2009) in linear RGB, in 10 % steps of severity, with achromatopsia blending towards luminance.
 
 **D134 — XML is checked against an XSD by libxml2 compiled to WebAssembly, which the CSP now allows.** Chosen by the
 user from the plan's options (WebAssembly in the UI; libxml2 in Rust; no XSD). The webviews have no XSD validator and
