@@ -17,6 +17,20 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Reading a QR code would have crashed in the built app only (Tools phase 3, before its commit)
+
+- **Symptom:** in the production build the QR Code tool's reader threw "jsQR is not a function"; vitest and
+  `vite dev` read codes fine.
+- **Root cause:** `jsqr` is CommonJS marked `__esModule` (`exports.default = jsQR`). Vite's dev server and vitest hand
+  its default import over as the function, but the production bundler, in this `"type": "module"` package, hands over
+  `module.exports` itself, `{ default: jsQR }`.
+- **Fix:** `qrCode/read.ts` takes `.default` when it is there, else the import itself.
+- **Verified by:** the built worker bundles run in Node (the QR worker reads its test code), and the QR tool reads a
+  code under the app's CSP in headless Chrome and in WebKitGTK 2.52 from a `vite build`. `cronstrue`, the other
+  CommonJS default import, works because it also exports `toString` at the top.
+- **Lesson:** a default import from a CommonJS package can differ between dev / tests and the build. For any new
+  CommonJS dependency, run the tool from a real `vite build`, not only from vitest.
+
 ## 2026-12-09 — A test's string broke the production build's CSS (Tools phase 2, before its commit)
 
 - **Symptom:** `vite build` (minified) failed in lightningcss with "Unexpected token Semicolon"; `vite dev` and the

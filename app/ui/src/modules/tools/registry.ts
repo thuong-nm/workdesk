@@ -31,10 +31,13 @@ export const TOOLS: readonly ToolDef[] = [
   { id: 'textAnalyzer', group: 'text', keywords: 'count words characters lines case camel snake kebab sort dedupe slug accents', load: () => import('./textAnalyzer/View') },
   { id: 'textDiff', group: 'text', keywords: 'diff compare text difference changes', load: () => import('./textDiff/View') },
   // Encoders / decoders
+  { id: 'base64Image', group: 'encoders', keywords: 'base64 image picture photo data uri url png jpeg svg embed', load: () => import('./base64Image/View') },
   { id: 'base64Text', group: 'encoders', keywords: 'base64 encode decode atob btoa', load: () => import('./base64Text/View') },
+  { id: 'certificate', group: 'encoders', keywords: 'certificate cert x509 x.509 pem der crt cer ssl tls https chain fingerprint expiry', load: () => import('./certificate/View') },
   { id: 'gzip', group: 'encoders', keywords: 'gzip gz compress decompress deflate zip', load: () => import('./gzip/View') },
   { id: 'html', group: 'encoders', keywords: 'html entities entity encode decode escape', load: () => import('./html/View') },
   { id: 'jwt', group: 'encoders', keywords: 'jwt json web token decode verify signature bearer', load: () => import('./jwt/View') },
+  { id: 'qrCode', group: 'encoders', keywords: 'qr code qrcode barcode scan read generate', load: () => import('./qrCode/View') },
   { id: 'url', group: 'encoders', keywords: 'url uri percent encode decode query string parse', load: () => import('./url/View') },
   // Formatters
   { id: 'jsonFormat', group: 'formatters', keywords: 'json format pretty print beautify minify validate', load: () => import('./jsonFormat/View') },
@@ -45,6 +48,9 @@ export const TOOLS: readonly ToolDef[] = [
   { id: 'lorem', group: 'generators', keywords: 'lorem ipsum placeholder dummy text', load: () => import('./lorem/View') },
   { id: 'password', group: 'generators', keywords: 'password random secret generator strong', load: () => import('./password/View') },
   { id: 'uuid', group: 'generators', keywords: 'uuid guid v4 v7 random id', load: () => import('./uuid/View') },
+  // Graphic
+  { id: 'colorBlind', group: 'graphic', keywords: 'color colour blind blindness vision deficiency protanopia deuteranopia tritanopia achromatopsia accessibility', load: () => import('./colorBlind/View') },
+  { id: 'imageConvert', group: 'graphic', keywords: 'image picture photo convert png jpeg jpg webp resize shrink batch', load: () => import('./imageConvert/View') },
   // Testers
   { id: 'jsonPath', group: 'testers', keywords: 'jsonpath json path query filter', load: () => import('./jsonPath/View') },
   { id: 'regex', group: 'testers', keywords: 'regex regexp regular expression match replace test', load: () => import('./regex/View') },

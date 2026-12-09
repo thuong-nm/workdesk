@@ -753,6 +753,28 @@ export const en = {
     openFile: 'Open a file…',
     /** "photo.png · 1.4 MB" */
     fileInfo: (name: string, size: string) => `${name} · ${size}`,
+    /** Over a drop zone while files are dragged in. */
+    dropToOpen: 'Drop to open',
+    /** Under an empty file input: the other ways in besides the Open button. */
+    dropHint: 'or drop a file here',
+    dropImageHint: 'or drop an image here, or paste one (Ctrl+V)',
+    /** What a tool that takes images opens, for `notAccepted`. */
+    imageFiles: 'images',
+    /** Why an image would not open (the graphic tools), in words that say what to do. */
+    imageErrors: {
+      heic: 'This HEIC photo can’t be opened here. Convert it to JPEG or PNG first, or take a screenshot of it.',
+      notImage: 'This file is not an image this tool can read. Open a PNG, JPEG, GIF, WebP, BMP or SVG file.',
+      damaged: (kind: string) => `This ${kind} image could not be read: it may be damaged, cut short, or a variant this system doesn’t open. Save it again as PNG or JPEG.`,
+      noSize: 'This SVG has no width and height, so there is no size to draw it at. Add width and height to its <svg> element, or export it as PNG.',
+      tooBig: 'This image has too many pixels to open here (more than 100 megapixels). Shrink or crop it first.',
+    },
+    /** Files dropped or pasted that the tool doesn't open; `kinds` is what it does ("images", ".pem, .crt…"). */
+    notAccepted: (names: string[], kinds: string) => `${listing(names)}: this tool opens ${kinds}.`,
+    saveAll: 'Save all…',
+    /** After a batch was written into a folder. */
+    savedMany: (count: number, folder: string) => `Saved ${plural(count, 'file', 'files')} to ${folder}`,
+    /** Some of a batch could not be written: how many of how many, then the first reason. */
+    savedSome: (saved: number, total: number) => `Saved ${saved} of ${total} files`,
     encode: 'Encode',
     decode: 'Decode',
     mode: 'Mode',

@@ -587,7 +587,10 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
   shows under the input in `danger` ("Line 1, column 8: …", saying how to fix it) and the input's border turns
   `danger`; a hint shows there in `ink-muted` otherwise. Input and output sit side by side from `xl`, one above the other below it. The one
   primary button of a tool is its main action when it has one ("Generate"); most tools update as you type and have
-  none.
+  none. A tool that takes files says so beside its Open button ("or drop an image here, or paste one"); while files
+  are dragged over it, a `surface-sunken` panel with a dashed `primary` border and "Drop to open" covers its input.
+  Images sit on `surface-sunken`, whole (`object-contain`); a QR code is always black on white, whatever the theme,
+  since scanners need it.
 - **Toasts** — bottom-right, `surface`, sketch border, hard shadow; errors start with a `status-red` dot and use
   `danger` for the title.
 - **Update banner** — a toast-like card: "Workdesk x.y.z is ready" with "Restart now" (secondary with a yellow

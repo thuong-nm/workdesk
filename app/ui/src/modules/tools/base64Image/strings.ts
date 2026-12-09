@@ -1,0 +1,130 @@
+// The Base64 Image tool's text. `vi` and `zh` have the shape of `en`; ../strings.ts gathers them into `S.tool`.
+// `kind` is a format's name (PNG, SVG) or a MIME type; `pct` a formatted percentage.
+
+export const en = {
+  name: 'Base64 Image',
+  description: 'Turns an image into a data URI or base64, and base64 back into an image to view and save.',
+  toBase64: 'Image → Base64',
+  toImage: 'Base64 → Image',
+  format: 'Write as',
+  formats: { dataUri: 'Data URI', base64: 'Base64 only', css: 'CSS background', html: 'HTML <img>', markdown: 'Markdown image' },
+  noFile: 'Open an image to turn it into base64. It is read on this computer; nothing is uploaded.',
+  reading: 'Reading the image…',
+  preview: 'Preview',
+  previewAlt: 'The image',
+  details: 'About the image',
+  kind: 'Format',
+  pixelSize: 'Pixel size',
+  size: 'Size',
+  pixels: (width: number, height: number) => `${width} × ${height} px`,
+  noFixedSize: 'none: an SVG without a width and height scales to fit',
+  measuring: '…',
+  chars: (n: number) => (n === 1 ? '1 character' : `${n.toLocaleString('en')} characters`),
+  overhead: (pct: string) => `${pct} longer than the file`,
+  textFile: 'Text file',
+  shownPart: (shown: number, total: number) =>
+    `Showing the first ${shown.toLocaleString('en')} of ${total.toLocaleString('en')} characters; Copy and Save… take all of them.`,
+  placeholder: 'Paste a data URI (data:image/png;base64,…) or bare base64…',
+  decodeHint:
+    'A data URI or bare base64, standard or URL-safe; spaces and line breaks are ignored. A percent-encoded data URI (data:image/svg+xml,%3Csvg…) works too, and so does CSS, HTML or Markdown that holds one.',
+  empty: 'The image shows here once you paste its base64.',
+  saveImage: 'Save image…',
+  mismatch: (declared: string, kind: string) => `The data URI says ${declared}, but the bytes are a ${kind} image: it is shown and saved as ${kind}.`,
+  cantShow: (kind: string) => `This system can't show ${kind} images, so there is no preview or pixel size; the data itself is fine.`,
+  damaged: (kind: string) => `This ${kind} image can't be shown: it is probably cut short or damaged.`,
+  errors: {
+    notImageFile: (name: string) =>
+      `“${name}” is not an image: its bytes are not a PNG, JPEG, GIF, WebP, BMP, ICO, SVG, AVIF, HEIC or TIFF image. Open one of those.`,
+    readFile: (name: string) => `Could not read “${name}”: it may have been moved or deleted. Open it again.`,
+    notImage: 'These bytes are not a PNG, JPEG, GIF, WebP, BMP, ICO, SVG, AVIF, HEIC or TIFF image. Check that all of the base64 was copied, and nothing else.',
+    text: (excerpt: string) => `These bytes are text (“${excerpt}”), not an image. To decode text, use the Base64 Text tool.`,
+    noComma: 'A data URI needs a comma before its data, as in data:image/png;base64,iVBOR…',
+    noData: 'There is no image data here: the base64 is empty.',
+  },
+};
+
+export const vi: typeof en = {
+  name: 'Base64 ảnh',
+  description: 'Chuyển ảnh thành data URI hoặc base64, và base64 trở lại thành ảnh để xem và lưu.',
+  toBase64: 'Ảnh → Base64',
+  toImage: 'Base64 → Ảnh',
+  format: 'Viết dạng',
+  formats: { dataUri: 'Data URI', base64: 'Chỉ base64', css: 'CSS background', html: 'HTML <img>', markdown: 'Ảnh Markdown' },
+  noFile: 'Mở một ảnh để chuyển nó thành base64. Ảnh được đọc ngay trên máy này, không tải lên đâu cả.',
+  reading: 'Đang đọc ảnh…',
+  preview: 'Xem trước',
+  previewAlt: 'Ảnh',
+  details: 'Thông tin ảnh',
+  kind: 'Định dạng',
+  pixelSize: 'Kích thước',
+  size: 'Dung lượng',
+  pixels: (width: number, height: number) => `${width} × ${height} px`,
+  noFixedSize: 'không có: SVG không ghi width và height sẽ co giãn vừa khung',
+  measuring: '…',
+  chars: (n: number) => `${n.toLocaleString('vi')} ký tự`,
+  overhead: (pct: string) => `dài hơn file ${pct}`,
+  textFile: 'File văn bản',
+  shownPart: (shown: number, total: number) =>
+    `Đang hiện ${shown.toLocaleString('vi')} ký tự đầu trong tổng số ${total.toLocaleString('vi')}; Sao chép và Lưu… lấy toàn bộ.`,
+  placeholder: 'Dán data URI (data:image/png;base64,…) hoặc base64…',
+  decodeHint:
+    'Data URI hoặc base64 thuần, chuẩn hay an toàn cho URL; bỏ qua dấu cách và xuống dòng. Nhận cả data URI mã hóa phần trăm (data:image/svg+xml,%3Csvg…) và đoạn CSS, HTML hay Markdown có chứa data URI.',
+  empty: 'Ảnh sẽ hiện ở đây khi bạn dán base64 của nó.',
+  saveImage: 'Lưu ảnh…',
+  mismatch: (declared: string, kind: string) =>
+    `Data URI ghi là ${declared}, nhưng dữ liệu thật là ảnh ${kind}: ảnh được hiển thị và lưu theo định dạng ${kind}.`,
+  cantShow: (kind: string) => `Hệ thống này không hiển thị được ảnh ${kind}, nên không có bản xem trước và kích thước; bản thân dữ liệu vẫn đúng.`,
+  damaged: (kind: string) => `Không hiển thị được ảnh ${kind} này: có lẽ nó bị cắt dở hoặc bị hỏng.`,
+  errors: {
+    notImageFile: (name: string) =>
+      `“${name}” không phải là ảnh: dữ liệu của nó không phải ảnh PNG, JPEG, GIF, WebP, BMP, ICO, SVG, AVIF, HEIC hay TIFF. Hãy mở một file thuộc các loại đó.`,
+    readFile: (name: string) => `Không đọc được “${name}”: có thể file đã bị chuyển đi hoặc bị xóa. Hãy mở lại.`,
+    notImage:
+      'Dữ liệu này không phải ảnh PNG, JPEG, GIF, WebP, BMP, ICO, SVG, AVIF, HEIC hay TIFF. Hãy kiểm tra xem đã sao chép đủ toàn bộ base64, và không lẫn gì khác.',
+    text: (excerpt: string) => `Dữ liệu này là văn bản (“${excerpt}”), không phải ảnh. Để giải mã văn bản, hãy dùng công cụ Base64 văn bản.`,
+    noComma: 'Data URI cần một dấu phẩy trước phần dữ liệu, ví dụ data:image/png;base64,iVBOR…',
+    noData: 'Không có dữ liệu ảnh: chuỗi base64 trống.',
+  },
+};
+
+export const zh: typeof en = {
+  name: 'Base64 图片',
+  description: '把图片转换为 data URI 或 base64，也能把 base64 还原成图片查看和保存。',
+  toBase64: '图片 → Base64',
+  toImage: 'Base64 → 图片',
+  format: '输出为',
+  formats: { dataUri: 'Data URI', base64: '仅 base64', css: 'CSS 背景', html: 'HTML <img>', markdown: 'Markdown 图片' },
+  noFile: '打开一张图片，把它转换为 base64。图片只在这台电脑上读取，不会上传。',
+  reading: '正在读取图片…',
+  preview: '预览',
+  previewAlt: '图片',
+  details: '图片信息',
+  kind: '格式',
+  pixelSize: '像素尺寸',
+  size: '大小',
+  pixels: (width: number, height: number) => `${width} × ${height} px`,
+  noFixedSize: '无：没有 width 和 height 的 SVG 会缩放以适应',
+  measuring: '…',
+  chars: (n: number) => `${n.toLocaleString('zh')} 个字符`,
+  overhead: (pct: string) => `比文件长 ${pct}`,
+  textFile: '文本文件',
+  shownPart: (shown: number, total: number) =>
+    `只显示了 ${total.toLocaleString('zh')} 个字符中的前 ${shown.toLocaleString('zh')} 个；复制和保存…会包含全部内容。`,
+  placeholder: '粘贴 data URI（data:image/png;base64,…）或纯 base64…',
+  decodeHint:
+    'data URI 或纯 base64，标准或 URL 安全的都可以；空格和换行会被忽略。百分号编码的 data URI（data:image/svg+xml,%3Csvg…）以及包含 data URI 的 CSS、HTML 或 Markdown 也可以。',
+  empty: '粘贴图片的 base64 后，图片会显示在这里。',
+  saveImage: '保存图片…',
+  mismatch: (declared: string, kind: string) => `data URI 写的是 ${declared}，但数据其实是 ${kind} 图片：按 ${kind} 显示和保存。`,
+  cantShow: (kind: string) => `本系统无法显示 ${kind} 图片，所以没有预览和像素尺寸；数据本身没有问题。`,
+  damaged: (kind: string) => `无法显示这张 ${kind} 图片：它可能不完整或已损坏。`,
+  errors: {
+    notImageFile: (name: string) =>
+      `“${name}”不是图片：它的内容不是 PNG、JPEG、GIF、WebP、BMP、ICO、SVG、AVIF、HEIC 或 TIFF 图片。请打开这些格式的文件。`,
+    readFile: (name: string) => `无法读取“${name}”：文件可能已被移动或删除。请重新打开。`,
+    notImage: '这些数据不是 PNG、JPEG、GIF、WebP、BMP、ICO、SVG、AVIF、HEIC 或 TIFF 图片。请检查是否复制了完整的 base64，且没有夹带其他内容。',
+    text: (excerpt: string) => `这些数据是文本（“${excerpt}”），不是图片。要解码文本，请使用 Base64 文本工具。`,
+    noComma: 'data URI 的数据前面需要一个逗号，例如 data:image/png;base64,iVBOR…',
+    noData: '这里没有图片数据：base64 是空的。',
+  },
+};

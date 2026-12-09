@@ -37,8 +37,10 @@ in the window, the AI app can do through MCP.
   encode and decode Base64, URLs and HTML entities, gzip text or files, escape strings for JSON, code, CSV, SQL or XML,
   decode a JWT and check its signature, convert dates and time zones or number bases, compare two texts or two lists,
   preview Markdown, count and transform text, test a regular expression or a JSONPath query, compute MD5 / SHA / CRC32
-  checksums and HMACs of text or files, and generate UUIDs, passwords and Lorem Ipsum. Nothing typed into a tool is
-  saved or sent anywhere.
+  checksums and HMACs of text or files, generate UUIDs, passwords and Lorem Ipsum, make and read QR codes, read X.509
+  certificates and chains, turn images into base64 and back, convert images to PNG or JPEG (WebP where the system
+  writes it) many at a time, and see an image as people with colour blindness do. Files can be opened, dropped on a
+  tool, or pasted as images. Nothing typed into a tool is saved or sent anywhere.
 - **Sync (optional):** sign in with Google in Settings → Account and your board, notes and drawings follow you to
   your other computers. Edits made offline sync when the connection is back; see [Sign-in and sync](#sign-in-and-sync).
 - **Look:** a hand-drawn bullet-journal style, described in [`DESIGN.md`](DESIGN.md), on light paper or a dark

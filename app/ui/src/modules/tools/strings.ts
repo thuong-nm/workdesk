@@ -10,10 +10,13 @@ import * as listCompare from './listCompare/strings';
 import * as markdown from './markdown/strings';
 import * as textAnalyzer from './textAnalyzer/strings';
 import * as textDiff from './textDiff/strings';
+import * as base64Image from './base64Image/strings';
 import * as base64Text from './base64Text/strings';
+import * as certificate from './certificate/strings';
 import * as gzip from './gzip/strings';
 import * as html from './html/strings';
 import * as jwt from './jwt/strings';
+import * as qrCode from './qrCode/strings';
 import * as url from './url/strings';
 import * as jsonFormat from './jsonFormat/strings';
 import * as sqlFormat from './sqlFormat/strings';
@@ -22,6 +25,8 @@ import * as lorem from './lorem/strings';
 import * as password from './password/strings';
 import * as uuid from './uuid/strings';
 import * as hash from './hash/strings';
+import * as colorBlind from './colorBlind/strings';
+import * as imageConvert from './imageConvert/strings';
 import * as jsonPath from './jsonPath/strings';
 import * as regex from './regex/strings';
 
@@ -36,10 +41,13 @@ export const toolEn = {
   markdown: markdown.en,
   textAnalyzer: textAnalyzer.en,
   textDiff: textDiff.en,
+  base64Image: base64Image.en,
   base64Text: base64Text.en,
+  certificate: certificate.en,
   gzip: gzip.en,
   html: html.en,
   jwt: jwt.en,
+  qrCode: qrCode.en,
   url: url.en,
   jsonFormat: jsonFormat.en,
   sqlFormat: sqlFormat.en,
@@ -48,6 +56,8 @@ export const toolEn = {
   password: password.en,
   uuid: uuid.en,
   hash: hash.en,
+  colorBlind: colorBlind.en,
+  imageConvert: imageConvert.en,
   jsonPath: jsonPath.en,
   regex: regex.en,
 };
@@ -63,10 +73,13 @@ export const toolVi: typeof toolEn = {
   markdown: markdown.vi,
   textAnalyzer: textAnalyzer.vi,
   textDiff: textDiff.vi,
+  base64Image: base64Image.vi,
   base64Text: base64Text.vi,
+  certificate: certificate.vi,
   gzip: gzip.vi,
   html: html.vi,
   jwt: jwt.vi,
+  qrCode: qrCode.vi,
   url: url.vi,
   jsonFormat: jsonFormat.vi,
   sqlFormat: sqlFormat.vi,
@@ -75,6 +88,8 @@ export const toolVi: typeof toolEn = {
   password: password.vi,
   uuid: uuid.vi,
   hash: hash.vi,
+  colorBlind: colorBlind.vi,
+  imageConvert: imageConvert.vi,
   jsonPath: jsonPath.vi,
   regex: regex.vi,
 };
@@ -90,10 +105,13 @@ export const toolZh: typeof toolEn = {
   markdown: markdown.zh,
   textAnalyzer: textAnalyzer.zh,
   textDiff: textDiff.zh,
+  base64Image: base64Image.zh,
   base64Text: base64Text.zh,
+  certificate: certificate.zh,
   gzip: gzip.zh,
   html: html.zh,
   jwt: jwt.zh,
+  qrCode: qrCode.zh,
   url: url.zh,
   jsonFormat: jsonFormat.zh,
   sqlFormat: sqlFormat.zh,
@@ -102,6 +120,8 @@ export const toolZh: typeof toolEn = {
   password: password.zh,
   uuid: uuid.zh,
   hash: hash.zh,
+  colorBlind: colorBlind.zh,
+  imageConvert: imageConvert.zh,
   jsonPath: jsonPath.zh,
   regex: regex.zh,
 };
