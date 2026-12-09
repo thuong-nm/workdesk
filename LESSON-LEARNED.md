@@ -17,6 +17,23 @@ Entry format:
 
 ---
 
+## 2026-12-09 — The first Store submission run stopped at sign-in (923e116)
+
+- **Symptom:** MSIX run 48246266529 (by hand, `v1.9.0`, draft): "Submit to the Microsoft Store" failed at "Sign in to
+  Partner Center" with `crit: MSStore.CLI.Program[0] SellerId is not set.` from `msstore settings --enableTelemetry
+  false`, exit code -1. Its environment also showed `VERSION: 1.9.0.0`.
+- **Root cause:** two mistakes in the new job. `msstore` refuses every command but `reconfigure` until it has
+  credentials, and the telemetry switch ran first. And the version read from the package's file name is the MSIX
+  version, with a fourth part (`1.9.0.0`, RELEASING.md → Microsoft Store), so the next step would have looked for
+  `docs/release-notes/v1.9.0.0.md`.
+- **Fix:** `.github/workflows/msix.yml`: `reconfigure` first, then the telemetry switch; the build job also outputs
+  `release` (the version without its fourth part), used for the release notes and the summary; the sign-in step
+  checks that `docs/release-notes/v<release>.md` exists before anything is uploaded.
+- **Verified by:** the next run by hand in draft mode (see the commit after this one). The fix itself can only be
+  tried on GitHub's Windows runner with the Partner Center credentials.
+- **Lesson:** read the tool's own source for what each command needs before chaining them in CI, and when a value
+  comes from a file name, check which version it is (MSIX `x.y.z.0` vs the release `x.y.z`).
+
 ## 2026-12-09 — The Image Converter could fill the webview's memory
 
 - **Symptom:** none seen yet; found in review of phase 3. The list took 200 images, and each converted one stays in

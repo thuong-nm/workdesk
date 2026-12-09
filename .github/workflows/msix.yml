@@ -6,7 +6,7 @@ name: MSIX
 #   Workdesk_<version>_x64.test.msix  the same, signed with a throwaway self-signed certificate, to try it first
 #   workdesk-test.cer                 that certificate: import it into Cert:\LocalMachine\TrustedPeople, then open
 #                                     the .test.msix
-# Then submits it to the Store (D135): for a release tag once the owner approves the run, by hand only when asked.
+# Then submits it to the Store (D135): for every release tag, and by hand only when asked.
 # Runs for every release tag, and by hand (Actions → MSIX → Run workflow) on any branch, tag or commit. Steps and
 # checks: RELEASING.md → Microsoft Store.
 
@@ -37,6 +37,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,7 +66,10 @@ jobs:
         shell: pwsh
         run: |
           $name = (Get-ChildItem target\msix\Workdesk_*_x64.msix).Name
-          "version=$($name -replace '^Workdesk_(.+)_x64\.msix$', '$1')" >> $env:GITHUB_OUTPUT
+          $version = $name -replace '^Workdesk_(.+)_x64\.msix$', '$1'
+          "version=$version" >> $env:GITHUB_OUTPUT
+          # The package's version is the release's with a fourth part, always 0 (1.9.0 → 1.9.0.0).
+          "release=$($version -replace '^(\d+\.\d+\.\d+)\.0$', '$1')" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         with:
           name: workdesk-msix-${{ steps.version.outputs.version }}
@@ -75,9 +79,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Puts the package in a new submission of Work Desk, with "What's new" from docs/release-notes/v<version>.md, and
+  # Puts the package in a new submission of Work Desk, with "What's new" from docs/release-notes/v<release>.md, and
   # sends it for certification (D135). The environment holds the Partner Center credentials, which no other job can
-  # read, and makes the run wait for the owner's approval: the moment to try the test copy (RELEASING.md).
+  # read, and lets only main and v* tags use them.
   submit:
     name: Submit to the Microsoft Store
     needs: msix
@@ -86,6 +90,7 @@ jobs:
     environment: microsoft-store
     env:
       VERSION: ${{ needs.msix.outputs.version }}
+      RELEASE: ${{ needs.msix.outputs.release }}
       PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
       SEND: ${{ github.event_name == 'push' || inputs.submit == 'submit' }}
     steps:
@@ -114,9 +119,11 @@ jobs:
           foreach ($name in 'TENANT_ID', 'SELLER_ID', 'CLIENT_ID', 'CLIENT_SECRET', 'PRODUCT_ID') {
             if (-not [Environment]::GetEnvironmentVariable($name)) { throw "$name is empty: see RELEASING.md → Microsoft Store." }
           }
+          if (-not (Test-Path "docs/release-notes/v${env:RELEASE}.md")) { throw "docs/release-notes/v${env:RELEASE}.md is missing on this branch." }
           $PSNativeCommandUseErrorActionPreference = $true
-          msstore settings --enableTelemetry false
           msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          # Only once it is configured: before, every command but reconfigure stops at "SellerId is not set".
+          msstore settings --enableTelemetry false
       # A new draft from the last published submission, with this package in place of the old one. It replaces a
       # draft left from before, so it comes before any change to the draft.
       - name: Upload the package
@@ -133,7 +140,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           msstore submission get $env:PRODUCT_ID > before.json
-          node scripts/store-notes.mjs apply "docs/release-notes/v$env:VERSION.md" $env:VERSION before.json updated.json
+          node scripts/store-notes.mjs apply "docs/release-notes/v${env:RELEASE}.md" $env:RELEASE before.json updated.json
           $json = Get-Content -Raw -Encoding utf8 updated.json
           # Windows passes at most 32,767 characters on a command line.
           if ($json.Length -gt 30000) { throw "The submission is $($json.Length) characters, too long to pass to msstore: fill in What's new in Partner Center." }
@@ -156,4 +163,4 @@ jobs:
           $what = if ($env:SENT -eq 'success') { 'sent for certification (up to three business days)' }
             elseif ($env:NOTES -eq 'success') { 'left as a draft in Partner Center' }
             else { 'not sent: see the steps above; a draft may be left in Partner Center' }
-          "Workdesk ${env:VERSION} in the Microsoft Store: $what." >> $env:GITHUB_STEP_SUMMARY
+          "Workdesk ${env:RELEASE} (package ${env:VERSION}) in the Microsoft Store: $what." >> $env:GITHUB_STEP_SUMMARY

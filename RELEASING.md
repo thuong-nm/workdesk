@@ -197,7 +197,7 @@ the same is `pnpm --dir app tauri build --no-bundle`, then `./scripts/package-ms
 `target\msix\`). The package version is the Cargo version followed by `.0`; it must be higher than the version
 already in the Store, and pre-releases can't be packaged.
 
-Before each submission, try the test copy (the workflow waits for this, see below):
+To try a package before it reaches anyone (the workflow submits a release without waiting for this, see below):
 
 1. As administrator: `Import-Certificate -FilePath workdesk-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`,
    then open `Workdesk_<version>_x64.test.msix`.
@@ -208,16 +208,15 @@ Before each submission, try the test copy (the workflow waits for this, see belo
 4. Signing in with Google survives a restart of the app.
 5. Uninstall the test copy before installing from the Store: both have the same identity but different signatures.
 
-### Submitting (automatic, after approval)
+### Submitting (automatic)
 
-For a `v*` tag the workflow's second job, **Submit to the Microsoft Store**, waits for approval in the GitHub
-environment `microsoft-store` (the owner gets a notification; Actions → the MSIX run → **Review deployments**).
-Approve once the test copy has passed. The job then signs in to Partner Center with the Microsoft Store Developer CLI
+For a `v*` tag the workflow's second job, **Submit to the Microsoft Store**, runs as soon as the package is built,
+with no approval (the owner's choice, D135). It signs in to Partner Center with the Microsoft Store Developer CLI
 (`msstore`), puts the unsigned `.msix` in a new submission made from the last published one, sets **What's new** in
 every listing language from the release notes (`node scripts/store-notes.mjs text docs/release-notes/v<version>.md
 <version>` shows the text), checks that the listings came back otherwise unchanged, and sends the submission for
-certification, which takes up to three business days. The run's summary says how it ended. Rejecting the approval
-submits nothing.
+certification, which takes up to three business days. The run's summary says how it ended. To keep a release out of
+the Store, cancel the MSIX run before its second job starts.
 
 By hand: Actions → MSIX → Run workflow on `main`, with **ref** the tag (for example `v1.9.0`) and **Microsoft Store**
 `draft` (a submission left as a draft in Partner Center, to look at) or `submit`. A later run replaces a draft left by
@@ -231,8 +230,8 @@ One-time setup (done for `thuong-nm/workdesk`; again only for a new app or new c
 1. A Microsoft Entra ID tenant associated with the Partner Center account (Account settings → Tenants), an app
    registered in it (single tenant) with a client secret, and that app added in Partner Center → User management →
    Microsoft Entra applications with the **Manager** role. One app serves every product of the account.
-2. The environment `microsoft-store` (Settings → Environments): the owner as required reviewer, deployments from
-   `main` and `v*` tags only. Its secrets: `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, `MSSTORE_SELLER_ID` (Partner
+2. The environment `microsoft-store` (Settings → Environments): no reviewer, deployments from `main` and `v*` tags
+   only (add the owner as required reviewer to approve each submission by hand again). Its secrets: `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, `MSSTORE_SELLER_ID` (Partner
    Center → Account settings) and `MSSTORE_CLIENT_SECRET`; its variable `MSSTORE_PRODUCT_ID`, the Store ID (Product
    identity). Set the secret without it showing: `gh secret set MSSTORE_CLIENT_SECRET --repo thuong-nm/workdesk
    --env microsoft-store`, then paste it when asked.

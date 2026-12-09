@@ -1088,18 +1088,19 @@ of dependency pre-bundling, because it finds its worker and `.wasm` next to itse
 
 ## After 1.9.0: submitting to the Microsoft Store
 
-**D135 — A release reaches the Microsoft Store from CI, after the owner approves the run.** Asked by the user, who
-submitted each version by hand (D84). The MSIX workflow's second job submits with the Microsoft Store Developer CLI
-(`msstore`, pinned with the action that installs it), the tool Microsoft documents for this; the submission API under
-it needs a Microsoft Entra application with the Manager role in Partner Center, which works with the Individual
-account. The job runs in a GitHub environment, `microsoft-store`, that holds the Partner Center credentials, so no
-other job, workflow or pull request can read them, and that waits for the owner's approval, which is when the test copy
-is tried (RELEASING.md); a run by hand can stop at a draft. It uploads the package into a new submission made from the
-last published one and sets **What's new**, in every listing language, from the release notes as plain text cut to the
-Store's 1,500 characters at a whole line, with a link to the full notes. The CLI replaces a submission's whole JSON,
-listings included, so the JSON is edited in Node (PowerShell's `ConvertFrom-Json` rewrites date-like strings), the
-listings are read back and compared before anything is sent, and the JSON, which holds upload URLs, is never printed in
-the public logs. The CLI's telemetry is turned off.
+**D135 — A release reaches the Microsoft Store from CI, with no approval step.** Asked by the user, who submitted each
+version by hand (D84). The MSIX workflow's second job submits with the Microsoft Store Developer CLI (`msstore`, pinned
+with the action that installs it), the tool Microsoft documents for this; the submission API under it needs a Microsoft
+Entra application with the Manager role in Partner Center, which works with the Individual account. The job runs in a
+GitHub environment, `microsoft-store`, that holds the Partner Center credentials, so no other job, workflow or pull
+request can read them, and lets only `main` and `v*` tags use them. It first waited for the owner's approval, the
+moment to try the test copy; the owner chose to drop that, so a tag goes to certification without anyone trying the
+package (the environment can take a reviewer again). A run by hand can stop at a draft. It uploads the package into a
+new submission made from the last published one and sets **What's new**, in every listing language, from the release
+notes as plain text cut to the Store's 1,500 characters at a whole line, with a link to the full notes. The CLI
+replaces a submission's whole JSON, listings included, so the JSON is edited in Node (PowerShell's `ConvertFrom-Json`
+rewrites date-like strings), the listings are read back and compared before anything is sent, and the JSON, which holds
+upload URLs, is never printed in the public logs. The CLI's telemetry is turned off.
 
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
