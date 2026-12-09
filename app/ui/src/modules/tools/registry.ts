@@ -54,6 +54,7 @@ export const TOOLS: readonly ToolDef[] = [
   // Testers
   { id: 'jsonPath', group: 'testers', keywords: 'jsonpath json path query filter', load: () => import('./jsonPath/View') },
   { id: 'regex', group: 'testers', keywords: 'regex regexp regular expression match replace test', load: () => import('./regex/View') },
+  { id: 'xmlXsd', group: 'testers', keywords: 'xml xsd schema validate validation valid well-formed libxml2 xmllint', load: () => import('./xmlXsd/View') },
 ];
 
 /** What the module opens the first time. */

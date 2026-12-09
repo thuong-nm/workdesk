@@ -29,6 +29,7 @@ import * as colorBlind from './colorBlind/strings';
 import * as imageConvert from './imageConvert/strings';
 import * as jsonPath from './jsonPath/strings';
 import * as regex from './regex/strings';
+import * as xmlXsd from './xmlXsd/strings';
 
 export const toolEn = {
   date: date.en,
@@ -60,6 +61,7 @@ export const toolEn = {
   imageConvert: imageConvert.en,
   jsonPath: jsonPath.en,
   regex: regex.en,
+  xmlXsd: xmlXsd.en,
 };
 
 export const toolVi: typeof toolEn = {
@@ -92,6 +94,7 @@ export const toolVi: typeof toolEn = {
   imageConvert: imageConvert.vi,
   jsonPath: jsonPath.vi,
   regex: regex.vi,
+  xmlXsd: xmlXsd.vi,
 };
 
 export const toolZh: typeof toolEn = {
@@ -124,6 +127,7 @@ export const toolZh: typeof toolEn = {
   imageConvert: imageConvert.zh,
   jsonPath: jsonPath.zh,
   regex: regex.zh,
+  xmlXsd: xmlXsd.zh,
 };
 
 export type ToolId = keyof typeof toolEn;

@@ -36,7 +36,8 @@ in the window, the AI app can do through MCP.
   exact), convert JSON to YAML and back or a JSON array into a table or CSV, read a cron expression and its next runs,
   encode and decode Base64, URLs and HTML entities, gzip text or files, escape strings for JSON, code, CSV, SQL or XML,
   decode a JWT and check its signature, convert dates and time zones or number bases, compare two texts or two lists,
-  preview Markdown, count and transform text, test a regular expression or a JSONPath query, compute MD5 / SHA / CRC32
+  preview Markdown, count and transform text, test a regular expression or a JSONPath query, check XML against an XSD
+  schema (with libxml2, as `xmllint` does), compute MD5 / SHA / CRC32
   checksums and HMACs of text or files, generate UUIDs, passwords and Lorem Ipsum, make and read QR codes, read X.509
   certificates and chains, turn images into base64 and back, convert images to PNG or JPEG (WebP where the system
   writes it) many at a time, and see an image as people with colour blindness do. Files can be opened, dropped on a

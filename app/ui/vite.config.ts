@@ -18,6 +18,9 @@ export default defineConfig({
     watch: { ignored: ['**/src-tauri/**'] },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
+  // xmllint-wasm finds its worker and its .wasm file next to itself (`new URL(…, import.meta.url)`); pre-bundled into
+  // node_modules/.vite it would look for them there, so the dev server serves it as it is.
+  optimizeDeps: { exclude: ['xmllint-wasm'] },
   build: {
     outDir: 'dist',
     target: 'es2021',

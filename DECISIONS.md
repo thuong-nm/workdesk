@@ -1005,20 +1005,20 @@ as "Claude" and shows Claude's. Other apps (Cursor, VS Code…) keep their name 
 ## After 1.8.0: Tools
 
 **D130 — The tools run in the UI and keep nothing.** Asked by the user: a **Tools** module of developer utilities
-(converters, text, encoders / decoders, formatters, generators, graphic, testers; 31 tools, grouped and ordered as the
+(converters, text, encoders / decoders, formatters, generators, graphic, testers; 30 tools, grouped and ordered as the
 user listed them). They hold no data, and Claude can do all of them itself, so D1 (core owns the rules, one code path
 for the UI and Claude) has nothing to share: each tool is TypeScript in `app/ui/src/modules/tools/<id>/` (a pure
 `logic.ts`, tested with vitest, and a view) and runs offline, in the app and in the browser preview alike. No core
 code, table, sync, protocol change or MCP tool. What is typed into a tool stays in memory while the app runs (leaving a
 tool or the module and coming back finds it) and is never written to disk, because it may be a token, a password or a
 key; only the open tool and a tool's options are remembered, on this computer (localStorage, like the board's sort,
-D76). A tool's view and its libraries load the first time it is opened, so the app starts no slower; a library must
-run under the app's CSP (`script-src 'self'`, so no `eval`), which `vite dev` does not enforce. A tool's text lives
-beside it (`<id>/strings.ts`, en / vi / zh) and is gathered into `S.tool`, so a missing translation still fails the
-typecheck. The one command the tools need is `files_save`: the bytes, sent raw as the request's body (not JSON, so a
-file of hundreds of megabytes costs no base64), to the path the save dialog returned (D61), which travels in a header;
-text goes as its UTF-8 bytes too, so it is written exactly instead of NFC-normalised like every IPC string. (A batch
-of files has a second command, `files_save_to_folder`, D133.)
+D76). A tool's view and its libraries load the first time it is opened, so the app starts no slower; a library must run
+under the app's CSP (`script-src 'self'`, so no `eval`; WebAssembly since D134), which `vite dev` does not enforce. A
+tool's text lives beside it (`<id>/strings.ts`, en / vi / zh) and is gathered into `S.tool`, so a missing translation
+still fails the typecheck. The one command the tools need is `files_save`: the bytes, sent raw as the request's body
+(not JSON, so a file of hundreds of megabytes costs no base64), to the path the save dialog returned (D61), which
+travels in a header; text goes as its UTF-8 bytes too, so it is written exactly instead of NFC-normalised like every
+IPC string. (A batch of files has a second command, `files_save_to_folder`, D133.)
 
 **D131 — JSONPath is our own RFC 9535 evaluator; libraries are checked for what the webviews can run.** Left open by
 the plan (it named jsonpath-plus). jsonpath-plus evaluates filters either with `new Function` (blocked by the CSP) or
@@ -1065,6 +1065,24 @@ PFX are named and refused, PFX with the `openssl` command that extracts the cert
 to 1,600 px and once more at up to 3,200 px; a code in another encoding is decoded by its ECI (Latin-1 by default),
 and a link opens only when clicked, and only over http(s). The colour blindness simulation is Machado, Oliveira and
 Fernandes (2009) in linear RGB, in 10 % steps of severity, with achromatopsia blending towards luminance.
+
+**D134 — XML is checked against an XSD by libxml2 compiled to WebAssembly, which the CSP now allows.** Chosen by the
+user from the plan's options (WebAssembly in the UI; libxml2 in Rust; no XSD). The webviews have no XSD validator and
+no JavaScript one is complete, so the XML / XSD tool runs xmllint itself through `xmllint-wasm`, pinned to 5.3.0
+exactly because the tool reads xmllint's report (one `file:line: kind : message` line per problem, a parse error
+followed by the text around it and a caret) and an update has to be checked against it. `script-src` gains
+`'wasm-unsafe-eval'`, which lets the page compile WebAssembly and nothing more: `eval` and `new Function` stay blocked,
+and the `.wasm` file (779 kB, 278 kB gzipped, fetched only when the tool opens) comes from `'self'` like every script.
+The library runs each check in a worker of its own, started from the tool's worker, so the runner (D132) stops it with
+the rest when a new input comes or after 20 s; where the tool's worker can't start, the page calls the library
+directly, without the time limit. xmllint gets 16 MiB and may grow to 512 MiB; more than 20 MB of input (XML, schema
+and included files together) is refused, and running out of memory is reported as that. It is run as
+`xmllint --schema schema.xsd --noout document.xml` over an in-memory file system holding only those two and the files
+added under "Included files", by the name the schema's `schemaLocation` gives them (the tool lists the plain names it
+refers to that are missing); so nothing is read from the disk or the network, no DTD is loaded and no entity is
+expanded. A schema that doesn't compile is the schema's problem, with the files it lacks named; otherwise the XML is
+either not well-formed or breaks the schema, each problem with its file and line. In `vite dev` the library is kept out
+of dependency pre-bundling, because it finds its worker and `.wasm` next to itself.
 
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
