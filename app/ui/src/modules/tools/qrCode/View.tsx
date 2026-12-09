@@ -2,8 +2,8 @@ import { S } from '@/lib/strings';
 import { Choice, NumberOption, OptionBar } from '../components/Options';
 import { useToolState } from '../store';
 import { LEVELS, MARGIN, RECOVERY, SIZE } from './logic';
-import { MakePane } from './Make';
-import { ReadPane } from './Read';
+import { MakePane } from './MakePane';
+import { ReadPane } from './ReadPane';
 import { CHOICES, DEFAULTS, PERSIST } from './state';
 
 /**

@@ -17,6 +17,22 @@ Entry format:
 
 ---
 
+## 2026-12-09 — The UI stopped building on Windows: `Read.tsx` beside `read.ts` (broken since 2202230)
+
+- **Symptom:** CI's "Rust on Windows (clippy)" job failed at `pnpm ui:build` from 2202230 on: `TS1149: File name
+  '…/qrCode/Read.ts' differs from already included file name '…/qrCode/read.ts' only in casing` and `Module './Read'
+  has no exported member 'ReadPane'`. Typecheck, build and tests passed on Linux, and the Linux CI jobs were green.
+- **Root cause:** the QR Code tool had its reading logic in `read.ts` and its reading pane in `Read.tsx`. On a
+  case-insensitive file system (Windows, and macOS by default) `import './Read'` tries `Read.ts` first, which is
+  `read.ts`, so the view got the logic file. The release's Windows and macOS builds would have failed the same way.
+- **Fix:** the panes are named after what they export, `qrCode/MakePane.tsx` and `qrCode/ReadPane.tsx`. A new
+  `app/ui/scripts/check-names.mjs`, run by `pnpm lint`, fails when two names in one folder of `src/` differ only in
+  case once the extension is dropped (folders included).
+- **Verified by:** typecheck, lint and the QR tests on Linux; the check fails on a copy of the old folder and passes on
+  `src/`; CI's Windows job after the push. Not checked on macOS (no macOS job in CI).
+- **Lesson:** this machine's file system tells `read.ts` and `Read.tsx` apart and the users' don't. Don't give two
+  files in a folder names that differ only in case; `pnpm lint` now catches it before CI's Windows job does.
+
 ## 2026-12-09 — Reading a QR code would have crashed in the built app only (Tools phase 3, before its commit)
 
 - **Symptom:** in the production build the QR Code tool's reader threw "jsQR is not a function"; vitest and
