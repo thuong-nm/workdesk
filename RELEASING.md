@@ -188,7 +188,8 @@ computers without the Store.
 | `packaging/msix/Assets/` | Package images, made from `app-icon.svg` by `node scripts/msix-assets.mjs` (run it again after changing the icon) |
 | `packaging/msix/listing/app-tile-{300,150,71}.png` | The 1:1 Store logos (300×300, 150×150, 71×71), uploaded by hand in the Store listing |
 | `scripts/package-msix.ps1` | Lays out the package, runs `makepri` and `makeappx` (Windows SDK) |
-| `.github/workflows/msix.yml` | Builds the package on Windows for every `v*` tag, and by hand (Actions → MSIX → Run workflow) |
+| `.github/workflows/msix.yml` | Builds the package on Windows for every `v*` tag, and by hand (Actions → MSIX → Run workflow); then submits it to the Store once approved (D135) |
+| `scripts/store-notes.mjs` | Turns `docs/release-notes/v<version>.md` into the Store's "What's new" (plain text, at most 1,500 characters) and sets it in the submission |
 
 The workflow's artifact `workdesk-msix-<version>` holds the unsigned `Workdesk_<version>_x64.msix` to upload, and
 `Workdesk_<version>_x64.test.msix` with `workdesk-test.cer` to try first. On a Windows machine with the Windows SDK
@@ -196,7 +197,7 @@ the same is `pnpm --dir app tauri build --no-bundle`, then `./scripts/package-ms
 `target\msix\`). The package version is the Cargo version followed by `.0`; it must be higher than the version
 already in the Store, and pre-releases can't be packaged.
 
-Before each submission, try the test copy:
+Before each submission, try the test copy (the workflow waits for this, see below):
 
 1. As administrator: `Import-Certificate -FilePath workdesk-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`,
    then open `Workdesk_<version>_x64.test.msix`.
@@ -207,9 +208,36 @@ Before each submission, try the test copy:
 4. Signing in with Google survives a restart of the app.
 5. Uninstall the test copy before installing from the Store: both have the same identity but different signatures.
 
-To submit: Partner Center → Work Desk → **Update** (a new submission copied from the last one) → Packages: upload
-the unsigned `.msix` and remove the old one → Store listings: **What's new** from the release notes, as plain text
-of at most 1,500 characters → Submit. Certification takes up to three business days.
+### Submitting (automatic, after approval)
+
+For a `v*` tag the workflow's second job, **Submit to the Microsoft Store**, waits for approval in the GitHub
+environment `microsoft-store` (the owner gets a notification; Actions → the MSIX run → **Review deployments**).
+Approve once the test copy has passed. The job then signs in to Partner Center with the Microsoft Store Developer CLI
+(`msstore`), puts the unsigned `.msix` in a new submission made from the last published one, sets **What's new** in
+every listing language from the release notes (`node scripts/store-notes.mjs text docs/release-notes/v<version>.md
+<version>` shows the text), checks that the listings came back otherwise unchanged, and sends the submission for
+certification, which takes up to three business days. The run's summary says how it ended. Rejecting the approval
+submits nothing.
+
+By hand: Actions → MSIX → Run workflow on `main`, with **ref** the tag (for example `v1.9.0`) and **Microsoft Store**
+`draft` (a submission left as a draft in Partner Center, to look at) or `submit`. A later run replaces a draft left by
+an earlier one. Don't edit a submission the workflow made in Partner Center and then run the workflow on it: once
+Partner Center has changed a submission, the CLI can no longer send it. To submit by hand instead: Partner Center →
+Work Desk → **Update** → Packages: upload the unsigned `.msix` and remove the old one → Store listings: **What's new**
+(the text above) → Submit.
+
+One-time setup (done for `thuong-nm/workdesk`; again only for a new app or new credentials):
+
+1. A Microsoft Entra ID tenant associated with the Partner Center account (Account settings → Tenants), an app
+   registered in it (single tenant) with a client secret, and that app added in Partner Center → User management →
+   Microsoft Entra applications with the **Manager** role. One app serves every product of the account.
+2. The environment `microsoft-store` (Settings → Environments): the owner as required reviewer, deployments from
+   `main` and `v*` tags only. Its secrets: `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, `MSSTORE_SELLER_ID` (Partner
+   Center → Account settings) and `MSSTORE_CLIENT_SECRET`; its variable `MSSTORE_PRODUCT_ID`, the Store ID (Product
+   identity). Set the secret without it showing: `gh secret set MSSTORE_CLIENT_SECRET --repo thuong-nm/workdesk
+   --env microsoft-store`, then paste it when asked.
+3. The client secret expires (at most 24 months after it was made): make a new one in Entra and set it again the
+   same way before then, or the job fails at "Sign in to Partner Center".
 
 ## Notes
 

@@ -6,8 +6,9 @@ name: MSIX
 #   Workdesk_<version>_x64.test.msix  the same, signed with a throwaway self-signed certificate, to try it first
 #   workdesk-test.cer                 that certificate: import it into Cert:\LocalMachine\TrustedPeople, then open
 #                                     the .test.msix
-# Runs for every release tag, and by hand (Actions → MSIX → Run workflow) on any branch, tag or commit. Needs no
-# secret. Steps and checks: RELEASING.md → Microsoft Store.
+# Then submits it to the Store (D135): for a release tag once the owner approves the run, by hand only when asked.
+# Runs for every release tag, and by hand (Actions → MSIX → Run workflow) on any branch, tag or commit. Steps and
+# checks: RELEASING.md → Microsoft Store.
 
 on:
   push:
@@ -18,6 +19,11 @@ on:
         description: Tag, branch or commit to package (empty = the branch selected above)
         required: false
         default: ''
+      submit:
+        description: 'Microsoft Store: none; draft (a submission left as a draft in Partner Center); submit (sent for certification)'
+        type: choice
+        options: ['none', 'draft', 'submit']
+        default: 'none'
 
 permissions:
   contents: read
@@ -29,6 +35,8 @@ jobs:
   msix:
     name: Build the MSIX
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,3 +74,86 @@ jobs:
             target/msix/workdesk-test.cer
           if-no-files-found: error
           retention-days: 30
+
+  # Puts the package in a new submission of Work Desk, with "What's new" from docs/release-notes/v<version>.md, and
+  # sends it for certification (D135). The environment holds the Partner Center credentials, which no other job can
+  # read, and makes the run wait for the owner's approval: the moment to try the test copy (RELEASING.md).
+  submit:
+    name: Submit to the Microsoft Store
+    needs: msix
+    if: github.event_name == 'push' || inputs.submit == 'draft' || inputs.submit == 'submit'
+    runs-on: windows-latest
+    environment: microsoft-store
+    env:
+      VERSION: ${{ needs.msix.outputs.version }}
+      PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+      SEND: ${{ github.event_name == 'push' || inputs.submit == 'submit' }}
+    steps:
+      # This commit's script and notes, whatever ref was packaged: the notes of every release are on main.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: workdesk-msix-${{ needs.msix.outputs.version }}
+          path: msix
+      # Puts the Microsoft Store Developer CLI (msstore) on PATH, at a version known to work with the steps below.
+      - uses: microsoft/microsoft-store-apppublisher@v1.4
+        with:
+          version: v0.4.5
+      - name: Sign in to Partner Center
+        id: signin
+        shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          foreach ($name in 'TENANT_ID', 'SELLER_ID', 'CLIENT_ID', 'CLIENT_SECRET', 'PRODUCT_ID') {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "$name is empty: see RELEASING.md → Microsoft Store." }
+          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          msstore settings --enableTelemetry false
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+      # A new draft from the last published submission, with this package in place of the old one. It replaces a
+      # draft left from before, so it comes before any change to the draft.
+      - name: Upload the package
+        id: upload
+        shell: pwsh
+        run: msstore publish "msix/Workdesk_${env:VERSION}_x64.msix" --appId $env:PRODUCT_ID --noCommit
+      # Every listing language gets the same text (scripts/store-notes.mjs edits the JSON). The listings must come
+      # back unchanged but for it, or the run stops before anything is sent. The submission JSON holds upload URLs:
+      # it stays in files and is never printed.
+      - name: Fill in "What's new"
+        id: notes
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          msstore submission get $env:PRODUCT_ID > before.json
+          node scripts/store-notes.mjs apply "docs/release-notes/v$env:VERSION.md" $env:VERSION before.json updated.json
+          $json = Get-Content -Raw -Encoding utf8 updated.json
+          # Windows passes at most 32,767 characters on a command line.
+          if ($json.Length -gt 30000) { throw "The submission is $($json.Length) characters, too long to pass to msstore: fill in What's new in Partner Center." }
+          msstore submission update $env:PRODUCT_ID $json
+          msstore submission get $env:PRODUCT_ID > after.json
+          node scripts/store-notes.mjs check updated.json after.json
+      - name: Send for certification
+        id: send
+        if: env.SEND == 'true'
+        shell: pwsh
+        run: msstore submission publish $env:PRODUCT_ID
+      - name: Where the submission stands
+        if: always() && steps.signin.outcome == 'success'
+        shell: pwsh
+        env:
+          NOTES: ${{ steps.notes.outcome }}
+          SENT: ${{ steps.send.outcome }}
+        run: |
+          msstore submission status $env:PRODUCT_ID
+          $what = if ($env:SENT -eq 'success') { 'sent for certification (up to three business days)' }
+            elseif ($env:NOTES -eq 'success') { 'left as a draft in Partner Center' }
+            else { 'not sent: see the steps above; a draft may be left in Partner Center' }
+          "Workdesk ${env:VERSION} in the Microsoft Store: $what." >> $env:GITHUB_STEP_SUMMARY
