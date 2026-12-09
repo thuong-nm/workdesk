@@ -17,6 +17,20 @@ Entry format:
 
 ---
 
+## 2026-12-09 — A Store submission's upload URL was printed in the public Actions log (c0858af)
+
+- **Symptom:** in MSIX run 48248651280 (draft, `v1.9.0`), the log of "Fill in What's new" held the whole submission
+  JSON, including `FileUploadUrl`, a signed URL that can write to the draft submission's package storage. The
+  repository is public, so its Actions logs are too.
+- **Root cause:** `msstore submission update` prints the updated submission on stdout, and the step left it there;
+  only `submission get`, whose output was known, had been sent to a file.
+- **Fix:** `.github/workflows/msix.yml`: the stdout of `submission update` and of `submission publish` (never run
+  before) goes to files that are never printed. The run's logs were deleted (`DELETE …/actions/runs/48248651280/logs`,
+  then a 404), the local copies too, and the next submission replaced that draft, so the URL leads nowhere.
+- **Verified by:** the logs API answers 404 for that run; the next run's log has no `FileUploadUrl`.
+- **Lesson:** in a public repository's CI, send the stdout of every command that talks to an API to a file unless
+  its output is known to be safe, and grep the first real run's log for URLs and tokens before trusting the job.
+
 ## 2026-12-09 — The first Store submission run stopped at sign-in (923e116)
 
 - **Symptom:** MSIX run 48246266529 (by hand, `v1.9.0`, draft): "Submit to the Microsoft Store" failed at "Sign in to

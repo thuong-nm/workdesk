@@ -144,14 +144,16 @@ jobs:
           $json = Get-Content -Raw -Encoding utf8 updated.json
           # Windows passes at most 32,767 characters on a command line.
           if ($json.Length -gt 30000) { throw "The submission is $($json.Length) characters, too long to pass to msstore: fill in What's new in Partner Center." }
-          msstore submission update $env:PRODUCT_ID $json
+          # update prints the whole submission, upload URLs included: into a file, never the public log.
+          msstore submission update $env:PRODUCT_ID $json > updated-reply.json
           msstore submission get $env:PRODUCT_ID > after.json
           node scripts/store-notes.mjs check updated.json after.json
       - name: Send for certification
         id: send
         if: env.SEND == 'true'
         shell: pwsh
-        run: msstore submission publish $env:PRODUCT_ID
+        # Like update, it may print the submission: into a file (progress still shows, on stderr).
+        run: msstore submission publish $env:PRODUCT_ID > published-reply.json
       - name: Where the submission stands
         if: always() && steps.signin.outcome == 'success'
         shell: pwsh
