@@ -149,7 +149,15 @@
     border-radius: var(--wd-radius-blob);
   }
   .btn-quiet:not(:disabled):hover {
-    background-color: var(--wd-color-surface-sunken);
+    background-color: var(--wd-quiet-hover, var(--wd-color-surface-sunken));
+  }
+  /* The hover wash is the surface the button doesn't sit on: paper on a sunken panel (a board column, the sidebar, a
+     list, a tool's card), sunken again on a surface inside one. The nearest of the two classes above it decides. */
+  .bg-surface-sunken {
+    --wd-quiet-hover: var(--wd-color-surface);
+  }
+  .bg-surface {
+    --wd-quiet-hover: var(--wd-color-surface-sunken);
   }
   .btn-quiet:disabled {
     color: var(--wd-color-ink-muted);

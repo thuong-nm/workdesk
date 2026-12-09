@@ -17,6 +17,22 @@ Entry format:
 
 ---
 
+## 2026-12-09 — A quiet button showed no hover on a sunken panel
+
+- **Symptom:** pointing at a quiet (icon or text) button on a `surface-sunken` panel changed nothing: the copy
+  buttons on the Certificate tool's cards, and the same on board column headers, the sidebar and the Notes, Drawings
+  and Tools lists.
+- **Root cause:** `.btn-quiet:hover` always painted `surface-sunken`, the colour those panels already are.
+- **Fix:** `app/ui/src/index.css`: the hover paints `--wd-quiet-hover`, which `.bg-surface-sunken` sets to `surface`
+  and `.bg-surface` sets back to `surface-sunken`, so the nearest panel above the button decides; DESIGN.md → Buttons
+  says so.
+- **Verified by:** headless Chrome over the built UI with the real pointer on the button: on a certificate card and a
+  board column the hovered button is `surface` on the `surface-sunken` panel, in paper and night (screenshots); a
+  quiet button outside a sunken panel still hovers `surface-sunken`. Other themes not looked at one by one (they
+  define the same two roles).
+- **Lesson:** a hover or selection wash must differ from what is behind it; when a component can sit on more than
+  one surface, take the wash from the surface (an inherited custom property), not a fixed role.
+
 ## 2026-12-09 — The UI stopped building on Windows: `Read.tsx` beside `read.ts` (broken since 2202230)
 
 - **Symptom:** CI's "Rust on Windows (clippy)" job failed at `pnpm ui:build` from 2202230 on: `TS1149: File name

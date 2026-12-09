@@ -446,7 +446,7 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Buttons** — primary: `ink` fill, `on-ink` label (`label` style), sketch border, hard shadow; exactly one per
   screen ("New task" on the board; a modal dialog counts as its own screen, so "Create task" in the quick-create
   dialog is primary while the scrim covers the board). Secondary: `surface`, ink border, hard shadow. Quiet (icon) buttons: no
-  border until hover (`surface-sunken` behind). Destructive actions are secondary buttons with `danger` label.
+  border until hover (`surface-sunken` behind; `surface` when the button sits on a `surface-sunken` panel). Destructive actions are secondary buttons with `danger` label.
   Disabled: `ink-muted` label, no shadow, `cursor-not-allowed`.
 - **Inputs** — no box: a 1.5px `ink-muted` underline like a ruled line. Focus: underline becomes 2px `ink` and a
   `highlight-yellow` swash appears behind the lower half of the text. Placeholder `ink-muted`. Selects share the
