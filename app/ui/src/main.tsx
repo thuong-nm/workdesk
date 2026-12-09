@@ -21,6 +21,7 @@ import './index.css';
 import { App } from './App';
 import { initTheme } from './stores/theme';
 import { initLocale, useLocale } from './stores/locale';
+import { guardFileDrops } from './lib/fileDrop';
 
 /**
  * Components read `S` while rendering, so a language switch renders the app again from scratch. What is on screen
@@ -34,6 +35,7 @@ function Root() {
 async function boot() {
   initTheme();
   initLocale();
+  guardFileDrops();
   // Browser-only preview (`pnpm dev` opened in a normal browser): fake the Rust side with in-memory data.
   // Dead code in production builds and never active inside Tauri.
   if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {

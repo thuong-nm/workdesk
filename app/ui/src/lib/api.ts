@@ -910,6 +910,15 @@ export const api = {
   /** Writes `bytes` to `path`, picked with `pickToolSavePath`, replacing the file. The bytes go raw, not as JSON. */
   filesSave: (path: string, bytes: Uint8Array) =>
     callWithBytes<null>('files_save', bytes, { 'x-workdesk-path': encodeURIComponent(path) }),
+  /**
+   * Writes `bytes` as a new file `name` in `folder` (from `pickFolder`), never replacing a file: a taken name becomes
+   * "name (2).ext". Resolves with the path written. `name` is a plain file name, no folder in it.
+   */
+  filesSaveToFolder: (folder: string, name: string, bytes: Uint8Array) =>
+    callWithBytes<string>('files_save_to_folder', bytes, {
+      'x-workdesk-folder': encodeURIComponent(folder),
+      'x-workdesk-name': encodeURIComponent(name),
+    }),
 
   // Files (dialog plugin)
   /** Native open / save dialogs exist (false in the browser preview). */
@@ -922,6 +931,8 @@ export const api = {
   /** Asks where to save what a tool made; `filters` are the kinds of file offered. `null` when cancelled. */
   pickToolSavePath: (defaultName: string, filters: FileFilter[]) =>
     dialog(() => dialogSave({ defaultPath: defaultName, filters })),
+  /** Asks for a folder to save several files into (a tool's batch); `null` when cancelled. */
+  pickFolder: () => dialog(() => dialogOpen({ directory: true, multiple: false })),
   /** Asks where to save an exported drawing in `format`; `null` when cancelled. */
   pickDrawingSavePath: (defaultName: string, format: 'svg' | 'png') =>
     dialog(() => dialogSave({ defaultPath: defaultName, filters: DRAWING_FILTERS[format] })),

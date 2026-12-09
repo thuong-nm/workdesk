@@ -203,6 +203,7 @@ pub fn run() {
             commands::drawings::drawings_apply,
             commands::drawings::drawings_export,
             commands::files::files_save,
+            commands::files::files_save_to_folder,
             commands::notifications::notifications_due,
             commands::notifications::notifications_general,
             commands::notifications::notifications_mark_read,

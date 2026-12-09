@@ -189,6 +189,9 @@ export function resetMockApi() {
     pickMarkdownFiles: async () => [],
     pickSavePath: async () => null,
     pickDrawingSavePath: async () => null,
+    pickToolSavePath: async () => null,
+    pickFolder: async () => null,
+    filesSaveToFolder: async (folder: string, name: string) => `${folder}/${name}`,
     settingsGet: async () => null,
     settingsSet: async () => null,
     appInfo: async () => clone(fx.appInfo),
@@ -303,6 +306,7 @@ export function resetMockApi() {
     'projectsJoin', 'projectsDecline', 'onProjectsChanged', 'projectsSetMemberRole', 'appTakeOpenRequest', 'onOpenProject',
     'boardSetColumnDone', 'boardListTrashAll', 'notificationsDue', 'notificationsGeneral', 'notificationsMarkRead',
     'backgroundGet', 'backgroundSet', 'appSetLocale', 'onNotificationOpen', 'reportActivity',
+    'filesSave', 'filesSaveToFolder', 'pickToolSavePath', 'pickFolder',
   ];
   for (const n of names) {
     (mockApi as Record<string, Mock>)[n] = vi.fn(fns[n] ?? (async () => null));
