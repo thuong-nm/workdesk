@@ -5,7 +5,7 @@ members = ["crates/core", "crates/mcp", "crates/server", "crates/e2e", "app/src-
 # The single source of the app version (Tauri reads it from app/src-tauri/Cargo.toml, which inherits it).
 # Change it with: node scripts/bump-version.mjs <version>
 [workspace.package]
-version = "1.9.0"
+version = "1.10.0"
 edition = "2021"
 license = "MIT"
 authors = ["Workdesk contributors"]
