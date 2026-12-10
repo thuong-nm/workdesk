@@ -55,6 +55,20 @@ describe('task codes (D119)', () => {
   });
 });
 
+describe('the status (D136)', () => {
+  it("is the task's column, and choosing another one moves the task", async () => {
+    await renderBoard();
+    const panel = await openTask('Sửa lỗi tiếng Việt');
+    const status = within(panel).getByRole('combobox', { name: 'Status' });
+    expect(within(status).getAllByRole('option').map((o) => o.textContent)).toEqual(['Pending', 'Inprocess', 'Done']);
+    expect(status).toHaveValue('c1');
+    mockApi.boardMoveTask.mockResolvedValue({ ...fx.tasks[0], columnId: 'c2', columnName: 'Inprocess' });
+    fireEvent.change(status, { target: { value: 'c2' } });
+    await waitFor(() => expect(mockApi.boardMoveTask).toHaveBeenCalledWith('k1', 'c2', { kind: 'top' }));
+    await waitFor(() => expect(within(panel).getByRole('combobox', { name: 'Status' })).toHaveValue('c2'));
+  });
+});
+
 describe('the description (D124)', () => {
   it('is edited like a note: saved a moment after typing, without leaving it', async () => {
     await renderBoard();
@@ -117,7 +131,6 @@ describe('people (D121–D123)', () => {
     const panel = await openTask('Viết tài liệu');
     const pick = within(panel).getByLabelText('Assignees');
     expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual(['Add a member…', 'Đặng Thuỳ Trâm', 'Nguyễn Văn An']);
-    expect(within(panel).getByText(/Only the project's members can be assigned/)).toBeInTheDocument();
     fireEvent.change(pick, { target: { value: 'person-u2' } });
     await waitFor(() => expect(mockApi.boardUpdateTask).toHaveBeenCalledWith('k2', { assignees: ['person-u2'] }));
   });

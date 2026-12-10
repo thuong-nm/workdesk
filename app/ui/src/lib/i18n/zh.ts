@@ -109,6 +109,7 @@ export const zh: Strings = {
     titleRequired: '请为任务填写标题。',
     type: '类型',
     column: '列',
+    status: '状态',
     source: '来源',
     sourcePlaceholder: '它从哪里来？一个链接、一个人、一次会议…',
     openSource: '打开链接',
@@ -152,7 +153,6 @@ export const zh: Strings = {
     createdBy: (name) => `由 ${name}`,
     addMember: '添加成员…',
     everyMemberAssigned: '所有成员均已分配',
-    membersOnly: '只能分配给项目成员。请先在项目的“设置…”中邀请对方。',
   },
   fields: {
     title: '字段',

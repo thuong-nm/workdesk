@@ -199,11 +199,11 @@ describe('the right-click menu of a card', () => {
 });
 
 describe('the task panel', () => {
-  it('keeps Move to project and Move to trash at its foot, with no Column field', async () => {
+  it('keeps Move to project and Move to trash at its foot, and the column as its Status', async () => {
     await renderMyBoard();
     fireEvent.click(screen.getByText('Sửa lỗi tiếng Việt'));
     const panel = await screen.findByRole('complementary', { name: 'Task details' });
-    expect(within(panel).queryByLabelText('Column')).toBeNull();
+    expect(within(panel).getByRole('combobox', { name: 'Status' })).toHaveValue('c1');
     expect(within(panel).getByRole('button', { name: 'Move to project…' })).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'Move to trash' })).toBeInTheDocument();
     // Priority: none, then saved as chosen.

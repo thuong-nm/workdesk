@@ -14,7 +14,7 @@ import { Avatar } from '@/components/ui/Marks';
 import { AiMark } from '@/components/ui/AiMark';
 import { MarkdownEditor } from '@/components/editor';
 import { StateMessage } from '@/components/states/States';
-import { sourcesOf, typesOf, useBoard } from '../store';
+import { columnsOf, homeColumnId, sourcesOf, typesOf, useBoard } from '../store';
 import { AssigneesInput } from './AssigneesInput';
 import { TaskHistory } from './TaskHistory';
 import { TaskUpdates } from './TaskUpdates';
@@ -49,7 +49,7 @@ interface Sheet {
 
 /**
  * Right-side panel: the task's code (click to copy, D119) and title, then every property as a "label | value" row
- * (built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D124), the
+ * (Status — the task's column, D136 — and the other built-in ones, then the board's custom fields), the description (edited like a note: saved as you type, D124), the
  * source with its detail behind a button (D120) and the updates; who created it and its status history with who moved
  * it (D122);
  * Move to project and Move to trash stay at its foot. Escape or a press outside it closes it (a press on a card opens
@@ -176,6 +176,11 @@ export function TaskDetailPanel() {
 
 function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
   const types = useBoard((s) => typesOf(s, task.projectId));
+  // Its own board's columns and the one it really is in (on My Board, a project's task: its project's).
+  const columns = useBoard((s) => columnsOf(s, task.projectId));
+  const columnId = useBoard((s) => homeColumnId(s, task));
+  const columnName = useBoard((s) => s.homes[task.id]?.columnName ?? task.columnName);
+  const moveTaskToColumn = useBoard((s) => s.moveTaskToColumn);
   const sources = useBoard((s) => sourcesOf(s, task.projectId));
   const updateTask = useBoard((s) => s.updateTask);
   const deleteTask = useBoard((s) => s.deleteTask);
@@ -238,6 +243,23 @@ function TaskForm({ task, onClose }: { task: Task; onClose: () => void }) {
           </div>
 
           <section aria-label={S.task.details} className="task-sheet-props flex flex-col gap-1">
+            <PropertyRow icon="board" label={S.task.status} htmlFor="task-status">
+              <Select
+                id="task-status"
+                value={columnId}
+                onChange={(e) => {
+                  if (e.target.value !== columnId) void moveTaskToColumn(task.id, e.target.value);
+                }}
+              >
+                {/* Its board's columns are not loaded yet: the one it is in still shows. */}
+                {!columns.some((c) => c.id === columnId) && <option value={columnId}>{columnName}</option>}
+                {columns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </PropertyRow>
             <PropertyRow icon="select" label={S.task.type} htmlFor="task-type">
               <Select
                 id="task-type"

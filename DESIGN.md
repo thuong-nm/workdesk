@@ -463,8 +463,9 @@ Overlays (panel, dialog) add the scrim; the panel itself keeps the hard shadow o
 - **Chips (assignees input)** — `surface`, 1.5px ink outline, `swash` radius, × to remove; typing a new name and
   pressing Enter creates the person.
 - **Detail panel** — right sheet, `surface`, `sheet` radius (wobbly left edge), `shadow-sketch`; fields stacked with `label`
-  captions; autosave on blur; Delete (→ Trash) at the bottom as a destructive secondary button. Order: Title; Type |
-  Column; **Start date | Due date** (side by side: native date fields in the ruled-line input look, the browser's own
+  captions; autosave on blur; Delete (→ Trash) at the bottom as a destructive secondary button. Order: Title; **Status** (the
+  task's column as a native select of its board's columns — choosing one moves the task to that column's top, D136);
+  Type; Priority; **Start date | Due date** (side by side: native date fields in the ruled-line input look, the browser's own
   picker; empty clears; each saves alone on blur or Enter; a half-typed date keeps the saved one; the start date's
   picker stops at the due date and the other way round; a core error — e.g. the start after the due date — shows as
   the usual error toast and the field goes back to the saved day); the task's **custom fields**; Assignees;

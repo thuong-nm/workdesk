@@ -115,6 +115,8 @@ export const en = {
     titleRequired: 'Give the task a title.',
     type: 'Type',
     column: 'Column',
+    /** The task's column, in its panel (D136). */
+    status: 'Status',
     source: 'Source',
     sourcePlaceholder: 'Where did it come from? A link, a person, a meeting…',
     openSource: 'Open link',
@@ -163,7 +165,6 @@ export const en = {
     createdBy: (name: string) => `by ${name}`,
     addMember: 'Add a member…',
     everyMemberAssigned: 'Every member is assigned',
-    membersOnly: "Only the project's members can be assigned. Invite someone in its Settings… first.",
   },
   fields: {
     title: 'Fields',

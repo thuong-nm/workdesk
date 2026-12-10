@@ -39,25 +39,22 @@ export function AssigneesInput({ projectId, value, onChange }: { projectId: stri
   if (project) {
     const members = people.filter((p) => p.member && !ids.includes(p.id));
     return (
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          {chipList}
-          <Select
-            id="task-assignees"
-            className="min-w-24 flex-1"
-            value=""
-            disabled={members.length === 0}
-            onChange={(e) => e.target.value && onChange([...ids, e.target.value])}
-          >
-            <option value="">{members.length ? S.task.addMember : S.task.everyMemberAssigned}</option>
-            {members.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <p className="wd-text-caption text-ink-muted">{S.task.membersOnly}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {chipList}
+        <Select
+          id="task-assignees"
+          className="min-w-24 flex-1"
+          value=""
+          disabled={members.length === 0}
+          onChange={(e) => e.target.value && onChange([...ids, e.target.value])}
+        >
+          <option value="">{members.length ? S.task.addMember : S.task.everyMemberAssigned}</option>
+          {members.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
       </div>
     );
   }

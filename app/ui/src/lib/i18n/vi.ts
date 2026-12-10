@@ -115,6 +115,7 @@ export const vi: Strings = {
     titleRequired: 'Hãy đặt tiêu đề cho việc này.',
     type: 'Loại',
     column: 'Cột',
+    status: 'Trạng thái',
     source: 'Nguồn',
     sourcePlaceholder: 'Việc này từ đâu ra? Một liên kết, một người, một cuộc họp…',
     openSource: 'Mở liên kết',
@@ -158,7 +159,6 @@ export const vi: Strings = {
     createdBy: (name) => `bởi ${name}`,
     addMember: 'Thêm thành viên…',
     everyMemberAssigned: 'Đã giao cho mọi thành viên',
-    membersOnly: 'Chỉ giao được cho thành viên của project. Mời người đó trong Cài đặt… của project trước.',
   },
   fields: {
     title: 'Trường',

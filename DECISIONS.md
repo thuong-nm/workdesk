@@ -1102,6 +1102,15 @@ replaces a submission's whole JSON, listings included, so the JSON is edited in 
 rewrites date-like strings), the listings are read back and compared before anything is sent, and the JSON, which holds
 upload URLs, is never printed in the public logs. The CLI's telemetry is turned off.
 
+## After 1.9.0: the status in the task panel
+
+**D136 — The task panel changes the column again, as "Status".** Asked by the user, which takes back the part of D92
+that removed the panel's Column row: the first property row is **Status**, a select of the task's own board's columns
+(on My Board, a project's task: its project's), and choosing one moves the task to that column's top, the same move as
+the card menu's Move to column, so the status history and the column counts follow. A developer may use it, as they
+may drag a card. The hint under a project's Assignees ("Only the project's members can be assigned…") is gone, also
+asked by the user: the list offers members only, and core's refusal still names them (D123).
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),
