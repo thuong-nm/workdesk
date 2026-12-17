@@ -85,13 +85,22 @@ export function textTarget(
   return null;
 }
 
-/** The shape or text under `p` that a connector end could be bound to (its inside counts, filled or not). */
-export function bindTarget(stacked: DrawingElement[], p: Point, exclude: string | null): DrawingElement | null {
+/** Whether a connector end at `p` is on `el`, a shape or a text (its inside counts, filled or not). */
+function holdsEnd(el: DrawingElement, p: Point): boolean {
+  const area = inflate(boxOf(el), 8);
+  if (el.kind === 'shape') return insideOutline(shapeDef(el.shape).outline, area, p);
+  return el.kind === 'text' && contains(area, p);
+}
+
+/**
+ * The shape or text under `p` that a connector end could be bound to. One that holds the `other` end too is passed
+ * over: a line drawn inside a shape stays where it is drawn instead of jumping to the outline, and what is inside a
+ * frame connects to its neighbours, not to the frame.
+ */
+export function bindTarget(stacked: DrawingElement[], p: Point, other: Point | null): DrawingElement | null {
   for (let i = stacked.length - 1; i >= 0; i--) {
     const el = stacked[i];
-    if (el.id === exclude) continue;
-    if (el.kind === 'shape' && insideOutline(shapeDef(el.shape).outline, inflate(boxOf(el), 8), p)) return el;
-    if (el.kind === 'text' && contains(inflate(boxOf(el), 8), p)) return el;
+    if (holdsEnd(el, p) && !(other && holdsEnd(el, other))) return el;
   }
   return null;
 }

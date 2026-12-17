@@ -144,10 +144,27 @@ describe('hit tests', () => {
     const under = el({ id: 'under', style: { fill: 'blue' } });
     const over = el({ id: 'over', sortKey: 'W', style: { fill: 'pink' } });
     expect(topHit([under, over], { x: 50, y: 25 }, 4, new Map())?.id).toBe('over');
-    expect(bindTarget([under, over], { x: 50, y: 25 }, 'over')?.id).toBe('under');
+    expect(bindTarget([under, over], { x: 50, y: 25 }, null)?.id).toBe('over');
     const stroke = el({ id: 's', kind: 'stroke', shape: 'pen', geometry: { points: [[0, 100, 0.5], [100, 100, 0.5]] } });
     expect(hits(stroke, { x: 50, y: 102 }, 2)).toBe(true);
     expect(hits(stroke, { x: 50, y: 120 }, 2)).toBe(false);
+  });
+
+  it('does not bind a connector to a shape that holds both its ends', () => {
+    const frame = el({ id: 'frame', geometry: { x: 0, y: 0, w: 600, h: 400 } });
+    const a = el({ id: 'a', sortKey: 'W', geometry: { x: 60, y: 60, w: 140, h: 80 } });
+    const b = el({ id: 'b', sortKey: 'X', geometry: { x: 380, y: 260, w: 140, h: 80 } });
+    const all = [frame, a, b];
+    const [inA, inB, inFrame, outside] = [{ x: 130, y: 100 }, { x: 450, y: 300 }, { x: 300, y: 200 }, { x: 900, y: 200 }];
+    // Drawn inside the frame, or inside a: free at both ends.
+    expect(bindTarget(all, inFrame, { x: 300, y: 50 })).toBeNull();
+    expect(bindTarget(all, inA, { x: 100, y: 80 })).toBeNull();
+    // What is in the frame connects to its neighbours or to a free point, not to the frame.
+    expect(bindTarget(all, inA, inB)?.id).toBe('a');
+    expect(bindTarget(all, inB, inA)?.id).toBe('b');
+    expect(bindTarget(all, inFrame, inA)).toBeNull();
+    // From outside, the frame is what the end is bound to.
+    expect(bindTarget(all, inFrame, outside)?.id).toBe('frame');
   });
 
   it('types in the shape around the pointer, filled or not, else on what is under it', () => {

@@ -17,6 +17,26 @@ Entry format:
 
 ---
 
+## 2026-12-17 — An arrow or a line couldn't be drawn inside a shape (fix: arrows and lines inside a shape)
+
+- **Symptom:** reported by the user. With the Arrow or Line tool, a drag inside a shape drew a piece from the shape's
+  outline to the pointer instead of the line dragged: (100, 100) → (300, 250) in a 600 × 400 rectangle was saved as
+  (300, 406) → (300, 250). A mere click there left an arrow. In a frame with shapes in it, an arrow from one of them to
+  an empty spot of the frame ended on the frame's outline.
+- **Root cause:** `hit.ts` `bindTarget` binds an end to any shape around it, its inside included (right for joining two
+  shapes), and the start was bound on press, before knowing where the line goes. A bound end is drawn on the outline,
+  so it left the place pressed. Only the shape the start was bound to was excluded for the other end, not a frame
+  around both.
+- **Fix:** `bindTarget` passes over a shape or text that holds the connector's other end too. `Canvas.tsx` starts a
+  connector free and works out both ends on every move, so the start is bound once the line leaves the shape; dragging
+  an end of a saved connector and pulling an arrow from a connection point follow the same rule.
+- **Verified by:** the same drags in headless Chrome before and after, reading the saved elements: lines inside a
+  shape stay where they are dragged, a click leaves nothing, shapes in a frame connect to each other, and connectors
+  between separate shapes are saved exactly as before. UI typecheck and lint. Unit test added in `logic.test.ts`, not
+  run (rule 3). Not tried in the desktop app's webview. Connectors saved before keep their ends: drag the end to fix one.
+- **Lesson:** whether an end is attached depends on both ends, so decide it while dragging, not on press; and try
+  every tool inside a shape and inside a frame, not only between shapes on an empty sheet.
+
 ## 2026-12-09 — A Store submission's upload URL was printed in the public Actions log (c0858af)
 
 - **Symptom:** in MSIX run 48248651280 (draft, `v1.9.0`), the log of "Fill in What's new" held the whole submission

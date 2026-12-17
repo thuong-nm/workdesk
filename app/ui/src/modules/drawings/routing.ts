@@ -30,7 +30,7 @@ export function facingSide(r: Rect, toward: Point): Dir {
 }
 
 /** A rough position of an end, to aim the other end at. */
-function aim(end: End, lookup: Lookup): Point | null {
+export function aim(end: End, lookup: Lookup): Point | null {
   const id = boundTo(end);
   if (id === null) return 'point' in end ? { x: end.point[0], y: end.point[1] } : null;
   const el = lookup(id);

@@ -5,7 +5,7 @@ import { S } from '@/lib/strings';
 import { cn } from '@/lib/cn';
 import { GRID, MAX_ZOOM, MIN_ZOOM, stacked, topKey, useEditor, type View } from '../editorStore';
 import { ElementView } from '../render';
-import { connectorPath } from '../routing';
+import { aim, connectorPath } from '../routing';
 import { bindTarget, textTarget, topHit } from '../hit';
 import { center, contains, elementBox, inflate, inside, pointsBox, rectUnion, round1, snap, spanRect, strokeToStore } from '../geometry';
 import { boxOf, bindingOf, newId, newSeed, pointsOf, type DrawingElement, type End, type Point, type Rect, type Side } from '../model';
@@ -326,8 +326,9 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
     };
   };
 
-  const endFor = (p: Point, exclude: string | null): End => {
-    const target = bindTarget(ordered, p, exclude);
+  /** A connector's end at `p`: bound to what is there, unless that holds the `other` end too, else free. */
+  const endFor = (p: Point, other: Point | null): End => {
+    const target = bindTarget(ordered, p, other);
     return target ? { element: target.id, side: 'auto' } : { point: [round1(p.x), round1(p.y)] };
   };
 
@@ -393,7 +394,7 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
               binding: { from: { element: hover, side }, to: { point: [p.x, p.y] }, route: 'elbow' },
               style: { ...st.current, seed: newSeed(), start: 'none', end: 'arrow' },
             });
-            gesture.current = { kind: 'connector', start: p, el };
+            gesture.current = { kind: 'connector', start: sp, el };
             setDraft(el);
             return;
           }
@@ -442,9 +443,8 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
       return;
     }
     if (st.tool === 'arrow' || st.tool === 'line') {
-      const from = endFor(p, null);
       const el = fresh('connector', '', { points: [[p.x, p.y], [p.x, p.y]] }, {
-        binding: { from, to: { point: [p.x, p.y] }, route: st.tool === 'arrow' ? 'elbow' : 'straight' },
+        binding: { from: { point: [p.x, p.y] }, to: { point: [p.x, p.y] }, route: st.tool === 'arrow' ? 'elbow' : 'straight' },
       });
       gesture.current = { kind: 'connector', start: p, el };
       setDraft(el);
@@ -548,10 +548,10 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
         return;
       }
       case 'connector': {
-        const from = bindingOf(g.el).from;
-        const exclude = 'element' in from ? from.element : null;
-        const to = endFor(p, exclude);
-        const el = { ...g.el, binding: { ...g.el.binding, to } };
+        // The start is bound once the line leaves the shape it was pressed in; a side it was pulled from stays bound.
+        const pulled = bindingOf(g.el).from;
+        const from = 'element' in pulled && pulled.side !== 'auto' ? pulled : endFor(g.start, p);
+        const el = { ...g.el, binding: { ...g.el.binding, from, to: endFor(p, g.start) } };
         g.el = el;
         setDraft(el);
         return;
@@ -559,7 +559,7 @@ export function Canvas({ background }: { background: 'dots' | 'blank' }) {
       case 'endpoint': {
         const b = bindingOf(g.original);
         const other = g.which === 'from' ? b.to : b.from;
-        const end = endFor(p, 'element' in other ? other.element : null);
+        const end = endFor(p, aim(other, (id) => st.elements[id]));
         st.live([{ ...g.original, binding: { ...g.original.binding, [g.which]: end } }]);
         return;
       }
