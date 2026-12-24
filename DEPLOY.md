@@ -126,8 +126,8 @@ kept as daily totals in `site_daily_counts`. Release downloads come from GitHub'
 scripts/deploy-server.sh <host>
 ```
 
-It builds the release binary here (`cargo build --release --locked -p workdesk-server`; the host's glibc must be at
-least the build machine's), uploads it next to the running one, and then, on the host:
+It cross-builds the release binary here for the host's CPU (`cargo zigbuild --release --locked -p workdesk-server
+--target <uname -m>-unknown-linux-gnu.2.34`; setup in the script's header; the host needs glibc 2.34+), uploads it next to the running one, and then, on the host:
 
 1. dumps the database to `/var/backups/workdesk/workdesk-predeploy-<YYYYmmdd-HHMMSS>.dump` (owned by `postgres`,
    mode `600`; removed by the nightly job after 14 days like every `workdesk-*.dump`). If the dump fails, the deploy

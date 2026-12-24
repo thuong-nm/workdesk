@@ -11,15 +11,17 @@
 # Database migrations run when the server starts; they are additive only, so the previous binary runs on a migrated
 # database (DEPLOY.md → Updating).
 #
-# The binary is built on this machine: the host needs a glibc at least as new as the build machine's
-# (Ubuntu 24.04 → 2.39).
+# The binary is cross-built here with cargo-zigbuild for the host's CPU (its `uname -m`: x86_64 or aarch64) against
+# glibc 2.34, so it runs on Ubuntu 22.04+ / Debian 12+. One-time setup on this machine: zig on PATH (ziglang.org),
+# `cargo install --locked cargo-zigbuild`, `rustup target add aarch64-unknown-linux-gnu`.
 set -euo pipefail
 host=${1:?usage: $0 <ssh-host>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 port=8790
 
-cargo build --release --locked -p workdesk-server --manifest-path "$root/Cargo.toml"
-bin="$root/target/release/workdesk-server"
+target="$(ssh "$host" uname -m)-unknown-linux-gnu"
+cargo zigbuild --release --locked -p workdesk-server --target "$target.2.34" --manifest-path "$root/Cargo.toml"
+bin="$root/target/$target/release/workdesk-server"
 [ -x "$bin" ] || { echo "build output missing: $bin" >&2; exit 1; }
 echo "uploading $(du -h "$bin" | cut -f1) binary to $host"
 scp -q "$bin" "$host:/opt/workdesk/bin/workdesk-server.new"
