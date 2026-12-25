@@ -87,7 +87,8 @@ describe('profile switch (workdesk://profile-changed)', () => {
     expect(mockApi.boardListTypes.mock.calls.length).toBe(before.types + 1);
     expect(mockApi.boardListPeople.mock.calls.length).toBe(before.people + 1);
     expect(mockApi.boardListSources.mock.calls.length).toBe(before.sources + 1);
-    expect(mockApi.settingsGet.mock.calls.length).toBe(before.settings + 1);
+    // autoUpdate and board.autoTrashDays.
+    expect(mockApi.settingsGet.mock.calls.length).toBe(before.settings + 2);
     expect(mockApi.accountStatus.mock.calls.length).toBe(before.account + 1);
     expect(mockApi.syncStatus.mock.calls.length).toBe(before.sync + 1);
     expect(useBoard.getState().filter.assignee).toBe('');
