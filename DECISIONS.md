@@ -1111,6 +1111,24 @@ the card menu's Move to column, so the status history and the column counts foll
 may drag a card. The hint under a project's Assignees ("Only the project's members can be assigned…") is gone, also
 asked by the user: the list offers members only, and core's refusal still names them (D123).
 
+## After 1.10.1: finished tasks go to the trash
+
+**D137 — Finished tasks move to the trash after 3 days without a change.** Asked by the user, with the time as a
+setting (Settings → Board → Finished tasks: never, 1, 3, 7, 14 or 30 days). A task counts when its column is a done
+column and neither the task, its updates, its field values nor the column changed for that long; the column is
+included so that marking an old column as done does not empty it. Restoring a task starts its days again, and nothing
+is purged. Chosen with the user:
+- **Only the personal board and the projects this account owns.** A project's trash is shared, so a member's computer
+  does not clean up someone else's project.
+- **The days count from when the clean-up was first on in the database** (`board.autoTrashSince`), so updating the app
+  does not trash months of finished tasks at once.
+- **The setting is not synced** (`app_settings`; syncing it needs a protocol bump). Any computer that has it on cleans
+  up for all of them, and the setting says so.
+
+The app does it (not core's store or the MCP server), a minute after start and then hourly. A signed-in database is
+cleaned only within 5 minutes of a successful sync: a trashed task stays trashed even when another device edited it
+(D69), so the newest changes must be here first. Offline, it waits.
+
 ## Verification (2026-12-02, WSL2 / Ubuntu, WSLg)
 
 - `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (42 tests),

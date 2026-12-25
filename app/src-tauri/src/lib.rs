@@ -3,6 +3,7 @@
 //! server, or a sync that pulled changes) changed the database; the updater keeps installed copies current;
 //! `background` keeps Workdesk in the tray and shows system notifications.
 
+mod auto_trash;
 mod background;
 mod commands;
 mod error;
@@ -115,6 +116,7 @@ pub fn run() {
             app.manage(AppState::new(open_profiles(app.handle())));
             background::setup(app.handle());
             watcher::spawn(app.handle().clone());
+            auto_trash::spawn(app.handle().clone());
             setup_links(app.handle());
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("Workdesk");

@@ -637,6 +637,7 @@ export interface ApiError {
 
 /** Settings keys (docs/ipc.md). */
 export const SETTING_AUTO_UPDATE = 'autoUpdate';
+export const SETTING_AUTO_TRASH_DAYS = 'board.autoTrashDays';
 export const DATA_CHANGED_EVENT = 'workdesk://data-changed';
 export const PROFILE_CHANGED_EVENT = 'workdesk://profile-changed';
 export const SYNC_STATUS_EVENT = 'workdesk://sync-status';

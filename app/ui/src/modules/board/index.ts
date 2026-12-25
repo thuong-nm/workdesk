@@ -1,6 +1,7 @@
 import { S } from '@/lib/strings';
 import type { ModuleDef } from '../types';
 import { BoardModule } from './BoardModule';
+import { AutoTrashSettings } from './components/AutoTrashSettings';
 import { TypesSettings } from './components/TypesSettings';
 import { FieldsSettings } from './components/FieldsSettings';
 import { useBoard } from './store';
@@ -29,6 +30,13 @@ export const boardModule: ModuleDef = {
         return S.fields.title;
       },
       Component: FieldsSettings,
+    },
+    {
+      id: 'autoTrash',
+      get title() {
+        return S.settings.finishedTasks;
+      },
+      Component: AutoTrashSettings,
     },
   ],
   trash: [boardTrash, fieldTrash],

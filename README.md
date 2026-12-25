@@ -18,6 +18,7 @@ in the window, the AI app can do through MCP.
   (free text, opens in the browser if it is a link), assignees, and a description in Markdown.
 - **Working with tasks:** drag and drop between and within columns. Search by title or description, ignoring case
   and accents, and filter by type and assignee. Deleted tasks go to a trash where you can restore them.
+  Finished tasks nobody changed for 3 days move there on their own (Settings → Board: 1 to 30 days, or never).
 - **Notes:** each note is a page of Markdown with a title, like a `.md` file. It shows rendered; click it (or press
   Enter) to edit the Markdown itself, and it saves as you type. Pin notes to the top, search them by title or text,
   restore deleted ones from the trash. **Import .md** turns Markdown files into notes and **Export** saves a note as

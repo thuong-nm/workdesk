@@ -438,6 +438,12 @@ export const en = {
     language: 'Language',
     languageDetail: "System uses your computer's language, or English when Workdesk doesn't have it.",
     languageSystem: 'System',
+    finishedTasks: 'Finished tasks',
+    autoTrash: 'Move finished tasks to the trash',
+    autoTrashDetail:
+      'Tasks in a done column that nobody changed for this long, on your personal board and the projects you own. You can restore them from the trash. Each computer has its own setting: to turn this off, turn it off on all of them.',
+    autoTrashNever: 'Never',
+    autoTrashAfter: (days: number) => `After ${plural(days, 'day', 'days')}`,
     types: 'Types',
     typesDetail: 'Labels for tasks, like Bug or Meeting. Each one gets a highlighter colour.',
     typeName: 'Type name',

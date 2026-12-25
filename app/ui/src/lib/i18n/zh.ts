@@ -421,6 +421,12 @@ export const zh: Strings = {
     language: '语言',
     languageDetail: '“跟随系统”会使用电脑的语言；如果 Workdesk 还没有该语言，则使用英语。',
     languageSystem: '跟随系统',
+    finishedTasks: '已完成的任务',
+    autoTrash: '将已完成的任务移到回收站',
+    autoTrashDetail:
+      '适用于个人看板和你拥有的项目中，位于完成列且在这段时间内没有任何更改的任务。可以从回收站恢复。每台电脑单独设置：要完全关闭，请在所有电脑上关闭。',
+    autoTrashNever: '从不',
+    autoTrashAfter: (days) => `${days} 天后`,
     types: '类型',
     typesDetail: '任务的标签，例如“缺陷”或“会议”。每种类型都有一种荧光笔颜色。',
     typeName: '类型名称',

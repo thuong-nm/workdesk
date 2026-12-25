@@ -429,6 +429,12 @@ export const vi: Strings = {
     language: 'Ngôn ngữ',
     languageDetail: 'Theo máy sẽ dùng ngôn ngữ của máy tính, hoặc tiếng Anh nếu Workdesk chưa có ngôn ngữ đó.',
     languageSystem: 'Theo máy',
+    finishedTasks: 'Việc đã xong',
+    autoTrash: 'Chuyển việc đã xong vào thùng rác',
+    autoTrashDetail:
+      'Áp dụng cho việc ở cột hoàn thành không có thay đổi nào trong khoảng thời gian này, trên bảng cá nhân và các dự án bạn sở hữu. Bạn có thể khôi phục từ thùng rác. Mỗi máy có cài đặt riêng: muốn tắt hẳn, hãy tắt trên tất cả các máy.',
+    autoTrashNever: 'Không bao giờ',
+    autoTrashAfter: (days) => `Sau ${days} ngày`,
     types: 'Loại',
     typesDetail: 'Nhãn cho công việc, như Lỗi hay Cuộc họp. Mỗi loại có một màu bút dạ quang.',
     typeName: 'Tên loại',

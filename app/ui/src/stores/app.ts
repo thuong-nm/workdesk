@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { api, errorMessage, SETTING_AUTO_UPDATE, type AppInfo } from '@/lib/api';
+import { api, errorMessage, SETTING_AUTO_TRASH_DAYS, SETTING_AUTO_UPDATE, type AppInfo } from '@/lib/api';
 import { S } from '@/lib/strings';
 import { toastError } from './toasts';
 
@@ -26,7 +26,7 @@ interface AppState {
   reloadForProfile: () => Promise<void>;
 }
 
-const KNOWN_SETTINGS = [SETTING_AUTO_UPDATE];
+const KNOWN_SETTINGS = [SETTING_AUTO_UPDATE, SETTING_AUTO_TRASH_DAYS];
 
 export const useApp = create<AppState>((set, get) => ({
   view: { kind: 'module', id: 'board' },

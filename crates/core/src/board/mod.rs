@@ -6,6 +6,7 @@
 //! Every function works on one board: its `project` argument is a project's id or case-insensitive name (the
 //! personal workspace included, e.g. "Personal"), or `None` for the current project (see [`crate::projects`]).
 
+mod auto_trash;
 mod columns;
 pub(crate) mod dates;
 mod due;
@@ -17,6 +18,7 @@ mod updates;
 
 use serde::{Deserialize, Serialize};
 
+pub use auto_trash::{auto_trash_done, AUTO_TRASH_DAYS_SETTING, DEFAULT_AUTO_TRASH_DAYS};
 pub use columns::{
     create_column, delete_column, get_column, list_columns, move_column, rename_column,
     resolve_column, set_column_color, set_column_done,

@@ -271,7 +271,9 @@ without switching boards; the Trash view does the same (see [Trash](#trash)).
 | `update_download` | `{ onProgress: Channel<{ downloaded: number; total: number \| null }> }` | `string` version |
 | `update_install` | — | never returns on success (restarts) |
 
-Settings keys: `autoUpdate` (`"true"` / `"false"`, default on).
+Settings keys: `autoUpdate` (`"true"` / `"false"`, default on); `board.autoTrashDays` (days without a change after
+which a task in a done column moves to the trash, as a decimal string; default `"3"`, `"0"` = never). Both belong to
+the active database and are not synced. The app cleans up hourly and sends `workdesk://data-changed` when tasks moved.
 
 ## Events
 
