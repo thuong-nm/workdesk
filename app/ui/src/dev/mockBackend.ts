@@ -1537,12 +1537,16 @@ function handle(cmd: string, a: Args): unknown {
       return columns.map(colView);
     case 'board_list_tasks': {
       const f = a.filter as TaskFilter;
-      const q = f.text?.toLowerCase();
+      const q = f.text?.trim().toLowerCase();
+      // A code (`WEB-11`, `#11`) or the number alone finds its task, as core.
+      const prefix = projectOf(currentBoard)?.code.toLowerCase();
+      const digits = q && (prefix && q.startsWith(`${prefix}-`) ? q.slice(prefix.length + 1) : q.replace(/^#/, ''));
+      const number = digits && /^\d+$/.test(digits) ? Number(digits) : null;
       return ordered()
         .filter((r) => !f.taskType || r.typeId === f.taskType)
         .filter((r) => !f.assignee || r.assigneeIds.includes(f.assignee))
         .filter((r) => !f.priority || r.priority === f.priority)
-        .filter((r) => !q || r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q))
+        .filter((r) => !q || r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q) || (number !== null && r.number === number))
         .map(view);
     }
     case 'board_get_task': {

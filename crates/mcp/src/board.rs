@@ -44,7 +44,8 @@ pub(crate) struct ListTasksParams {
     /// Only tasks of this priority: "urgent", "high", "medium" or "low". Omit for any priority.
     pub priority: Option<String>,
     /// Search text: every word must appear in the title or the description. Case- and accent-insensitive
-    /// ("dang" finds "Đặng"). Omit to list without searching.
+    /// ("dang" finds "Đặng"). A task's code or number ("WEB-11", "11") finds that task too. Omit to list without
+    /// searching.
     pub query: Option<String>,
     /// Most tasks to return (default 50, max 200). The result says how many more matched.
     pub limit: Option<u32>,

@@ -310,7 +310,8 @@ URLs (task Source, links in descriptions) open in the system browser with `openU
   creates a person; on a project only its members can be named (and the task's current assignees kept), else `invalid`
   with the members listed (D123).
 - A task is named by its id, its code (`WEB-00011`, `WEB-11`, `#11` on its board; D119) or its exact title, wherever a
-  command takes a task. `TaskFilter.text` that is a code of the board also finds that task.
+  command takes a task. `TaskFilter.text` that is a code of the board, or only the number of
+  one (`11`, `00011`), also finds that task.
 - A new task gets the board's next number; on a synced board the server may replace it with a free one (it arrives with
   the next sync, `workdesk://data-changed`).
 - `board_delete_column` with `moveTasksTo` puts the moved tasks at the bottom of the target column, in their order.

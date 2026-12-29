@@ -889,7 +889,7 @@ waiting for the server before showing a code, would leave tasks made offline wit
 existing tasks in creation order at the lowest stamp (the server's numbers, the same unless a device holds only part
 of a board, win when they arrive). A code is a task reference like an id or a title (D2): `WEB-11`, `WEB-00011` or
 `#11`, and without a board a code names the board whose code it starts with, so Claude can say "close WEB-11". The
-search box finds a task by its code; the code is on the card's row of marks and at the top of the panel, where a
+search box finds a task by its code, or by the number alone (`11`); the code is on the card's row of marks and at the top of the panel, where a
 click copies it.
 
 **D120 — A task's source detail.** Asked by the user: the task as its source has it (a ticket's text, an email…),

@@ -1705,6 +1705,12 @@ fn tasks_are_numbered_per_board_and_found_by_their_code() {
     };
     assert_eq!(found(None, "#1"), ["First"]);
     assert_eq!(found(Some("WEB"), "web-00001"), ["Web one"]);
+    // So does its number alone, whole: `1` is not `#00003`, and `9` is nobody's.
+    for text in ["1", "00001", " 1 "] {
+        assert_eq!(found(None, text), ["First"], "{text:?}");
+        assert_eq!(found(Some("WEB"), text), ["Web one"], "{text:?}");
+    }
+    assert!(found(None, "9").is_empty());
 }
 
 #[test]

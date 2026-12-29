@@ -268,8 +268,10 @@ pub fn list_tasks(store: &Store, project: Option<&str>, filter: &TaskFilter) -> 
             let mut ids: HashSet<String> = search::matching_ids(conn, ws, ObjectKind::Task, text)?
                 .into_iter()
                 .collect();
-            // A task code finds its task too (D119).
-            if let Some(number) = number_of_code(&board_code(conn, ws)?, text) {
+            // A task code finds its task too, and so does its number alone: `86` for `WEB-00086` (D119).
+            let number = number_of_code(&board_code(conn, ws)?, text)
+                .or_else(|| number_of_code("", &format!("#{text}")));
+            if let Some(number) = number {
                 let found: Vec<String> = conn
                     .prepare_cached(
                         "SELECT id FROM board_tasks WHERE workspace_id = ?1 AND number = ?2",
